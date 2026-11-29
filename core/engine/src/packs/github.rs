@@ -111,30 +111,23 @@ impl GithubPack {
         let tarball_url = val["tarball_url"].as_str().map(|s| s.to_string());
         let zipball_url = val["zipball_url"].as_str().map(|s| s.to_string());
 
-        let mut assets = Vec::new();
-        if let Some(arr) = val["assets"].as_array() {
-            for item in arr {
-                let asset_name = item["name"].as_str().unwrap_or("asset").to_string();
-                let size = item["size"].as_u64().unwrap_or(0);
-                let download_url = item["browser_download_url"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
-                let content_type = item["content_type"]
-                    .as_str()
-                    .unwrap_or("application/octet-stream")
-                    .to_string();
-                let created_at = item["created_at"].as_str().unwrap_or("").to_string();
-
-                assets.push(GithubAsset {
-                    name: asset_name,
-                    size,
-                    download_url,
-                    content_type,
-                    created_at,
-                });
-            }
-        }
+        let assets = val["assets"].as_array().map(|arr| {
+            arr.iter()
+                .map(|item| GithubAsset {
+                    name: item["name"].as_str().unwrap_or("asset").to_string(),
+                    size: item["size"].as_u64().unwrap_or(0),
+                    download_url: item["browser_download_url"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    content_type: item["content_type"]
+                        .as_str()
+                        .unwrap_or("application/octet-stream")
+                        .to_string(),
+                    created_at: item["created_at"].as_str().unwrap_or("").to_string(),
+                })
+                .collect()
+        }).unwrap_or_default();
 
         Ok(GithubRelease {
             tag_name,
@@ -144,5 +137,53 @@ impl GithubPack {
             tarball_url,
             zipball_url,
         })
+    }
+
+    /// Selects the best matching release asset for the target OS and architecture.
+    pub fn select_asset_for_platform<'a>(
+        assets: &'a [GithubAsset],
+        os: &str,
+        arch: &str,
+    ) -> Option<&'a GithubAsset> {
+        let os_l = os.to_ascii_lowercase();
+        let arch_l = arch.to_ascii_lowercase();
+        let os_tokens: &[&str] = match os_l.as_str() {
+            "windows" => &["windows", "win64", "win32", ".exe", ".msi"],
+            "macos" => &["macos", "darwin", "apple", ".dmg"],
+            "linux" => &["linux", "ubuntu", "appimage", ".deb"],
+            _ => &[],
+        };
+        let arch_tokens: &[&str] = match arch_l.as_str() {
+            "x86_64" | "amd64" => &["x86_64", "amd64", "x64", "win64"],
+            "aarch64" | "arm64" => &["aarch64", "arm64"],
+            _ => &[],
+        };
+        assets
+            .iter()
+            .filter(|a| {
+                let n = a.name.to_ascii_lowercase();
+                os_tokens.is_empty() || os_tokens.iter().any(|t| n.contains(t))
+            })
+            .max_by_key(|a| {
+                let n = a.name.to_ascii_lowercase();
+                let mut score = 1u32;
+                if arch_tokens.iter().any(|t| n.contains(t)) {
+                    score += 10;
+                }
+                if n.ends_with(".exe") || n.ends_with(".msi") || n.ends_with(".dmg") {
+                    score += 5;
+                }
+                score
+            })
+    }
+
+    pub fn format_rate_limit_error(reset_epoch_secs: Option<u64>) -> String {
+        match reset_epoch_secs {
+            Some(ts) => format!(
+                "GitHub API rate limit exceeded. Retry after Unix timestamp {} or add a GitHub token in Settings.",
+                ts
+            ),
+            None => "GitHub API rate limit exceeded. Add a GitHub token in Settings to increase quota.".to_string(),
+        }
     }
 }

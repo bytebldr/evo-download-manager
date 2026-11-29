@@ -116,4 +116,29 @@ impl HuggingFacePack {
 
         headers
     }
+
+    /// Filters repository files by include/exclude substring or suffix patterns.
+    pub fn matches_repo_filters(path: &str, includes: &[&str], excludes: &[&str]) -> bool {
+        let lower = path.to_ascii_lowercase();
+        if excludes.iter().any(|ex| !ex.is_empty() && lower.contains(&ex.to_ascii_lowercase())) {
+            return false;
+        }
+        if includes.is_empty() {
+            return true;
+        }
+        includes.iter().any(|inc| !inc.is_empty() && lower.contains(&inc.to_ascii_lowercase()))
+    }
+
+    /// Returns true if `local_path` already exists and matches `expected_sha256`.
+    pub fn should_skip_cached_file(local_path: &std::path::Path, expected_sha256: &str) -> bool {
+        use sha2::{Digest, Sha256};
+        if !local_path.exists() {
+            return false;
+        }
+        let Ok(bytes) = std::fs::read(local_path) else {
+            return false;
+        };
+        let got = hex::encode(Sha256::digest(&bytes));
+        got.eq_ignore_ascii_case(expected_sha256.trim())
+    }
 }
