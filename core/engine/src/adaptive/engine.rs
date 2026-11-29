@@ -505,11 +505,13 @@ impl AdaptiveEngine {
             return Ok(final_path);
         }
 
-        // 6. Prepare pipelined disk writer (bounded zero-copy Bytes coalescing writer)
+        // 6. Preflight checks + pipelined disk writer off tokio worker threads
         let mut writer_handle = {
             let save_dir = task.save_dir.clone();
             let fname = filename.clone();
             tokio::task::spawn_blocking(move || {
+                let _preflight =
+                    crate::reliability::run_preflight_checks(&save_dir, &fname, total_size)?;
                 PipelinedWriterHandle::with_byte_budget(
                     &save_dir,
                     &fname,
@@ -517,10 +519,10 @@ impl AdaptiveEngine {
                     2048,
                     64 * 1024 * 1024,
                 )
+                .map_err(|e| format!("Writer init failed: {}", e))
             })
             .await
-            .map_err(|e| format!("Writer init task panicked: {}", e))?
-            .map_err(|e| format!("Writer init failed: {}", e))?
+            .map_err(|e| format!("Writer init task panicked: {}", e))??
         };
         let mut writer_tx = writer_handle.writer();
 

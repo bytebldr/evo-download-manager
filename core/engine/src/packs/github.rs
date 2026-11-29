@@ -44,6 +44,18 @@ impl GithubPack {
         }
     }
 
+    /// Re-resolve an expired GitHub release/raw URL (e.g., falling back from CDN mirror to canonical GitHub or vice versa).
+    pub async fn refresh_url(url: &str) -> Result<String, String> {
+        let trimmed = url.trim();
+        if trimmed.starts_with("https://ghproxy.net/") {
+            return Ok(trimmed.trim_start_matches("https://ghproxy.net/").to_string());
+        }
+        if trimmed.contains("github.com") {
+            return Ok(Self::accelerate_url(trimmed, "ghproxy"));
+        }
+        Err("Unable to refresh non-GitHub URL".to_string())
+    }
+
     /// Extract (owner, repo) from a GitHub URL
     pub fn parse_repo(url: &str) -> Option<(String, String)> {
         let parsed = url::Url::parse(url).ok()?;

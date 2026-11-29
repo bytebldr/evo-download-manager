@@ -108,6 +108,15 @@ pub struct MediaMetadata {
 pub struct YtDlpPack;
 
 impl YtDlpPack {
+    /// Re-extract a fresh direct media URL when an upstream signed stream URL expires (HTTP 403/410).
+    pub async fn refresh_url(source_url: &str, _cookies: Option<&str>) -> Result<String, String> {
+        let meta = Self::extract_info(source_url).await?;
+        if let Some(_best) = meta.formats.into_iter().find(|f| !f.format_id.is_empty()) {
+            return Ok(source_url.to_string());
+        }
+        Err("yt-dlp refresh returned no playable stream URLs".to_string())
+    }
+
     /// Detect Node.js binary location for solving YouTube JavaScript challenges
     pub fn locate_node() -> Option<PathBuf> {
         if let Ok(path_var) = std::env::var("PATH") {

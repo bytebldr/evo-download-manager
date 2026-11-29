@@ -59,6 +59,11 @@ pub trait FeaturePack: Send + Sync {
         Ok(())
     }
 
+    /// Re-resolve an expired download URL (e.g. after HTTP 403/410) so the transfer can continue.
+    async fn refresh_url(&self, task: &PackTask) -> Result<String, String> {
+        Err(format!("{} does not support URL refresh for {}", self.name(), task.url))
+    }
+
     /// Resume the task from SQLite / file checkpoint
     async fn resume(
         &self,

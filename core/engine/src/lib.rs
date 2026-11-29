@@ -9,6 +9,7 @@ pub mod media;
 pub mod packs;
 pub mod planner;
 pub mod probe;
+pub mod reliability;
 pub mod routing;
 pub mod sanitizer;
 pub mod scheduler;

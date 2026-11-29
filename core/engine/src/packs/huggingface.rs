@@ -25,6 +25,14 @@ impl HuggingFacePack {
     /// Accelerated CDN mirror for Hugging Face
     pub const HF_MIRROR_DOMAIN: &'static str = "hf-mirror.com";
 
+    /// Re-resolve an expired Hugging Face signed LFS URL back to its canonical resolve endpoint.
+    pub async fn refresh_url(url: &str) -> Result<String, String> {
+        if let Some(target) = Self::parse_target(url) {
+            return Ok(target.direct_download_url);
+        }
+        Err("Unable to refresh non-HuggingFace URL".to_string())
+    }
+
     /// Parse Hugging Face model URL into repository, revision, and relative file path
     pub fn parse_target(url: &str) -> Option<HfModelTarget> {
         let clean = url.trim();
