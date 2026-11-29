@@ -582,8 +582,8 @@ mod tests {
         assert!(cfg.auto_scale);
         assert_eq!(cfg.initial_connections, 8);
         assert_eq!(cfg.min_connections, 1);
-        assert_eq!(cfg.max_connections, 32);
-        assert_eq!(cfg.max_connections_per_host, 32);
+        assert_eq!(cfg.max_connections, 64);
+        assert_eq!(cfg.max_connections_per_host, 64);
     }
 
     #[test]

@@ -48,7 +48,9 @@ impl GithubPack {
     pub async fn refresh_url(url: &str) -> Result<String, String> {
         let trimmed = url.trim();
         if trimmed.starts_with("https://ghproxy.net/") {
-            return Ok(trimmed.trim_start_matches("https://ghproxy.net/").to_string());
+            return Ok(trimmed
+                .trim_start_matches("https://ghproxy.net/")
+                .to_string());
         }
         if trimmed.contains("github.com") {
             return Ok(Self::accelerate_url(trimmed, "ghproxy"));
@@ -111,23 +113,26 @@ impl GithubPack {
         let tarball_url = val["tarball_url"].as_str().map(|s| s.to_string());
         let zipball_url = val["zipball_url"].as_str().map(|s| s.to_string());
 
-        let assets = val["assets"].as_array().map(|arr| {
-            arr.iter()
-                .map(|item| GithubAsset {
-                    name: item["name"].as_str().unwrap_or("asset").to_string(),
-                    size: item["size"].as_u64().unwrap_or(0),
-                    download_url: item["browser_download_url"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string(),
-                    content_type: item["content_type"]
-                        .as_str()
-                        .unwrap_or("application/octet-stream")
-                        .to_string(),
-                    created_at: item["created_at"].as_str().unwrap_or("").to_string(),
-                })
-                .collect()
-        }).unwrap_or_default();
+        let assets = val["assets"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .map(|item| GithubAsset {
+                        name: item["name"].as_str().unwrap_or("asset").to_string(),
+                        size: item["size"].as_u64().unwrap_or(0),
+                        download_url: item["browser_download_url"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string(),
+                        content_type: item["content_type"]
+                            .as_str()
+                            .unwrap_or("application/octet-stream")
+                            .to_string(),
+                        created_at: item["created_at"].as_str().unwrap_or("").to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         Ok(GithubRelease {
             tag_name,

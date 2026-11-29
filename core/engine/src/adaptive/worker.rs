@@ -1053,7 +1053,8 @@ impl AdaptiveWorker {
                 }
                 staging.extend_from_slice(&next_chunk);
                 attempt_bytes = attempt_bytes.saturating_add(chunk_len);
-                self.last_bytes_epoch_ms.store(epoch_ms_now(), Ordering::Relaxed);
+                self.last_bytes_epoch_ms
+                    .store(epoch_ms_now(), Ordering::Relaxed);
                 self.mark_activity();
 
                 if attempt_bytes >= SUSTAINED_PROGRESS_RESET_BYTES && retries > 0 {

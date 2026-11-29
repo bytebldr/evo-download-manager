@@ -148,7 +148,10 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
         let s = range_val.to_str().unwrap_or("");
         if let Some(spec) = s.strip_prefix("bytes=") {
             let mut parts = spec.split('-');
-            let st = parts.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let st = parts
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
             let en = parts
                 .next()
                 .and_then(|v| {
@@ -185,7 +188,10 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
         header::CONTENT_LENGTH,
         HeaderValue::from_str(&len.to_string()).unwrap(),
     );
-    resp_headers.insert(header::ETAG, HeaderValue::from_static("\"harness-etag-v1\""));
+    resp_headers.insert(
+        header::ETAG,
+        HeaderValue::from_static("\"harness-etag-v1\""),
+    );
     if is_range {
         resp_headers.insert(
             header::CONTENT_RANGE,
@@ -250,7 +256,9 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
 
 pub async fn start_test_server(cfg: TestServerConfig) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let state = ServerState::new(cfg);
-    let app = Router::new().route("/file.bin", get(handle_file)).with_state(state);
+    let app = Router::new()
+        .route("/file.bin", get(handle_file))
+        .with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {

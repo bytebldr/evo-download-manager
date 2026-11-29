@@ -151,7 +151,10 @@ impl ChunkQueue {
     }
 
     pub fn pop_next(&self) -> Option<(u64, u64)> {
-        self.queue.lock().unwrap_or_else(|p| p.into_inner()).pop_front()
+        self.queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front()
     }
 
     /// Re-queues an unfinished sub-range `[pos, end]` to the front so it resumes from `pos`.

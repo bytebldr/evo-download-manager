@@ -202,12 +202,11 @@ impl Engine {
         // Final flush and rename off tokio worker threads
         drop(writer_tx);
         let url_clone = task.url.clone();
-        let final_path = tokio::task::spawn_blocking(move || {
-            writer_handle.finish(Some(&url_clone))
-        })
-        .await
-        .map_err(|e| format!("Finalize task panicked: {}", e))?
-        .map_err(|e| format!("Failed to finalize file: {}", e))?;
+        let final_path =
+            tokio::task::spawn_blocking(move || writer_handle.finish(Some(&url_clone)))
+                .await
+                .map_err(|e| format!("Finalize task panicked: {}", e))?
+                .map_err(|e| format!("Failed to finalize file: {}", e))?;
 
         let store_done = self.store.clone();
         let task_id = task.id;

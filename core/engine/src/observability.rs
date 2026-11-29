@@ -98,9 +98,7 @@ fn redact_token_prefix(input: &str, prefix: &str) -> String {
                 .unwrap_or(val_slice.len())
         } else {
             val_slice
-                .find(|c: char| {
-                    c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '&'
-                })
+                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '&')
                 .unwrap_or(val_slice.len())
         };
         result.push_str("[REDACTED]");
@@ -138,11 +136,18 @@ pub fn export_diagnostic_bundle(
         logs.push(redact_secrets(line));
     }
 
-    let manifest_bytes = redact_secrets(&serde_json::to_string_pretty(&manifest).unwrap_or_default()).into_bytes();
+    let manifest_bytes =
+        redact_secrets(&serde_json::to_string_pretty(&manifest).unwrap_or_default()).into_bytes();
     let logs_bytes = logs.join("\n").into_bytes();
-    let telem_bytes = redact_secrets(&serde_json::to_string_pretty(&input.telemetry_history).unwrap_or_default()).into_bytes();
-    let probe_bytes = redact_secrets(&serde_json::to_string_pretty(&input.probe_summary).unwrap_or_default()).into_bytes();
-    let settings_bytes = redact_secrets(&serde_json::to_string_pretty(&input.settings_summary).unwrap_or_default()).into_bytes();
+    let telem_bytes =
+        redact_secrets(&serde_json::to_string_pretty(&input.telemetry_history).unwrap_or_default())
+            .into_bytes();
+    let probe_bytes =
+        redact_secrets(&serde_json::to_string_pretty(&input.probe_summary).unwrap_or_default())
+            .into_bytes();
+    let settings_bytes =
+        redact_secrets(&serde_json::to_string_pretty(&input.settings_summary).unwrap_or_default())
+            .into_bytes();
 
     let entries: Vec<(&str, &[u8])> = vec![
         ("manifest.json", &manifest_bytes),
@@ -252,12 +257,36 @@ mod tests {
                    hf_abcdef123456 \
                    --rpc-secret=mysecret";
         let redacted = redact_secrets(raw);
-        assert!(!redacted.contains("deadbeef12345"), "Signed URL leaked: {}", redacted);
-        assert!(!redacted.contains("super_secret_jwt"), "Bearer leaked: {}", redacted);
-        assert!(!redacted.contains("session=xyz987"), "Cookie leaked: {}", redacted);
-        assert!(!redacted.contains("1234567890abcdef"), "GitHub token leaked: {}", redacted);
-        assert!(!redacted.contains("abcdef123456"), "HF token leaked: {}", redacted);
-        assert!(!redacted.contains("mysecret"), "RPC secret leaked: {}", redacted);
+        assert!(
+            !redacted.contains("deadbeef12345"),
+            "Signed URL leaked: {}",
+            redacted
+        );
+        assert!(
+            !redacted.contains("super_secret_jwt"),
+            "Bearer leaked: {}",
+            redacted
+        );
+        assert!(
+            !redacted.contains("session=xyz987"),
+            "Cookie leaked: {}",
+            redacted
+        );
+        assert!(
+            !redacted.contains("1234567890abcdef"),
+            "GitHub token leaked: {}",
+            redacted
+        );
+        assert!(
+            !redacted.contains("abcdef123456"),
+            "HF token leaked: {}",
+            redacted
+        );
+        assert!(
+            !redacted.contains("mysecret"),
+            "RPC secret leaked: {}",
+            redacted
+        );
         assert!(redacted.contains("[REDACTED]"));
         assert!(redacted.contains("[REDACTED_QUERY]"));
     }

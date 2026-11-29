@@ -247,7 +247,10 @@ impl SegmentWorker {
 
                 if let Some(ref tag) = self.etag {
                     let trimmed = tag.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with("W/") && !trimmed.starts_with("w/") {
+                    if !trimmed.is_empty()
+                        && !trimmed.starts_with("W/")
+                        && !trimmed.starts_with("w/")
+                    {
                         req = req.header(IF_RANGE, trimmed);
                     }
                 }
@@ -257,7 +260,8 @@ impl SegmentWorker {
                     Err(e) => {
                         warn!("Worker {} connection error: {}", self.idx, e);
                         retries += 1;
-                        tokio::time::sleep(Duration::from_millis(200 * (1 << retries.min(5)))).await;
+                        tokio::time::sleep(Duration::from_millis(200 * (1 << retries.min(5))))
+                            .await;
                         continue;
                     }
                 };
@@ -284,7 +288,10 @@ impl SegmentWorker {
                         }
                         Ok(None) => break,
                         Err(_) => {
-                            warn!("Worker {} stalled (timeout after {:?})", self.idx, stall_timeout);
+                            warn!(
+                                "Worker {} stalled (timeout after {:?})",
+                                self.idx, stall_timeout
+                            );
                             read_failed = true;
                             break;
                         }
@@ -309,7 +316,8 @@ impl SegmentWorker {
                                 read_failed = true;
                                 break;
                             }
-                            let new_pos = self.pos.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
+                            let new_pos =
+                                self.pos.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
                             let _ = event_tx
                                 .send(WorkerEvent::Progress {
                                     idx: self.idx,
@@ -337,7 +345,8 @@ impl SegmentWorker {
                                 error!("Worker {} pipelined flush error: {}", self.idx, e);
                                 read_failed = true;
                             } else {
-                                let new_pos = self.pos.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
+                                let new_pos =
+                                    self.pos.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
                                 let _ = event_tx
                                     .send(WorkerEvent::Progress {
                                         idx: self.idx,
@@ -350,7 +359,8 @@ impl SegmentWorker {
                     }
                 }
 
-                if !read_failed && self.pos.load(Ordering::SeqCst) > self.end.load(Ordering::SeqCst) {
+                if !read_failed && self.pos.load(Ordering::SeqCst) > self.end.load(Ordering::SeqCst)
+                {
                     chunk_done = true;
                     break;
                 }

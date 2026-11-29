@@ -9,9 +9,16 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum VerificationState {
-    Verified { algorithm: String, digest: String },
+    Verified {
+        algorithm: String,
+        digest: String,
+    },
     Unverified,
-    Mismatch { algorithm: String, expected: String, actual: String },
+    Mismatch {
+        algorithm: String,
+        expected: String,
+        actual: String,
+    },
 }
 
 /// Parses RFC 9530 / RFC 3230 `Digest` headers (e.g. `sha-256=<base64>` or `sha256=<hex>`).

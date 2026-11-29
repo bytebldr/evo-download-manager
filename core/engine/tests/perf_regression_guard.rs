@@ -159,9 +159,13 @@ async fn test_ci_performance_regression_guard() {
         ..Default::default()
     };
     let t0 = Instant::now();
-    let out = adp.download(task, Some(Arc::new(move |t| scb.lock().unwrap().push(t)))).await.unwrap();
+    let out = adp
+        .download(task, Some(Arc::new(move |t| scb.lock().unwrap().push(t))))
+        .await
+        .unwrap();
     assert_eq!(std::fs::metadata(&out).unwrap().len(), cfg_cap10.file_size);
-    let cap10_mbps = (cfg_cap10.file_size as f64 / (1024.0 * 1024.0)) / t0.elapsed().as_secs_f64().max(0.001);
+    let cap10_mbps =
+        (cfg_cap10.file_size as f64 / (1024.0 * 1024.0)) / t0.elapsed().as_secs_f64().max(0.001);
     let max_seen_conns = samples
         .lock()
         .unwrap()

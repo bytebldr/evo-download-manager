@@ -885,7 +885,11 @@ impl WorkScheduler {
                 bytes_downloaded: bytes,
                 speed_bps: 0,
                 bytes_per_sec: 0,
-                first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                first_byte_latency_ms: if fbl_raw == u64::MAX {
+                    None
+                } else {
+                    Some(fbl_raw)
+                },
                 last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                 status,
                 retry_count: w.retry_count.load(Ordering::Relaxed),
@@ -1086,7 +1090,11 @@ impl WorkScheduler {
                     bytes_downloaded: bytes,
                     speed_bps,
                     bytes_per_sec: speed_bps / 8,
-                    first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                    first_byte_latency_ms: if fbl_raw == u64::MAX {
+                        None
+                    } else {
+                        Some(fbl_raw)
+                    },
                     last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status: w.get_status(),
                     retry_count: w.retry_count.load(Ordering::Relaxed),
@@ -1128,7 +1136,11 @@ impl WorkScheduler {
                     bytes_downloaded: bytes,
                     speed_bps: 0,
                     bytes_per_sec: 0,
-                    first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                    first_byte_latency_ms: if fbl_raw == u64::MAX {
+                        None
+                    } else {
+                        Some(fbl_raw)
+                    },
                     last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status,
                     retry_count: w.retry_count.load(Ordering::Relaxed),

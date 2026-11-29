@@ -139,7 +139,10 @@ async fn test_crash_mid_write_resume_and_duplicate_detection() {
         rem -= take;
     }
     let exp_hash = hex::encode(exp_hasher.finalize());
-    assert_eq!(got_hash, exp_hash, "Resumed file hash must match server bytes");
+    assert_eq!(
+        got_hash, exp_hash,
+        "Resumed file hash must match server bytes"
+    );
 
     // Duplicate detection check
     let dup = check_duplicate_download(&store, &url, Some(cfg.file_size));

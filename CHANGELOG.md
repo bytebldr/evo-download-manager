@@ -4,15 +4,14 @@ All notable changes to **Evo Download Manager (EDM)** are documented in this fil
 
 ## [v0.1.5] - 2026-11-29
 
-### 🎉 Release v0.1.5
-- Updated Cargo.toml version to 0.1.5.
-- Integrated performance regression guard CI artifact.
-- Implemented crash‑safe resume enhancements and preflight checks.
-- Added observability with tracing and diagnostic bundle export.
-- Hardened security: secret redaction, SSRF guards, DPAPI secret store.
-- Added metered usage mode and pack refresh URL handling.
-- Prepared distribution docs and macOS signing placeholder.
-- Updated docs and changelog entries for all phases.
+### 🛡️ Hardening, Observability, Daemon & Pack Reliability Release
+- **Performance Regression Guard (CI)**: Added automated `perf_regression_guard` benchmark sweep (`N = 1..64`, unthrottled, server cap = 10, bandwidth limited, N = 64 peak memory) with `perf-report.md` artifact upload.
+- **Reliability & Crash-Safe Resume**: Added preflight disk/path/permission checks, disk-type awareness (HDD vs SSD), network change pause/resume monitor, duplicate detection, and `refresh_url` support across Hugging Face, GitHub, and `yt-dlp` packs.
+- **Observability & Diagnostic Bundle**: Adopted `tracing` with per-download IDs, secret-redacted ring buffer, and ZIP diagnostic bundle export.
+- **Headless Daemon & Pack Routing**: Added token-authenticated loopback daemon (`daemon.rs`) with Origin guard and `PackCapabilities` routing model.
+- **Security Hardening**: Added bidi/zero-width filename sanitizer, redirect SSRF/downgrade validation (`validate_redirect_target`), Windows DPAPI `SecretStore`, and `VerificationState`.
+- **Metered / Cellular Mode & Pack Upgrades**: Added metered-network policy, data-usage cap tracking, connection clamping, GitHub asset selection + rate-limit helper, and Hugging Face repo filters/cache.
+- **Distribution & Version Sync**: Added `DISTRIBUTION.md`, `aria2` GPL-2.0 third-party notice, gated macOS signing CI placeholder, and synchronized all 7 package/extension manifests to `0.1.5`.
 
 ## [v0.1.4] - 2026-11-28
 

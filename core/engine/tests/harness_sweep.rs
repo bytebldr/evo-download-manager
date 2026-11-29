@@ -153,7 +153,10 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
         let s = range_val.to_str().unwrap_or("");
         if let Some(spec) = s.strip_prefix("bytes=") {
             let mut parts = spec.split('-');
-            let st = parts.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let st = parts
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
             let en = parts
                 .next()
                 .and_then(|v| {
@@ -190,7 +193,10 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
         header::CONTENT_LENGTH,
         HeaderValue::from_str(&len.to_string()).unwrap(),
     );
-    resp_headers.insert(header::ETAG, HeaderValue::from_static("\"harness-etag-v1\""));
+    resp_headers.insert(
+        header::ETAG,
+        HeaderValue::from_static("\"harness-etag-v1\""),
+    );
     if is_range {
         resp_headers.insert(
             header::CONTENT_RANGE,
@@ -255,7 +261,9 @@ async fn handle_file(State(state): State<ServerState>, headers: HeaderMap) -> Re
 
 pub async fn start_test_server(cfg: TestServerConfig) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let state = ServerState::new(cfg);
-    let app = Router::new().route("/file.bin", get(handle_file)).with_state(state);
+    let app = Router::new()
+        .route("/file.bin", get(handle_file))
+        .with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {
@@ -286,7 +294,10 @@ async fn run_standard_engine(url: &str, connections: u32, file_size: u64) -> Run
         cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let t0 = Instant::now();
-    let _path = engine.download(task, None).await.expect("standard engine failed");
+    let _path = engine
+        .download(task, None)
+        .await
+        .expect("standard engine failed");
     let elapsed = t0.elapsed();
     let mb_per_sec = (file_size as f64 / (1024.0 * 1024.0)) / elapsed.as_secs_f64().max(0.0001);
     RunMetrics {
@@ -391,10 +402,13 @@ async fn test_phase1_fixed_n_sweep() {
 
     for (label, list) in [("Standard", &std_results), ("Adaptive", &adp_results)] {
         for (n, metrics) in list {
-            let avg_ms = metrics.iter().map(|m| m.elapsed_ms as f64).sum::<f64>() / metrics.len() as f64;
+            let avg_ms =
+                metrics.iter().map(|m| m.elapsed_ms as f64).sum::<f64>() / metrics.len() as f64;
             let avg_mb = metrics.iter().map(|m| m.mb_per_sec).sum::<f64>() / metrics.len() as f64;
-            let avg_eff = metrics.iter().map(|m| m.avg_efficiency).sum::<f64>() / metrics.len() as f64;
-            let avg_ret = metrics.iter().map(|m| m.retries as f64).sum::<f64>() / metrics.len() as f64;
+            let avg_eff =
+                metrics.iter().map(|m| m.avg_efficiency).sum::<f64>() / metrics.len() as f64;
+            let avg_ret =
+                metrics.iter().map(|m| m.retries as f64).sum::<f64>() / metrics.len() as f64;
             let proto = metrics.last().map(|m| m.protocol.as_str()).unwrap_or("");
             println!(
                 "{:<10} | {:>3} | {:>12.1} | {:>10.1} | {:>11.2} | {:>7.1} | {:<10}",
@@ -524,13 +538,22 @@ async fn test_high_speed_16_32_64_comparison() {
     let url_fast = format!("http://{}/file.bin", addr_fast);
 
     println!("\n=== HIGH-SPEED 64+ CONN SERVER (64 MiB, 4 MiB/s per conn) ===");
-    println!("{:<10} | {:>3} | {:>10} | {:>10}", "Engine", "N", "Time(ms)", "MB/s");
+    println!(
+        "{:<10} | {:>3} | {:>10} | {:>10}",
+        "Engine", "N", "Time(ms)", "MB/s"
+    );
     println!("{}", "-".repeat(42));
     for &n in &[16u32, 32, 64] {
         let m_std = run_standard_engine(&url_fast, n, cfg_fast.file_size).await;
-        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec);
+        println!(
+            "{:<10} | {:>3} | {:>10} | {:>10.1}",
+            "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec
+        );
         let m_adp = run_adaptive_fixed_n(&url_fast, n, cfg_fast.file_size).await;
-        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec);
+        println!(
+            "{:<10} | {:>3} | {:>10} | {:>10.1}",
+            "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec
+        );
     }
     srv_fast.abort();
 
@@ -543,13 +566,22 @@ async fn test_high_speed_16_32_64_comparison() {
     let url_un = format!("http://{}/file.bin", addr_un);
 
     println!("\n=== UNTHROTTLED LARGE FILE (128 MiB) ===");
-    println!("{:<10} | {:>3} | {:>10} | {:>10}", "Engine", "N", "Time(ms)", "MB/s");
+    println!(
+        "{:<10} | {:>3} | {:>10} | {:>10}",
+        "Engine", "N", "Time(ms)", "MB/s"
+    );
     println!("{}", "-".repeat(42));
     for &n in &[16u32, 32, 64] {
         let m_std = run_standard_engine(&url_un, n, cfg_unthrottled.file_size).await;
-        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec);
+        println!(
+            "{:<10} | {:>3} | {:>10} | {:>10.1}",
+            "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec
+        );
         let m_adp = run_adaptive_fixed_n(&url_un, n, cfg_unthrottled.file_size).await;
-        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec);
+        println!(
+            "{:<10} | {:>3} | {:>10} | {:>10.1}",
+            "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec
+        );
     }
     srv_un.abort();
 }

@@ -27,9 +27,17 @@ impl Default for MeteredPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeteredDecision {
-    Allow { max_connections: u32 },
-    WarnLargeDownload { size_bytes: u64, threshold_bytes: u64 },
-    PauseCapReached { used_bytes: u64, cap_bytes: u64 },
+    Allow {
+        max_connections: u32,
+    },
+    WarnLargeDownload {
+        size_bytes: u64,
+        threshold_bytes: u64,
+    },
+    PauseCapReached {
+        used_bytes: u64,
+        cap_bytes: u64,
+    },
 }
 
 #[derive(Clone, Default)]

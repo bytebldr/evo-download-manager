@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EDM",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "High-performance live download dashboard and acceleration integration for EDM",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtV+tzzqeXOHGiHRP0VsvjmC8Z8aGDOhULzJ2VkWXrKFczBh+5jEDxpX5jsL/55EmDzb+YeBEf9sX0+V7HQvu5ycm4eSh8VgJVsTAzWPgqKJeqKgbCCqlfOTzC+RETCOAEJk74ZfsQpNlUn1Xb5A2BJTI8Tya0Hl+0azuGhm6DDaaPRB5//ZIAaCy6MU2BleMKSD5zah7YoQoZwTLfTraFfSsXSqTcWrIOoAQhRjNSvACGJSKpzRQ8Dp1TkK7iINMuk1bUNp7Y3H71bgO6f1vSVsnAr/JKE4RQlEldX/QrhdT/AHHJioPOE+18xDkzZRc8w8o6ZJI7pcLS7WUwsKELwIDAQAB",
   "permissions": [
