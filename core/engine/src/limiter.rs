@@ -47,7 +47,7 @@ impl TokenBucketLimiter {
             let burst_floor = now - Duration::from_secs(1);
             let start_at = state.next_available.max(burst_floor);
             state.next_available = start_at + cost;
-            start_at.saturating_duration_since(now)
+            state.next_available.saturating_duration_since(now)
         };
 
         if !sleep_dur.is_zero() {
