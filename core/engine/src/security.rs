@@ -292,6 +292,75 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
     }
 }
 
+/// Checks whether a host is loopback, private, or link-local.
+pub fn is_private_or_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if h == "localhost" || h.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+            }
+        };
+    }
+    false
+}
+
+/// Validates redirect hops:
+/// - Blocks HTTPS -> HTTP protocol downgrades
+/// - Blocks redirects from public hosts to private/loopback/link-local hosts unless allowed
+pub fn validate_redirect_target(
+    current_url: &url::Url,
+    next_url: &url::Url,
+    allow_private_redirects: bool,
+) -> Result<(), String> {
+    if current_url.scheme() == "https" && next_url.scheme() == "http" {
+        return Err(format!(
+            "Blocked HTTPS-to-HTTP downgrade redirect ({} -> {})",
+            current_url, next_url
+        ));
+    }
+    if !allow_private_redirects {
+        let cur_private = current_url
+            .host_str()
+            .map(is_private_or_loopback_host)
+            .unwrap_or(false);
+        let next_private = next_url
+            .host_str()
+            .map(is_private_or_loopback_host)
+            .unwrap_or(false);
+        if !cur_private && next_private {
+            return Err(format!(
+                "Blocked SSRF redirect from public host to private/loopback target '{}'",
+                next_url
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// OS-protected credential store (uses DPAPI on Windows) so tokens are never kept in plaintext.
+pub struct SecretStore;
+
+impl SecretStore {
+    pub fn seal_secret(plaintext: &str) -> Result<Vec<u8>, String> {
+        encrypt_dpapi(plaintext.as_bytes())
+    }
+
+    pub fn unseal_secret(blob: &[u8]) -> Result<String, String> {
+        let raw = decrypt_dpapi(blob)?;
+        String::from_utf8(raw).map_err(|e| format!("Invalid UTF-8 in secret: {}", e))
+    }
+}
+
 /// Detects if an active user-mode or remote debugger is attached to the process.
 pub fn is_debugger_present() -> bool {
     #[cfg(windows)]
@@ -390,5 +459,22 @@ mod tests {
         assert!(!is_safe_to_open_directly("disk.iso"));
         assert!(!is_safe_to_open_directly("image.vhd"));
         assert!(!is_safe_to_open_directly("unknown_payload.xyz"));
+    }
+
+    #[test]
+    fn test_validate_redirect_target_blocks_ssrf_and_downgrade() {
+        let pub_https = url::Url::parse("https://cdn.example.com/file.bin").unwrap();
+        let downgrade_http = url::Url::parse("http://cdn.example.com/file.bin").unwrap();
+        assert!(validate_redirect_target(&pub_https, &downgrade_http, false).is_err());
+
+        let ssrf_loopback = url::Url::parse("https://127.0.0.1/admin").unwrap();
+        assert!(validate_redirect_target(&pub_https, &ssrf_loopback, false).is_err());
+        assert!(validate_redirect_target(&pub_https, &ssrf_loopback, true).is_ok());
+
+        let ssrf_private = url::Url::parse("https://169.254.169.254/latest/meta-data").unwrap();
+        assert!(validate_redirect_target(&pub_https, &ssrf_private, false).is_err());
+
+        let valid_https = url::Url::parse("https://mirror.example.org/file.bin").unwrap();
+        assert!(validate_redirect_target(&pub_https, &valid_https, false).is_ok());
     }
 }

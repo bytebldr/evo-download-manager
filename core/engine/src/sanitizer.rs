@@ -27,12 +27,21 @@ impl Sanitizer {
             .rfind(|s| !s.is_empty() && *s != "..")
             .unwrap_or("download");
 
-        // 2. Filter out control characters and illegal characters
+        // 2. Filter out control characters, Unicode bidi overrides, zero-width chars, and illegal chars
         let mut cleaned: String = last_segment
             .chars()
+            .filter(|&c| {
+                !matches!(
+                    c,
+                    '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{200B}'..='\u{200F}'
+                        | '\u{FEFF}'
+                )
+            })
             .map(|c| match c {
                 '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-                c if (c as u32) < 32 => '_',
+                c if (c as u32) < 32 || c == '\x7f' => '_',
                 c => c,
             })
             .collect();
@@ -135,5 +144,16 @@ mod tests {
             Sanitizer::sanitize_filename("Spaces In Name.7z"),
             "Spaces In Name.7z"
         );
+
+        // Malicious corpus: bidi override (RTLO), traversal, reserved names, over-long
+        let rtlo = format!("invoice\u{202E}gpj.exe");
+        let sanitized_rtlo = Sanitizer::sanitize_filename(&rtlo);
+        assert!(!sanitized_rtlo.contains('\u{202E}'));
+        assert_eq!(sanitized_rtlo, "invoicegpj.exe");
+        assert_eq!(
+            Sanitizer::sanitize_filename("..\\..\\Windows\\System32\\cmd.exe"),
+            "cmd.exe"
+        );
+        assert!(Sanitizer::sanitize_filename(&"x".repeat(400)).len() <= 255);
     }
 }

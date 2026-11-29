@@ -6,6 +6,28 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum VerificationState {
+    Verified { algorithm: String, digest: String },
+    Unverified,
+    Mismatch { algorithm: String, expected: String, actual: String },
+}
+
+/// Parses RFC 9530 / RFC 3230 `Digest` headers (e.g. `sha-256=<base64>` or `sha256=<hex>`).
+pub fn parse_digest_header(header_val: &str) -> Option<(String, String)> {
+    for part in header_val.split(',') {
+        let trimmed = part.trim();
+        if let Some((alg, val)) = trimmed.split_once('=') {
+            let norm_alg = alg.trim().to_ascii_lowercase().replace('-', "");
+            if matches!(norm_alg.as_str(), "sha256" | "sha1" | "md5") {
+                return Some((norm_alg, val.trim().trim_matches(':').to_string()));
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRange {
     pub start: u64,

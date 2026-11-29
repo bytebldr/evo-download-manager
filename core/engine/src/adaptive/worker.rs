@@ -562,6 +562,7 @@ impl AdaptiveWorker {
                 if scheme != "http" && scheme != "https" {
                     return Err(format!("Blocked unsafe redirect scheme '{}'", scheme));
                 }
+                crate::security::validate_redirect_target(&current_url, &next_url, false)?;
                 // Explicit drop of AUTHORIZATION if any client middleware attached it
                 let _ = AUTHORIZATION;
                 current_url = next_url;
