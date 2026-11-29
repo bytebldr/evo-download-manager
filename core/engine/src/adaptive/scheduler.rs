@@ -878,6 +878,7 @@ impl WorkScheduler {
             }
             other => other,
         };
+        let fbl_raw = w.first_byte_latency_ms.load(Ordering::Relaxed);
         self.archived_workers.insert(
             w.idx,
             WorkerTelemetry {
@@ -887,6 +888,9 @@ impl WorkScheduler {
                 pos: w.pos.load(Ordering::Relaxed),
                 bytes_downloaded: bytes,
                 speed_bps: 0,
+                bytes_per_sec: 0,
+                first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                 status,
                 retry_count: w.retry_count.load(Ordering::Relaxed),
             },
@@ -958,6 +962,40 @@ impl WorkScheduler {
                     || s == WorkerStatus::Stalled
             })
             .count() as u32
+    }
+
+    /// Returns `(open_workers, active_workers)` where `open_workers` are non-cancelled
+    /// Connecting/Downloading/Stalled workers and `active_workers` received bytes within `window_ms`.
+    pub fn open_and_active_counts(&self, now_ms: u64, window_ms: u64) -> (u32, u32) {
+        let mut open = 0u32;
+        let mut active = 0u32;
+        for w in &self.workers {
+            if w.cancelled.load(Ordering::Relaxed) {
+                continue;
+            }
+            let s = w.get_status();
+            if s == WorkerStatus::Connecting
+                || s == WorkerStatus::Downloading
+                || s == WorkerStatus::Stalled
+            {
+                open += 1;
+                let last_b = w.last_bytes_epoch_ms.load(Ordering::Relaxed);
+                if last_b > 0 && now_ms.saturating_sub(last_b) <= window_ms {
+                    active += 1;
+                }
+            }
+        }
+        (open, active)
+    }
+
+    pub fn total_retries(&self) -> u32 {
+        let archived: u32 = self.archived_workers.values().map(|w| w.retry_count).sum();
+        let live: u32 = self
+            .workers
+            .iter()
+            .map(|w| w.retry_count.load(Ordering::Relaxed))
+            .sum();
+        archived.saturating_add(live)
     }
 
     pub fn active_error_count(&self) -> u32 {
@@ -1041,6 +1079,7 @@ impl WorkScheduler {
                 w.speed_bps.load(Ordering::Relaxed)
             };
 
+            let fbl_raw = w.first_byte_latency_ms.load(Ordering::Relaxed);
             merged.insert(
                 w.idx,
                 WorkerTelemetry {
@@ -1050,6 +1089,9 @@ impl WorkScheduler {
                     pos,
                     bytes_downloaded: bytes,
                     speed_bps,
+                    bytes_per_sec: speed_bps / 8,
+                    first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                    last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status: w.get_status(),
                     retry_count: w.retry_count.load(Ordering::Relaxed),
                 },
@@ -1079,6 +1121,7 @@ impl WorkScheduler {
                 WorkerStatus::Failed => WorkerStatus::Failed,
                 _ => WorkerStatus::Completed,
             };
+            let fbl_raw = w.first_byte_latency_ms.load(Ordering::Relaxed);
             merged.insert(
                 w.idx,
                 WorkerTelemetry {
@@ -1088,6 +1131,9 @@ impl WorkScheduler {
                     pos: w.pos.load(Ordering::Relaxed),
                     bytes_downloaded: bytes,
                     speed_bps: 0,
+                    bytes_per_sec: 0,
+                    first_byte_latency_ms: if fbl_raw == u64::MAX { None } else { Some(fbl_raw) },
+                    last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status,
                     retry_count: w.retry_count.load(Ordering::Relaxed),
                 },

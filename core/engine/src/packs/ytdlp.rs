@@ -615,6 +615,7 @@ impl YtDlpPack {
                     speed_bps: 0,
                     status: WorkerStatus::Connecting,
                     retry_count: 0,
+                ..Default::default()
                 }],
                 updated_at: Utc::now(),
                 ..Default::default()
@@ -721,6 +722,7 @@ impl YtDlpPack {
                                                 speed_bps: 0,
                                                 status: WorkerStatus::Downloading,
                                                 retry_count: 0,
+                ..Default::default()
                                             }],
                                             updated_at: Utc::now(),
                                             ..Default::default()
@@ -778,6 +780,7 @@ impl YtDlpPack {
                                             speed_bps: 0,
                                             status: WorkerStatus::Downloading,
                                             retry_count: 0,
+                ..Default::default()
                                         }],
                                         updated_at: Utc::now(),
                                         ..Default::default()
@@ -892,6 +895,7 @@ impl YtDlpPack {
                                                 speed_bps,
                                                 status: WorkerStatus::Downloading,
                                                 retry_count: 0,
+                ..Default::default()
                                             }],
                                             updated_at: Utc::now(),
                                             ..Default::default()
@@ -959,6 +963,7 @@ impl YtDlpPack {
                                         speed_bps: 0,
                                         status: WorkerStatus::Downloading,
                                         retry_count: 0,
+                ..Default::default()
                                     }],
                                     updated_at: Utc::now(),
                                     ..Default::default()
@@ -1075,6 +1080,7 @@ impl YtDlpPack {
                     speed_bps: 0,
                     status: WorkerStatus::Completed,
                     retry_count: 0,
+                ..Default::default()
                 }],
                 updated_at: Utc::now(),
                 ..Default::default()

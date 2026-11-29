@@ -619,6 +619,9 @@ impl AdaptiveEngine {
 
         let mut etag_restarts = 0u32;
         let mut retry_gap_attempts = 0u32;
+        let mut http_429_count = 0u32;
+        let mut http_503_count = 0u32;
+        let mut reset_count = 0u32;
         let start_time = Instant::now();
         let mut smoothed_speed_bytes: f64 = 0.0;
         let mut smoothed_eta_sec: Option<u64> = None;
@@ -712,6 +715,7 @@ impl AdaptiveEngine {
                             });
                         }
                         Some(AdaptiveWorkerEvent::TransientError { .. }) => {
+                            reset_count = reset_count.saturating_add(1);
                             controller.record_transient_error();
                         }
                         Some(AdaptiveWorkerEvent::ServerIgnoredRange { idx }) => {
@@ -964,8 +968,13 @@ impl AdaptiveEngine {
                                 return Err("Server Last-Modified changed repeatedly mid-download".into());
                             }
                         }
-                        Some(AdaptiveWorkerEvent::RateLimited { idx, retry_after }) => {
-                            warn!("Worker {} reported rate limiting from host", idx);
+                        Some(AdaptiveWorkerEvent::RateLimited { idx, status_code, retry_after }) => {
+                            if status_code == 429 {
+                                http_429_count = http_429_count.saturating_add(1);
+                            } else if status_code == 503 {
+                                http_503_count = http_503_count.saturating_add(1);
+                            }
+                            warn!("Worker {} reported HTTP {} rate limiting from host", idx, status_code);
                             let decision = controller.evaluate_sample(
                                 sample_bytes,
                                 last_sample_time.elapsed(),
@@ -1345,6 +1354,14 @@ impl AdaptiveEngine {
                         };
 
                         let stable_conns = controller.stable_target().max(1);
+                        let now_ms = epoch_ms_now();
+                        let (open_workers, active_workers) =
+                            scheduler.open_and_active_counts(now_ms, 1000);
+                        let efficiency = if open_workers > 0 {
+                            (active_workers as f64 / open_workers as f64).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
                         let telemetry = AdaptiveTelemetry {
                             download_id: task.id.to_string(),
                             total_bytes: total_size,
@@ -1356,9 +1373,13 @@ impl AdaptiveEngine {
                             } else {
                                 (smoothed_speed_bytes as u64) * 8
                             },
+                            aggregate_goodput_bytes_per_sec: effective_rate_bytes,
                             upload_throughput_bps: 0,
                             uploaded_bytes: 0,
                             active_connections: stable_conns,
+                            open_workers,
+                            active_workers,
+                            efficiency,
                             target_connections: controller.current_connections().max(1),
                             live_workers: scheduler.active_count(),
                             max_allowed_connections: task.config.max_connections,
@@ -1371,6 +1392,13 @@ impl AdaptiveEngine {
                             negotiated_protocol: controller.protocol().as_str().to_string(),
                             hedged_requests_won: scheduler.hedged_requests_won(),
                             coalesced_write_ops: writer_handle.coalesced_write_ops(),
+                            writer_channel_depth: writer_tx.channel_depth(),
+                            writer_channel_capacity: writer_tx.channel_capacity(),
+                            writer_fill_ratio: writer_tx.fill_ratio(),
+                            total_retries: scheduler.total_retries(),
+                            http_429_count,
+                            http_503_count,
+                            reset_count,
                         };
 
                         debug!(

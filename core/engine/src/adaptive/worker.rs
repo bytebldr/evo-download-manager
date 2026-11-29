@@ -56,6 +56,7 @@ pub enum AdaptiveWorkerEvent {
     },
     RateLimited {
         idx: u32,
+        status_code: u16,
         retry_after: Option<Duration>,
     },
     TransientError {
@@ -226,6 +227,8 @@ pub struct AdaptiveWorker {
     pub pos: Arc<AtomicU64>,
     pub bytes_downloaded: Arc<AtomicU64>,
     pub last_activity_ms: Arc<AtomicU64>,
+    pub first_byte_latency_ms: Arc<AtomicU64>,
+    pub last_bytes_epoch_ms: Arc<AtomicU64>,
     pub status: Arc<AtomicU8>,
     pub retry_count: Arc<AtomicU32>,
     pub speed_bps: Arc<AtomicU64>,
@@ -269,6 +272,8 @@ impl AdaptiveWorker {
             pos: Arc::new(AtomicU64::new(pos)),
             bytes_downloaded: Arc::new(AtomicU64::new(0)),
             last_activity_ms: Arc::new(AtomicU64::new(now)),
+            first_byte_latency_ms: Arc::new(AtomicU64::new(u64::MAX)),
+            last_bytes_epoch_ms: Arc::new(AtomicU64::new(0)),
             status: Arc::new(AtomicU8::new(0)), // 0 = Connecting
             retry_count: Arc::new(AtomicU32::new(0)),
             speed_bps: Arc::new(AtomicU64::new(0)),
@@ -658,6 +663,13 @@ impl AdaptiveWorker {
             {
                 Ok(Some(r)) => {
                     let ttfb = ttfb_start.elapsed();
+                    let ttfb_ms = ttfb.as_millis() as u64;
+                    let _ = self.first_byte_latency_ms.compare_exchange(
+                        u64::MAX,
+                        ttfb_ms,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
                     let _ = event_tx
                         .send(AdaptiveWorkerEvent::TtfbMeasured {
                             idx: self.idx,
@@ -746,6 +758,7 @@ impl AdaptiveWorker {
                 let _ = event_tx
                     .send(AdaptiveWorkerEvent::RateLimited {
                         idx: self.idx,
+                        status_code: status.as_u16(),
                         retry_after,
                     })
                     .await;
@@ -1033,6 +1046,7 @@ impl AdaptiveWorker {
                 }
                 staging.extend_from_slice(&next_chunk);
                 attempt_bytes = attempt_bytes.saturating_add(chunk_len);
+                self.last_bytes_epoch_ms.store(epoch_ms_now(), Ordering::Relaxed);
                 self.mark_activity();
 
                 if attempt_bytes >= SUSTAINED_PROGRESS_RESET_BYTES && retries > 0 {

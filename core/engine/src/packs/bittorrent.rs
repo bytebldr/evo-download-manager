@@ -610,6 +610,7 @@ impl BitTorrentPack {
                         speed_bps: worker_speed,
                         status,
                         retry_count: 0,
+                        ..Default::default()
                     });
                 }
             } else {
@@ -633,6 +634,7 @@ impl BitTorrentPack {
                         WorkerStatus::Connecting
                     },
                     retry_count: 0,
+                    ..Default::default()
                 });
             }
 

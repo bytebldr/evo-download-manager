@@ -106,6 +106,7 @@ impl FfmpegSupervisor {
                                 speed_bps: 0,
                                 status: WorkerStatus::Completed,
                                 retry_count: 0,
+                                ..Default::default()
                             }],
                             updated_at: Utc::now(),
                             ..Default::default()

@@ -114,7 +114,7 @@ pub enum WorkerStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkerTelemetry {
     pub idx: u32,
     pub start: u64,
@@ -122,8 +122,20 @@ pub struct WorkerTelemetry {
     pub pos: u64,
     pub bytes_downloaded: u64,
     pub speed_bps: u64,
+    #[serde(default)]
+    pub bytes_per_sec: u64,
+    #[serde(default)]
+    pub first_byte_latency_ms: Option<u64>,
+    #[serde(default)]
+    pub last_byte_at_ms: u64,
     pub status: WorkerStatus,
     pub retry_count: u32,
+}
+
+impl Default for WorkerStatus {
+    fn default() -> Self {
+        Self::Connecting
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,10 +147,18 @@ pub struct AdaptiveTelemetry {
     pub instant_throughput_bps: u64,
     pub rolling_throughput_bps: u64,
     #[serde(default)]
+    pub aggregate_goodput_bytes_per_sec: u64,
+    #[serde(default)]
     pub upload_throughput_bps: u64,
     #[serde(default)]
     pub uploaded_bytes: u64,
     pub active_connections: u32,
+    #[serde(default)]
+    pub open_workers: u32,
+    #[serde(default)]
+    pub active_workers: u32,
+    #[serde(default)]
+    pub efficiency: f64,
     #[serde(default)]
     pub target_connections: u32,
     #[serde(default)]
@@ -157,6 +177,20 @@ pub struct AdaptiveTelemetry {
     pub hedged_requests_won: u32,
     #[serde(default)]
     pub coalesced_write_ops: u64,
+    #[serde(default)]
+    pub writer_channel_depth: usize,
+    #[serde(default)]
+    pub writer_channel_capacity: usize,
+    #[serde(default)]
+    pub writer_fill_ratio: f64,
+    #[serde(default)]
+    pub total_retries: u32,
+    #[serde(default)]
+    pub http_429_count: u32,
+    #[serde(default)]
+    pub http_503_count: u32,
+    #[serde(default)]
+    pub reset_count: u32,
 }
 
 impl Default for AdaptiveTelemetry {
@@ -168,9 +202,13 @@ impl Default for AdaptiveTelemetry {
             progress_pct: 0.0,
             instant_throughput_bps: 0,
             rolling_throughput_bps: 0,
+            aggregate_goodput_bytes_per_sec: 0,
             upload_throughput_bps: 0,
             uploaded_bytes: 0,
             active_connections: 0,
+            open_workers: 0,
+            active_workers: 0,
+            efficiency: 0.0,
             target_connections: 0,
             live_workers: 0,
             max_allowed_connections: 0,
@@ -183,6 +221,13 @@ impl Default for AdaptiveTelemetry {
             negotiated_protocol: String::new(),
             hedged_requests_won: 0,
             coalesced_write_ops: 0,
+            writer_channel_depth: 0,
+            writer_channel_capacity: 0,
+            writer_fill_ratio: 0.0,
+            total_retries: 0,
+            http_429_count: 0,
+            http_503_count: 0,
+            reset_count: 0,
         }
     }
 }

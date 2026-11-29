@@ -63,6 +63,7 @@ enum WriterCommand {
 #[derive(Clone)]
 pub struct PipelinedWriterTx {
     sender: mpsc::Sender<WriterCommand>,
+    channel_capacity: usize,
     byte_budget: Arc<Semaphore>,
     max_buffered_bytes: usize,
     cancelled: Arc<AtomicBool>,
@@ -138,6 +139,22 @@ impl PipelinedWriterTx {
     pub fn cancel_and_close_budget(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.byte_budget.close();
+    }
+
+    pub fn channel_capacity(&self) -> usize {
+        self.channel_capacity
+    }
+
+    pub fn channel_depth(&self) -> usize {
+        self.channel_capacity.saturating_sub(self.sender.capacity())
+    }
+
+    pub fn fill_ratio(&self) -> f64 {
+        if self.channel_capacity == 0 {
+            0.0
+        } else {
+            (self.channel_depth() as f64 / self.channel_capacity as f64).clamp(0.0, 1.0)
+        }
     }
 
     pub async fn flush(&self) -> io::Result<()> {
@@ -231,6 +248,7 @@ impl PipelinedWriterHandle {
 
         let tx = PipelinedWriterTx {
             sender: sender.clone(),
+            channel_capacity,
             byte_budget: byte_budget.clone(),
             max_buffered_bytes,
             cancelled: cancelled.clone(),
@@ -291,6 +309,18 @@ impl PipelinedWriterHandle {
     pub fn cancel_and_close_budget(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.byte_budget.close();
+    }
+
+    pub fn channel_capacity(&self) -> usize {
+        self.tx.channel_capacity()
+    }
+
+    pub fn channel_depth(&self) -> usize {
+        self.tx.channel_depth()
+    }
+
+    pub fn fill_ratio(&self) -> f64 {
+        self.tx.fill_ratio()
     }
 
     pub async fn flush(&self) -> io::Result<()> {
