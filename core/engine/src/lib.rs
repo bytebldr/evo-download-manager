@@ -6,6 +6,7 @@ pub mod batch_import;
 pub mod engine;
 pub mod limiter;
 pub mod media;
+pub mod observability;
 pub mod packs;
 pub mod planner;
 pub mod probe;
