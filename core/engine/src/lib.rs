@@ -3,6 +3,7 @@ pub mod adaptive_wrapper;
 pub mod automation;
 pub mod batch;
 pub mod batch_import;
+pub mod daemon;
 pub mod engine;
 pub mod limiter;
 pub mod media;

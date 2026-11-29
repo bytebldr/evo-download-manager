@@ -40,6 +40,67 @@ pub use ytdlp::{MediaFormat, MediaMetadata, YtDlpPack};
 
 use serde::{Deserialize, Serialize};
 
+pub const PACK_API_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackCapabilities {
+    pub pack_id: FeaturePackId,
+    pub api_version: u32,
+    pub resumable: bool,
+    pub multi_source: bool,
+    pub needs_auth: bool,
+    pub supports_refresh: bool,
+    pub max_connections: u32,
+}
+
+impl PackCapabilities {
+    pub fn validate_api_version(&self) -> Result<(), String> {
+        if self.api_version != PACK_API_VERSION {
+            return Err(format!(
+                "Incompatible pack '{}' API version {} (expected {})",
+                self.pack_id.as_str(),
+                self.api_version,
+                PACK_API_VERSION
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Selects the highest-priority compatible pack by capability & target URL.
+pub fn route_by_capability(
+    url: &str,
+    mirror_count: usize,
+    registry: &[PackCapabilities],
+) -> Result<FeaturePackId, String> {
+    let mut best: Option<(u8, FeaturePackId)> = None;
+    for cap in registry {
+        cap.validate_api_version()?;
+        let score = match cap.pack_id {
+            FeaturePackId::Aria2Pack => Aria2Pack::can_handle(url, mirror_count),
+            FeaturePackId::HttpPack => {
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    50
+                } else {
+                    0
+                }
+            }
+            _ => {
+                let classified = FeaturePackManager::classify_target(url);
+                if classified.pack_id == cap.pack_id {
+                    95
+                } else {
+                    0
+                }
+            }
+        };
+        if score > 0 && best.map_or(true, |(b_score, _)| score > b_score) {
+            best = Some((score, cap.pack_id));
+        }
+    }
+    Ok(best.map(|(_, id)| id).unwrap_or(FeaturePackId::HttpPack))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FeaturePackId {
     HttpPack,
@@ -561,6 +622,47 @@ mod tests {
         );
         assert_eq!(torrent_url_target.pack_id, FeaturePackId::BitTorrentPack);
         assert!(torrent_url_target.is_p2p);
+
+        let caps = vec![
+            PackCapabilities {
+                pack_id: FeaturePackId::HttpPack,
+                api_version: PACK_API_VERSION,
+                resumable: true,
+                multi_source: false,
+                needs_auth: false,
+                supports_refresh: false,
+                max_connections: 64,
+            },
+            PackCapabilities {
+                pack_id: FeaturePackId::Aria2Pack,
+                api_version: PACK_API_VERSION,
+                resumable: true,
+                multi_source: true,
+                needs_auth: false,
+                supports_refresh: false,
+                max_connections: 16,
+            },
+        ];
+        assert_eq!(
+            route_by_capability("https://example.com/file.bin", 0, &caps).unwrap(),
+            FeaturePackId::HttpPack
+        );
+        assert_eq!(
+            route_by_capability("https://example.com/file.bin", 2, &caps).unwrap(),
+            FeaturePackId::Aria2Pack
+        );
+
+        let bad_caps = vec![PackCapabilities {
+            pack_id: FeaturePackId::Aria2Pack,
+            api_version: PACK_API_VERSION + 99,
+            resumable: true,
+            multi_source: true,
+            needs_auth: false,
+            supports_refresh: false,
+            max_connections: 16,
+        }];
+        let err = route_by_capability("https://example.com/file.bin", 0, &bad_caps).unwrap_err();
+        assert!(err.contains("Incompatible pack"));
 
         // Verify that random URLs with /torrent/ in the path do not trigger false positives
         let article_target =
