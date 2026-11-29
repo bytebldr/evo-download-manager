@@ -11,7 +11,7 @@ All notable changes to **Evo Download Manager (EDM)** are documented in this fil
 - **Headless Daemon & Pack Routing**: Added token-authenticated loopback daemon (`daemon.rs`) with Origin guard and `PackCapabilities` routing model.
 - **Security Hardening**: Added bidi/zero-width filename sanitizer, redirect SSRF/downgrade validation (`validate_redirect_target`), Windows DPAPI `SecretStore`, and `VerificationState`.
 - **Metered / Cellular Mode & Pack Upgrades**: Added metered-network policy, data-usage cap tracking, connection clamping, GitHub asset selection + rate-limit helper, and Hugging Face repo filters/cache.
-- **Distribution & Version Sync**: Added `DISTRIBUTION.md`, `aria2` GPL-2.0 third-party notice, gated macOS signing CI placeholder, and synchronized all 7 package/extension manifests to `0.1.5`.
+- **Distribution & Version Sync**: Added `DISTRIBUTION.md`, `aria2` GPL-2.0 third-party notice, and synchronized all 7 package/extension manifests to `0.1.5`.
 
 ## [v0.1.4] - 2026-11-28
 
