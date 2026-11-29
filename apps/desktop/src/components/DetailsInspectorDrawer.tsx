@@ -461,9 +461,9 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                           const pct = Math.min(100, Math.round((done / range) * 100));
 
                           return (
-                            <tr key={w.idx || idx + 1} className="hover:bg-white/[0.025] transition-colors">
+                            <tr key={w.idx ?? idx} className="hover:bg-white/[0.025] transition-colors">
                               <td className="py-1.5 px-2 font-medium text-[var(--text-primary)]">
-                                Worker #{w.idx || idx + 1}
+                                Worker #{(w.idx ?? idx) + 1}
                               </td>
                               <td className="py-1.5 px-2 text-[var(--text-secondary)]">
                                 {formatBytes(w.start)} – {formatBytes(w.end)}

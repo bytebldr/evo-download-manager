@@ -252,7 +252,7 @@ export const AppToolbar: React.FC<AppToolbarProps> = ({
               tauriWindowClose();
             }}
             aria-label="Close window"
-            className="h-8 w-8 rounded-lg border border-[var(--accent)]/45 flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 hover:border-rose-600 transition-colors cursor-pointer"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>

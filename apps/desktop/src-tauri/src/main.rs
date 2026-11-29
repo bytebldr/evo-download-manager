@@ -885,7 +885,7 @@ fn main() {
                         };
 
                         let tooltip = if active_count == 0 {
-                            "EDM — All downloads complete".to_string()
+                            "EDM — No active downloads".to_string()
                         } else {
                             let mbps = (agg_bps as f64) / (1024.0 * 1024.0);
                             format!("EDM — {} downloading ({:.1} MB/s)", active_count, mbps)

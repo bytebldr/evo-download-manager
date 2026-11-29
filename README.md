@@ -151,11 +151,7 @@ cargo test --workspace
 - [**Contributing Guide**](docs/CONTRIBUTING.md) — Local setup, coding standards, and pull request workflow.
 - [**Privacy Policy**](PRIVACY.md) — Details on local-only network activity, zero telemetry, and browser extension permissions (Chrome Web Store Limited Use compliant).
 - [**Security Policy**](docs/SECURITY.md) — Vulnerability reporting and local IPC/integrity guarantees.
-- [**Third-Party Notices**](THIRD_PARTY_NOTICES.md) — Microsoft Edge WebView2 Redistributable, Tauri NSIS attribution, `aria2` (GPL-2.0), and open-source dependency licenses.
-
-### 🙏 Credits & External Helpers
-- [**aria2**](https://github.com/aria2/aria2) (GPL-2.0) — Used as an optional external helper process over localhost JSON-RPC for Metalink (`.meta4`/`.metalink`) and multi-mirror downloads.
-- [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) & [**FFmpeg**](https://ffmpeg.org/) — Used as external helper processes for media extraction and lossless stream muxing.
+- [**Third-Party Notices**](THIRD_PARTY_NOTICES.md) — Microsoft Edge WebView2 Redistributable, Tauri NSIS attribution, and open-source dependency licenses.
 
 ---
 

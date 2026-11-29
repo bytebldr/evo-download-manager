@@ -2,6 +2,18 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.1.5] - 2026-11-29
+
+### 🎉 Release v0.1.5
+- Updated Cargo.toml version to 0.1.5.
+- Integrated performance regression guard CI artifact.
+- Implemented crash‑safe resume enhancements and preflight checks.
+- Added observability with tracing and diagnostic bundle export.
+- Hardened security: secret redaction, SSRF guards, DPAPI secret store.
+- Added metered usage mode and pack refresh URL handling.
+- Prepared distribution docs and macOS signing placeholder.
+- Updated docs and changelog entries for all phases.
+
 ## [v0.1.4] - 2026-11-28
 
 ### ⚡ 32-Parallel Engine Optimization, Crash-Safe I/O, Feature Pack Parity & Low-RAM Lifecycle
