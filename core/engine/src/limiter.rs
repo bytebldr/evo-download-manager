@@ -10,8 +10,7 @@ pub struct TokenBucketLimiter {
 }
 
 struct BucketState {
-    tokens: f64,
-    last_update: Instant,
+    next_available: Instant,
 }
 
 impl TokenBucketLimiter {
@@ -19,8 +18,8 @@ impl TokenBucketLimiter {
         Self {
             bytes_per_sec: Arc::new(AtomicU64::new(bytes_per_sec)),
             state: Arc::new(Mutex::new(BucketState {
-                tokens: bytes_per_sec as f64,
-                last_update: Instant::now(),
+                // Allow an initial 1-second burst capacity, matching classic token-bucket semantics.
+                next_available: Instant::now() - Duration::from_secs(1),
             })),
         }
     }
@@ -33,33 +32,26 @@ impl TokenBucketLimiter {
         self.bytes_per_sec.load(Ordering::Relaxed)
     }
 
-    /// Acquires permission to transmit `bytes` amount of data.
-    /// Sleeps asynchronously if token capacity is exceeded.
+    /// Acquires permission to transmit `bytes` amount of data using fair FIFO time-slot
+    /// reservation. Completely bypassed (zero locks) when `limit == 0`.
     pub async fn acquire(&self, bytes: u64) {
         let limit = self.bytes_per_sec.load(Ordering::Relaxed);
-        if limit == 0 {
+        if limit == 0 || bytes == 0 {
             return; // 0 = unlimited
         }
 
-        loop {
+        let cost = Duration::from_secs_f64(bytes as f64 / limit as f64);
+        let sleep_dur = {
             let mut state = self.state.lock().await;
             let now = Instant::now();
-            let elapsed = now.duration_since(state.last_update).as_secs_f64();
-            state.last_update = now;
+            let burst_floor = now - Duration::from_secs(1);
+            let start_at = state.next_available.max(burst_floor);
+            state.next_available = start_at + cost;
+            start_at.saturating_duration_since(now)
+        };
 
-            // Replenish tokens up to 1 second capacity
-            state.tokens = (state.tokens + elapsed * (limit as f64)).min(limit as f64);
-
-            if state.tokens >= bytes as f64 {
-                state.tokens -= bytes as f64;
-                return;
-            }
-
-            // Calculate required wait time
-            let needed = bytes as f64 - state.tokens;
-            let wait_secs = needed / (limit as f64);
-            drop(state); // release lock before sleeping
-            tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
+        if !sleep_dur.is_zero() {
+            tokio::time::sleep(sleep_dur).await;
         }
     }
 }

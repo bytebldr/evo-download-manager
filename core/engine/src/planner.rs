@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SegmentPlan {
@@ -97,6 +99,73 @@ impl Planner {
         let new_second_start = new_first_end + 1;
 
         Some((new_first_end, new_second_start))
+    }
+}
+
+/// Thread-safe work-stealing queue of byte-range chunks `[start, end]` (inclusive).
+/// Workers pull small chunks (typically 256 KiB–4 MiB) dynamically so fast workers
+/// absorb more work and slow workers never stall the tail.
+pub struct ChunkQueue {
+    queue: Mutex<VecDeque<(u64, u64)>>,
+}
+
+impl ChunkQueue {
+    /// Computes an appropriate chunk size for `total_size` and `target_connections`,
+    /// clamped to `[256 KiB, 4 MiB]` (or `1..=4 MiB` for large files).
+    pub fn recommended_chunk_size(total_size: u64, target_connections: u32) -> u64 {
+        let conns = target_connections.max(1) as u64;
+        // Aim for ~2-4 chunks per worker so work-stealing balances tail latency.
+        let ideal = total_size / (conns * 2);
+        ideal.clamp(256 * 1024, 4 * 1024 * 1024)
+    }
+
+    pub fn from_total(total_size: u64, chunk_size: u64) -> Self {
+        if total_size == 0 {
+            return Self {
+                queue: Mutex::new(VecDeque::new()),
+            };
+        }
+        Self::from_ranges(&[(0, total_size - 1)], chunk_size)
+    }
+
+    pub fn from_ranges(ranges: &[(u64, u64)], chunk_size: u64) -> Self {
+        let step = chunk_size.max(64 * 1024);
+        let mut deque = VecDeque::new();
+        for &(r_start, r_end) in ranges {
+            if r_end < r_start {
+                continue;
+            }
+            let mut cur = r_start;
+            while cur <= r_end {
+                let end = cur.saturating_add(step - 1).min(r_end);
+                deque.push_back((cur, end));
+                if end == u64::MAX {
+                    break;
+                }
+                cur = end + 1;
+            }
+        }
+        Self {
+            queue: Mutex::new(deque),
+        }
+    }
+
+    pub fn pop_next(&self) -> Option<(u64, u64)> {
+        self.queue.lock().unwrap_or_else(|p| p.into_inner()).pop_front()
+    }
+
+    /// Re-queues an unfinished sub-range `[pos, end]` to the front so it resumes from `pos`.
+    pub fn push_front(&self, start: u64, end: u64) {
+        if start <= end {
+            self.queue
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push_front((start, end));
+        }
+    }
+
+    pub fn remaining_chunks(&self) -> usize {
+        self.queue.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 }
 

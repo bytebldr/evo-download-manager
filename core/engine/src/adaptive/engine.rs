@@ -490,7 +490,13 @@ impl AdaptiveEngine {
             let save_dir = task.save_dir.clone();
             let fname = filename.clone();
             tokio::task::spawn_blocking(move || {
-                PipelinedWriterHandle::new(&save_dir, &fname, total_size, 256)
+                PipelinedWriterHandle::with_byte_budget(
+                    &save_dir,
+                    &fname,
+                    total_size,
+                    2048,
+                    64 * 1024 * 1024,
+                )
             })
             .await
             .map_err(|e| format!("Writer init task panicked: {}", e))?
@@ -516,7 +522,13 @@ impl AdaptiveEngine {
         let paused_until_ms = Arc::new(AtomicU64::new(
             host_circuit.paused_until_ms.load(Ordering::Acquire),
         ));
-        let active_proto = host_circuit.preferred_protocol().unwrap_or(initial_proto);
+        // Force HTTP/1.1 separate TCP connections for segmented downloads so N workers
+        // do not multiplex onto a single HTTP/2 connection.
+        let active_proto = if is_resumable {
+            TransportProtocol::Http1
+        } else {
+            host_circuit.preferred_protocol().unwrap_or(initial_proto)
+        };
         let worker_client = client_pair.client_for_worker(0, active_proto);
 
         let mut scheduler = WorkScheduler::new(

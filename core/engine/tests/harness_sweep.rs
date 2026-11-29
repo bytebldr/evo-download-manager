@@ -405,3 +405,71 @@ async fn test_phase1_fixed_n_sweep() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn test_phase2_per_connection_throttled_scaling() {
+    // 512 KiB/s per connection on a 12 MiB file:
+    // N=1 -> ~0.5 MB/s (~24s if full, so use 6 MiB or 1 MiB/s per conn on 8 MiB -> N=1 ~8s, N=8 ~1s, N=16 ~0.5s, N=32 ~0.25s, N=64 ~0.13s)
+    // Use 1 MiB/s per connection on 16 MiB file for clear scaling across N=4, 8, 16, 32, 64
+    let cfg = TestServerConfig {
+        file_size: 16 * 1024 * 1024,
+        per_connection_bps: Some(1024 * 1024),
+        ..Default::default()
+    };
+    let (addr, server_handle) = start_test_server(cfg.clone()).await;
+    let url = format!("http://{}/file.bin", addr);
+
+    let ns = [4u32, 8, 16, 32, 64];
+    println!("\n=== PER-CONNECTION THROTTLED SCALING (16 MiB, 1 MiB/s per conn) ===");
+    println!(
+        "{:<10} | {:>3} | {:>12} | {:>10} | {:>11}",
+        "Engine", "N", "Time(ms)", "MB/s", "Active/Open"
+    );
+    println!("{}", "-".repeat(58));
+
+    let mut std_16_mbps = 0.0;
+    let mut std_32_mbps = 0.0;
+    let mut adp_16_mbps = 0.0;
+    let mut adp_32_mbps = 0.0;
+
+    for &n in &ns {
+        let m_std = run_standard_engine(&url, n, cfg.file_size).await;
+        println!(
+            "{:<10} | {:>3} | {:>12} | {:>10.1} | {:>11.2}",
+            "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec, m_std.avg_efficiency
+        );
+        if n == 16 {
+            std_16_mbps = m_std.mb_per_sec;
+        }
+        if n == 32 {
+            std_32_mbps = m_std.mb_per_sec;
+        }
+
+        let m_adp = run_adaptive_fixed_n(&url, n, cfg.file_size).await;
+        println!(
+            "{:<10} | {:>3} | {:>12} | {:>10.1} | {:>11.2}",
+            "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec, m_adp.avg_efficiency
+        );
+        if n == 16 {
+            adp_16_mbps = m_adp.mb_per_sec;
+        }
+        if n == 32 {
+            adp_32_mbps = m_adp.mb_per_sec;
+        }
+    }
+
+    assert!(
+        std_32_mbps >= std_16_mbps * 0.9,
+        "Standard N=32 ({:.1} MB/s) should not be meaningfully slower than N=16 ({:.1} MB/s)",
+        std_32_mbps,
+        std_16_mbps
+    );
+    assert!(
+        adp_32_mbps >= adp_16_mbps * 0.9,
+        "Adaptive N=32 ({:.1} MB/s) should not be meaningfully slower than N=16 ({:.1} MB/s)",
+        adp_32_mbps,
+        adp_16_mbps
+    );
+
+    server_handle.abort();
+}

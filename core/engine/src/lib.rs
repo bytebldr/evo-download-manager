@@ -30,7 +30,7 @@ pub use media::{MediaGrabber, StreamVariant};
 pub use packs::{
     FeaturePackId, FeaturePackManager, FeaturePackStatus, PackExecutor, ParsedPackTarget,
 };
-pub use planner::{Planner, SegmentPlan};
+pub use planner::{ChunkQueue, Planner, SegmentPlan};
 pub use probe::{Probe, ProbeResult};
 pub use sanitizer::Sanitizer;
 pub use verify::{compare_files, is_near_boundary, DiffRange, VerificationReport};

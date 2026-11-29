@@ -11,10 +11,10 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 pub use crate::adaptive::AdaptiveTelemetry;
-use crate::planner::Planner;
+use crate::adaptive::PipelinedWriterHandle;
+use crate::planner::ChunkQueue;
 use crate::probe::Probe;
 use crate::worker::{SegmentWorker, WorkerEvent};
-use crate::writer::FileWriter;
 
 pub type ProgressCallback = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
 
@@ -35,7 +35,14 @@ pub struct Engine {
 impl Engine {
     pub fn new(store: Store) -> Self {
         let client = Client::builder()
-            .pool_max_idle_per_host(32)
+            .http1_only()
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(64)
+            .pool_idle_timeout(Some(Duration::from_secs(90)))
+            .tcp_keepalive(Some(Duration::from_secs(30)))
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
             .build()
             .unwrap_or_else(|_| Client::new());
 
@@ -56,9 +63,24 @@ impl Engine {
         let filename = probe.filename.unwrap_or(task.filename);
         let resumable = probe.resumable && total_size.is_some();
 
-        // 1. Prepare writer
-        let writer = FileWriter::new(&task.save_dir, &filename, total_size)
-            .map_err(|e| format!("Writer init failed: {}", e))?;
+        // 1. Prepare pipelined writer off tokio worker threads
+        let writer_handle = {
+            let save_dir = task.save_dir.clone();
+            let fname = filename.clone();
+            tokio::task::spawn_blocking(move || {
+                PipelinedWriterHandle::with_byte_budget(
+                    &save_dir,
+                    &fname,
+                    total_size,
+                    2048,
+                    64 * 1024 * 1024,
+                )
+            })
+            .await
+            .map_err(|e| format!("Writer init task panicked: {}", e))?
+            .map_err(|e| format!("Writer init failed: {}", e))?
+        };
+        let writer_tx = writer_handle.writer();
 
         // 2. Save download in SQLite
         let record = DownloadRecord {
@@ -82,39 +104,44 @@ impl Engine {
             error_msg: None,
         };
 
-        let _ = self.store.insert_download(&record);
+        let store_insert = self.store.clone();
+        let _ = tokio::task::spawn_blocking(move || store_insert.insert_download(&record)).await;
 
-        // 3. Plan segments
-        let plans = if let Some(size) = total_size {
-            if resumable {
-                Planner::plan(size, task.connections, Planner::DEFAULT_MIN_SEGMENT_SIZE)
-            } else {
-                Planner::plan(size, 1, Planner::DEFAULT_MIN_SEGMENT_SIZE)
-            }
+        // 3. Build work-stealing chunk queue
+        let effective_conns = if resumable {
+            task.connections.clamp(1, 64)
         } else {
-            vec![]
+            1
         };
+        let queue = if let Some(size) = total_size {
+            let chunk_size = ChunkQueue::recommended_chunk_size(size, effective_conns);
+            Arc::new(ChunkQueue::from_total(size, chunk_size))
+        } else {
+            Arc::new(ChunkQueue::from_ranges(&[(0, u64::MAX - 1)], 1024 * 1024))
+        };
+        let worker_count = effective_conns.min(queue.remaining_chunks().max(1) as u32);
 
-        let mut workers = Vec::new();
-        let (tx, mut rx) = mpsc::channel::<WorkerEvent>(100);
+        let mut workers = Vec::with_capacity(worker_count as usize);
+        let (tx, mut rx) = mpsc::channel::<WorkerEvent>(1024);
 
-        for plan in &plans {
+        for idx in 0..worker_count {
             let worker = Arc::new(SegmentWorker::new(
-                plan.idx,
+                idx,
                 probe.final_url.clone(),
-                plan.start,
-                plan.end,
-                plan.start,
+                0,
+                0,
+                0,
                 probe.etag.clone(),
             ));
             workers.push(worker.clone());
 
             let client = self.client.clone();
-            let writer_clone = writer.clone();
-            let tx_clone = tx.clone();
+            let q = queue.clone();
+            let w_tx = writer_tx.clone();
+            let ev_tx = tx.clone();
 
             tokio::spawn(async move {
-                worker.run(client, writer_clone, tx_clone).await;
+                worker.run_queued_pipelined(client, q, w_tx, ev_tx).await;
             });
         }
 
@@ -134,7 +161,7 @@ impl Engine {
 
                     // Checkpoint every 2 seconds
                     if last_checkpoint.elapsed() >= Duration::from_secs(2) {
-                        let _ = writer.flush();
+                        let _ = writer_tx.flush().await;
                         let seg_records: Vec<SegmentRecord> = workers
                             .iter()
                             .map(|w| SegmentRecord {
@@ -147,7 +174,11 @@ impl Engine {
                                 retries: 0,
                             })
                             .collect();
-                        let _ = self.store.save_segment_positions(&seg_records);
+                        let store_cp = self.store.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = store_cp.save_segment_positions(&seg_records);
+                        })
+                        .await;
                         last_checkpoint = tokio::time::Instant::now();
                     }
                 }
@@ -168,17 +199,25 @@ impl Engine {
             }
         }
 
-        // Final flush and rename
-        let final_path = writer
-            .finalize(Some(&task.url))
-            .map_err(|e| format!("Failed to finalize file: {}", e))?;
+        // Final flush and rename off tokio worker threads
+        drop(writer_tx);
+        let url_clone = task.url.clone();
+        let final_path = tokio::task::spawn_blocking(move || {
+            writer_handle.finish(Some(&url_clone))
+        })
+        .await
+        .map_err(|e| format!("Finalize task panicked: {}", e))?
+        .map_err(|e| format!("Failed to finalize file: {}", e))?;
 
-        if let Some(tot) = total_size {
-            let _ = self.store.update_download_progress(task.id, tot);
-        }
-        let _ = self
-            .store
-            .update_download_state(task.id, DownloadState::Completed, None);
+        let store_done = self.store.clone();
+        let task_id = task.id;
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(tot) = total_size {
+                let _ = store_done.update_download_progress(task_id, tot);
+            }
+            let _ = store_done.update_download_state(task_id, DownloadState::Completed, None);
+        })
+        .await;
         info!("Download completed successfully: {:?}", final_path);
         Ok(final_path)
     }

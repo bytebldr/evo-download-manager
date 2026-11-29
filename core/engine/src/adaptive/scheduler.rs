@@ -219,11 +219,7 @@ impl WorkScheduler {
             .with_paused_until(self.paused_until_ms.clone())
             .with_host_semaphore(self.host_semaphore.clone())
             .with_host_gate(self.host_gate.clone())
-            .with_spawn_delay(if idx >= 8 && hedged_for.is_none() {
-                Duration::from_millis(((idx % 8) as u64) * 25)
-            } else {
-                Duration::ZERO
-            })
+            .with_spawn_delay(Duration::ZERO)
             .with_hedged(hedged_for.is_some()),
         );
         if initial_retries > 0 {
