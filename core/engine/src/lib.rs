@@ -7,6 +7,7 @@ pub mod daemon;
 pub mod engine;
 pub mod limiter;
 pub mod media;
+pub mod metered;
 pub mod observability;
 pub mod packs;
 pub mod planner;
