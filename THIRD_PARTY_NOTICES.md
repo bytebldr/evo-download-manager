@@ -1,5 +1,11 @@
 # Third-Party Notices
 
+## aria2 (`aria2c`)
+- **License**: GNU General Public License v2.0 (GPL-2.0)
+- **Integration**: Invoked strictly as an external child process over localhost JSON-RPC; never linked in-process.
+
+
+
 Evo Download Manager (EDM) is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)** (see [LICENSE](LICENSE)).  
 This file provides attribution, license notices, and GPLv3 compliance clarifications for third-party components and templates used by EDM.
 
