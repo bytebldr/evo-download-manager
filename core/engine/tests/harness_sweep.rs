@@ -511,3 +511,45 @@ async fn test_phase3_adaptive_convergence_and_integrity() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn test_high_speed_16_32_64_comparison() {
+    // 1. High-speed server (4 MiB/s per connection, 64+ connections allowed, 64 MiB file)
+    let cfg_fast = TestServerConfig {
+        file_size: 64 * 1024 * 1024,
+        per_connection_bps: Some(4 * 1024 * 1024),
+        ..Default::default()
+    };
+    let (addr_fast, srv_fast) = start_test_server(cfg_fast.clone()).await;
+    let url_fast = format!("http://{}/file.bin", addr_fast);
+
+    println!("\n=== HIGH-SPEED 64+ CONN SERVER (64 MiB, 4 MiB/s per conn) ===");
+    println!("{:<10} | {:>3} | {:>10} | {:>10}", "Engine", "N", "Time(ms)", "MB/s");
+    println!("{}", "-".repeat(42));
+    for &n in &[16u32, 32, 64] {
+        let m_std = run_standard_engine(&url_fast, n, cfg_fast.file_size).await;
+        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec);
+        let m_adp = run_adaptive_fixed_n(&url_fast, n, cfg_fast.file_size).await;
+        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec);
+    }
+    srv_fast.abort();
+
+    // 2. Unthrottled large file (128 MiB)
+    let cfg_unthrottled = TestServerConfig {
+        file_size: 128 * 1024 * 1024,
+        ..Default::default()
+    };
+    let (addr_un, srv_un) = start_test_server(cfg_unthrottled.clone()).await;
+    let url_un = format!("http://{}/file.bin", addr_un);
+
+    println!("\n=== UNTHROTTLED LARGE FILE (128 MiB) ===");
+    println!("{:<10} | {:>3} | {:>10} | {:>10}", "Engine", "N", "Time(ms)", "MB/s");
+    println!("{}", "-".repeat(42));
+    for &n in &[16u32, 32, 64] {
+        let m_std = run_standard_engine(&url_un, n, cfg_unthrottled.file_size).await;
+        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Standard", n, m_std.elapsed_ms, m_std.mb_per_sec);
+        let m_adp = run_adaptive_fixed_n(&url_un, n, cfg_unthrottled.file_size).await;
+        println!("{:<10} | {:>3} | {:>10} | {:>10.1}", "Adaptive", n, m_adp.elapsed_ms, m_adp.mb_per_sec);
+    }
+    srv_un.abort();
+}
