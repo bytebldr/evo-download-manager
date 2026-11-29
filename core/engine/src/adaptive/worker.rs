@@ -520,18 +520,24 @@ impl AdaptiveWorker {
                 req = req.header(IF_RANGE, ir);
             }
 
-            // Strip sensitive headers on cross-origin redirects
+            // Strip sensitive headers on cross-origin redirects and reject CRLF header injection
             if origin_key(&current_url) == initial_origin {
                 if let Some(ref cookie_str) = self.cookies {
-                    req = req.header(COOKIE, cookie_str.as_str());
+                    if !cookie_str.contains('\r') && !cookie_str.contains('\n') {
+                        req = req.header(COOKIE, cookie_str.as_str());
+                    }
                 }
                 if let Some(ref ref_str) = self.referer {
-                    req = req.header(REFERER, ref_str.as_str());
+                    if !ref_str.contains('\r') && !ref_str.contains('\n') {
+                        req = req.header(REFERER, ref_str.as_str());
+                    }
                 }
             }
 
             if let Some(ref ua_str) = self.user_agent {
-                req = req.header(USER_AGENT, ua_str.as_str());
+                if !ua_str.contains('\r') && !ua_str.contains('\n') {
+                    req = req.header(USER_AGENT, ua_str.as_str());
+                }
             }
 
             let resp_res = tokio::select! {

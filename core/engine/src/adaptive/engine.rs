@@ -34,6 +34,14 @@ pub type TelemetryCallback = Arc<dyn Fn(AdaptiveTelemetry) + Send + Sync>;
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0";
 const MAX_REDIRECT_HOPS: usize = 15;
 const TAIL_THRESHOLD_BYTES: u64 = 5 * 1024 * 1024;
+const GLOBAL_CONNECTION_BUDGET: u32 = 64;
+
+struct ActiveDownloadGuard(Arc<std::sync::atomic::AtomicU32>);
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct AdaptiveDownloadTask {
@@ -61,6 +69,7 @@ pub struct AdaptiveEngine {
     host_semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     client_registry: ClientRegistry,
     host_registry: HostRegistry,
+    active_downloads: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl AdaptiveEngine {
@@ -83,6 +92,7 @@ impl AdaptiveEngine {
             host_semaphores: Arc::new(Mutex::new(HashMap::new())),
             client_registry: ClientRegistry::default(),
             host_registry: HostRegistry::default(),
+            active_downloads: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         })
     }
 
@@ -435,8 +445,18 @@ impl AdaptiveEngine {
             return Err("Download cancelled by user".into());
         }
 
-        // 4. Initialize AdaptiveController (with negotiated protocol)
-        let mut controller = AdaptiveController::new(task.config.clone(), is_resumable);
+        // 4. Initialize AdaptiveController (respecting global connection budget across active downloads)
+        let active_dl_count = self.active_downloads.fetch_add(1, Ordering::AcqRel) + 1;
+        let _active_dl_guard = ActiveDownloadGuard(self.active_downloads.clone());
+        let mut effective_config = task.config.clone();
+        if active_dl_count > 1 {
+            let fair_budget = (GLOBAL_CONNECTION_BUDGET / active_dl_count).max(1);
+            effective_config.max_connections = effective_config.max_connections.min(fair_budget);
+            effective_config.initial_connections = effective_config
+                .initial_connections
+                .min(effective_config.max_connections);
+        }
+        let mut controller = AdaptiveController::new(effective_config, is_resumable);
         controller.set_protocol(initial_proto);
 
         // 5. Handle zero-byte files cleanly without spawning workers or hanging
