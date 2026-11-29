@@ -294,6 +294,7 @@ export const defaultSettings: EdmSettings = {
     yt_dlp_pack: true,
     github_pack: true,
     huggingface_pack: true,
+    aria2_pack: true,
   },
 };
 

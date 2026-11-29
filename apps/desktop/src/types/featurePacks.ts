@@ -7,7 +7,8 @@ export type FeaturePackId =
   | "ffmpeg_pack"
   | "yt_dlp_pack"
   | "github_pack"
-  | "huggingface_pack";
+  | "huggingface_pack"
+  | "aria2_pack";
 
 export interface FeaturePackMeta {
   id: FeaturePackId;
@@ -162,6 +163,21 @@ export const FEATURE_PACKS: FeaturePackMeta[] = [
     author: "EDM AI Infrastructure Group",
     badge: "AI MODEL LOADER",
     color: "#EAB308",
+    status: "ready",
+  },
+  {
+    id: "aria2_pack",
+    name: "aria2 Mirror & Metalink Pack",
+    category: "mirrors",
+    version: "1.37.0",
+    description: "Multi-mirror and Metalink (.meta4/.metalink) downloader via isolated aria2c RPC daemon",
+    details: "Runs aria2c as an isolated GPL-2.0 external process over localhost JSON-RPC for Metalink files and multi-mirror downloads (up to 16 connections per server).",
+    protocols: ["metalink", "meta4", "mirrors"],
+    capabilities: ["Metalink & .meta4 Support", "Multi-Mirror Aggregation", "Isolated JSON-RPC Daemon", "Session Resume (.aria2)"],
+    isCore: false,
+    author: "aria2 Project (GPL-2.0 External Process)",
+    badge: "MIRROR & METALINK",
+    color: "#14B8A6",
     status: "ready",
   },
 ];

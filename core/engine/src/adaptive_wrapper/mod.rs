@@ -220,6 +220,9 @@ impl AdaptiveWrapper {
                     FeaturePackId::Ed2kPack => {
                         PackExecutor::execute_ed2k(proto_task, telemetry_cb.clone()).await?
                     }
+                    FeaturePackId::Aria2Pack => {
+                        PackExecutor::execute_aria2(proto_task, telemetry_cb.clone()).await?
+                    }
                     _ => engine.download(proto_task, telemetry_cb.clone()).await?,
                 };
                 (path, Vec::new())
@@ -278,6 +281,7 @@ mod tests {
             FeaturePackId::YtDlpPack,
             FeaturePackId::GithubPack,
             FeaturePackId::HuggingFacePack,
+            FeaturePackId::Aria2Pack,
         ];
 
         for pack in packs {

@@ -32,5 +32,6 @@ pub fn get_adapter(pack_id: FeaturePackId) -> Box<dyn AdaptiveWrapperAdapter> {
         FeaturePackId::YtDlpPack => Box::new(YtDlpAdapter),
         FeaturePackId::GithubPack => Box::new(GithubAdapter),
         FeaturePackId::HuggingFacePack => Box::new(HuggingFaceAdapter),
+        FeaturePackId::Aria2Pack => Box::new(HttpAdapter),
     }
 }

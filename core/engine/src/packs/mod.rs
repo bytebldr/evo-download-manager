@@ -1,6 +1,7 @@
 //! EDM Modular Feature Packs - Native Rust Implementation
 //! Unifying all 9 protocol packs: HTTP, BitTorrent, FTP, eD2k, M3U8, FFmpeg, yt-dlp, GitHub, Hugging Face
 
+pub mod aria2;
 pub mod bittorrent;
 pub mod dash;
 pub mod ed2k;
@@ -20,6 +21,10 @@ pub mod torrent_power;
 pub mod traits;
 pub mod ytdlp;
 
+pub use aria2::{
+    Aria2Daemon, Aria2Pack, Aria2RpcClient, Aria2Status, EngineComparisonReport,
+    ARIA2_LICENSE_NOTICE, ARIA2_MAX_CONNS_PER_SERVER, ARIA2_VERSION_BADGE,
+};
 pub use bittorrent::{BencodeValue, BitTorrentPack, MagnetInfo};
 pub use ed2k::{Ed2kFileInfo, Ed2kPack, ED2K_CHUNK_SIZE};
 pub use executor::PackExecutor;
@@ -46,6 +51,7 @@ pub enum FeaturePackId {
     YtDlpPack,
     GithubPack,
     HuggingFacePack,
+    Aria2Pack,
 }
 
 impl FeaturePackId {
@@ -60,6 +66,7 @@ impl FeaturePackId {
             Self::YtDlpPack => "yt_dlp_pack",
             Self::GithubPack => "github_pack",
             Self::HuggingFacePack => "huggingface_pack",
+            Self::Aria2Pack => "aria2_pack",
         }
     }
 }
@@ -220,6 +227,20 @@ impl FeaturePackManager {
                     "Speculative Mirror Racing".into(),
                 ],
             },
+            FeaturePackStatus {
+                id: "aria2_pack".to_string(),
+                name: "aria2 Mirror & Metalink Pack".to_string(),
+                version: aria2::ARIA2_VERSION_BADGE.to_string(),
+                active: true,
+                installed: aria2::Aria2Pack::find_aria2c_binary().is_some(),
+                description: "Multi-mirror and Metalink (.meta4/.metalink) downloader via isolated aria2c RPC daemon".to_string(),
+                capabilities: vec![
+                    "Metalink & .meta4 Support".into(),
+                    "Multi-Mirror Aggregation".into(),
+                    "Isolated JSON-RPC Daemon".into(),
+                    "Session Resume (.aria2)".into(),
+                ],
+            },
         ]
     }
 
@@ -302,6 +323,22 @@ impl FeaturePackManager {
                 suggested_filename: Some("stream_recording.mp4".to_string()),
                 estimated_size: None,
                 is_stream: true,
+                is_p2p: false,
+            };
+        }
+
+        // 4b. Metalink (.meta4 / .metalink) -> aria2 Pack
+        if clean_path.ends_with(".meta4") || clean_path.ends_with(".metalink") {
+            let suggested = trimmed
+                .split('/')
+                .next_back()
+                .map(|s| s.split('?').next().unwrap_or(s).to_string());
+            return ParsedPackTarget {
+                pack_id: FeaturePackId::Aria2Pack,
+                clean_url: trimmed.to_string(),
+                suggested_filename: suggested,
+                estimated_size: None,
+                is_stream: false,
                 is_p2p: false,
             };
         }

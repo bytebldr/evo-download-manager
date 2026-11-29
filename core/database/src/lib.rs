@@ -221,7 +221,29 @@ impl Store {
             ALTER TABLE queues ADD COLUMN schedule_days TEXT;
             "#,
         );
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN aria2_gid TEXT", []);
         Ok(())
+    }
+
+    pub fn set_aria2_gid(&self, id: Uuid, gid: &str) -> std::result::Result<(), StoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE downloads SET aria2_gid = ?1 WHERE id = ?2",
+            rusqlite::params![gid, id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_aria2_gid(&self, id: Uuid) -> std::result::Result<Option<String>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT aria2_gid FROM downloads WHERE id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            let gid: Option<String> = row.get(0)?;
+            Ok(gid)
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn insert_download(&self, dl: &DownloadRecord) -> std::result::Result<(), StoreError> {

@@ -37,6 +37,7 @@ export const PacksSettingsTab: React.FC = () => {
                 {pack.id === "yt_dlp_pack" && <Sparkles className="w-4 h-4 text-rose-400" />}
                 {pack.id === "github_pack" && <Package className="w-4 h-4 text-slate-300" />}
                 {pack.id === "huggingface_pack" && <Cpu className="w-4 h-4 text-yellow-400" />}
+                {pack.id === "aria2_pack" && <Server className="w-4 h-4 text-teal-400" />}
               </div>
               <span className="text-xs font-medium text-[var(--text-primary)] truncate" title={pack.name}>
                 {pack.name}

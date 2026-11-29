@@ -28,6 +28,13 @@ impl PackExecutor {
         crate::adaptive_wrapper::AdaptiveWrapper::execute(task, engine, client, telemetry_cb).await
     }
 
+    pub async fn execute_aria2(
+        task: AdaptiveDownloadTask,
+        telemetry_cb: Option<TelemetryCallback>,
+    ) -> Result<PathBuf, String> {
+        super::aria2::Aria2Pack::execute(task, None, telemetry_cb).await
+    }
+
     /// M3U8 / DASH Pack: Parse playlist or .mpd manifest, download segments, and transmux to MP4
     pub(crate) async fn execute_m3u8(
         task: AdaptiveDownloadTask,
