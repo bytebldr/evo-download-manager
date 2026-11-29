@@ -200,19 +200,23 @@ async fn test_ci_performance_regression_guard() {
     let _ = std::fs::write(artifact_dir.join("perf-report.md"), &report);
     println!("{}", report);
 
-    let floor_factor = 1.0 - (baseline.max_regression_pct / 100.0);
-    assert!(
-        n16_mbps >= baseline.min_unthrottled_n16_mbps * floor_factor,
-        "N=16 throughput regression: {:.1} MB/s < {:.1} MB/s",
-        n16_mbps,
-        baseline.min_unthrottled_n16_mbps * floor_factor
-    );
-    assert!(
-        n32_mbps >= baseline.min_unthrottled_n32_mbps * floor_factor,
-        "N=32 throughput regression: {:.1} MB/s < {:.1} MB/s",
-        n32_mbps,
-        baseline.min_unthrottled_n32_mbps * floor_factor
-    );
+    // Enforce throughput floor only in release builds (`perf-guard` CI job);
+    // debug builds (`cargo test --workspace`) are unoptimized and noisy on shared CI VMs.
+    if !cfg!(debug_assertions) {
+        let floor_factor = 1.0 - (baseline.max_regression_pct / 100.0);
+        assert!(
+            n16_mbps >= baseline.min_unthrottled_n16_mbps * floor_factor,
+            "N=16 throughput regression: {:.1} MB/s < {:.1} MB/s",
+            n16_mbps,
+            baseline.min_unthrottled_n16_mbps * floor_factor
+        );
+        assert!(
+            n32_mbps >= baseline.min_unthrottled_n32_mbps * floor_factor,
+            "N=32 throughput regression: {:.1} MB/s < {:.1} MB/s",
+            n32_mbps,
+            baseline.min_unthrottled_n32_mbps * floor_factor
+        );
+    }
     if peak_rss_64 > 0.0 {
         assert!(
             peak_rss_64 <= baseline.max_peak_rss_mb_at_64,
