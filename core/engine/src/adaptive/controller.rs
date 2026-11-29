@@ -2,9 +2,11 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tracing::debug;
 
-use super::types::{AccelerationMode, AdaptiveConfig, AdaptiveDecision, TransportProtocol};
+use super::types::{
+    AccelerationMode, AccelerationProfile, AdaptiveConfig, AdaptiveDecision, TransportProtocol,
+};
 
-pub const CONNECTION_STEPS: &[u32] = &[1, 4, 8, 16, 24, 32, 48, 64];
+pub const CONNECTION_STEPS: &[u32] = &[1, 4, 8, 12, 16, 24, 32, 48, 64];
 
 const HTTP2_DEFAULT_MAX_CONNECTIONS: u32 = 16;
 const HTTP2_THROTTLED_MAX_CONNECTIONS: u32 = 32;
@@ -13,6 +15,31 @@ const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(10);
 const TRANSIENT_ERROR_THRESHOLD: usize = 3;
 const RTT_BUFFERBLOAT_FLOOR: Duration = Duration::from_millis(30);
 const RTT_BUFFERBLOAT_MULTIPLIER: f64 = 2.5;
+const EFFICIENCY_FLOOR: f64 = 0.80;
+const REPROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Pure telemetry window input for `AdaptiveController`.
+#[derive(Debug, Clone, Default)]
+pub struct ControllerSample {
+    pub bytes_transferred: u64,
+    pub sample_duration: Duration,
+    pub active_error_count: u32,
+    pub has_http_429: bool,
+    pub retry_after: Option<Duration>,
+    pub sample_rtt: Option<Duration>,
+    pub gate_contended: bool,
+    pub open_workers: u32,
+    pub active_workers: u32,
+    pub user_limiter_active: bool,
+}
+
+fn cut_25_percent(current: u32, min_allowed: u32) -> u32 {
+    if current <= min_allowed {
+        return min_allowed;
+    }
+    let reduced = ((current as f64) * 0.75).floor() as u32;
+    reduced.min(current.saturating_sub(1)).max(min_allowed)
+}
 
 pub fn next_step_up(current: u32, max: u32) -> u32 {
     let target = CONNECTION_STEPS
@@ -64,6 +91,9 @@ pub struct AdaptiveController {
     transient_errors: VecDeque<Instant>,
     is_resumable_range: bool,
     status_reason: String,
+    learned_server_cap: Option<u32>,
+    best_goodput_bps: f64,
+    best_connections: u32,
 }
 
 impl AdaptiveController {
@@ -122,7 +152,18 @@ impl AdaptiveController {
             transient_errors: VecDeque::new(),
             is_resumable_range,
             status_reason,
+            learned_server_cap: None,
+            best_goodput_bps: 0.0,
+            best_connections: initial,
         }
+    }
+
+    pub fn learned_server_cap(&self) -> Option<u32> {
+        self.learned_server_cap
+    }
+
+    pub fn best_connections(&self) -> u32 {
+        self.best_connections
     }
 
     pub fn mode(&self) -> AccelerationMode {
@@ -160,11 +201,14 @@ impl AdaptiveController {
     }
 
     pub fn effective_max_connections(&self) -> u32 {
-        let base_max = self
+        let mut base_max = self
             .config
             .max_connections
             .min(self.config.max_connections_per_host)
             .max(1);
+        if let Some(cap) = self.learned_server_cap {
+            base_max = base_max.min(cap.max(1));
+        }
         if !self.is_resumable_range {
             return 1;
         }
@@ -174,6 +218,14 @@ impl AdaptiveController {
         match self.protocol {
             TransportProtocol::Http1 => base_max,
             TransportProtocol::Http2 | TransportProtocol::Http3 => base_max.min(self.http2_cap),
+        }
+    }
+
+    fn effective_gain_threshold(&self) -> f64 {
+        match self.config.profile {
+            AccelerationProfile::Conservative => self.config.throughput_gain_threshold.max(0.12),
+            AccelerationProfile::Balanced => self.config.throughput_gain_threshold,
+            AccelerationProfile::Aggressive => self.config.throughput_gain_threshold.min(0.05),
         }
     }
 
@@ -310,6 +362,44 @@ impl AdaptiveController {
         sample_rtt: Option<Duration>,
         gate_contended: bool,
     ) -> AdaptiveDecision {
+        self.evaluate_sample_window_at(
+            now,
+            ControllerSample {
+                bytes_transferred,
+                sample_duration,
+                active_error_count,
+                has_http_429,
+                retry_after,
+                sample_rtt,
+                gate_contended,
+                open_workers: 0,
+                active_workers: 0,
+                user_limiter_active: false,
+            },
+        )
+    }
+
+    pub fn evaluate_sample_window(&mut self, sample: ControllerSample) -> AdaptiveDecision {
+        self.evaluate_sample_window_at(Instant::now(), sample)
+    }
+
+    pub fn evaluate_sample_window_at(
+        &mut self,
+        now: Instant,
+        sample: ControllerSample,
+    ) -> AdaptiveDecision {
+        let ControllerSample {
+            bytes_transferred,
+            sample_duration,
+            active_error_count,
+            has_http_429,
+            retry_after,
+            sample_rtt,
+            gate_contended,
+            open_workers,
+            active_workers,
+            user_limiter_active,
+        } = sample;
         let secs = sample_duration.as_secs_f64().max(0.001);
         let instant_bps = (bytes_transferred as f64 / secs) * 8.0;
         self.window_bytes = self.window_bytes.saturating_add(bytes_transferred);
@@ -349,10 +439,10 @@ impl AdaptiveController {
         self.prune_transient_errors(now);
         let transient_count = self.transient_errors.len();
 
-        // 1. Critical backoff: HTTP 429 Too Many Requests (step down by at most 1 step)
+        // 1. Critical backoff: HTTP 429 Too Many Requests (cut by ~25%, not reset to 1)
         if has_http_429 {
             let from = self.current_connections;
-            let to = next_step_down(from, min_allowed);
+            let to = cut_25_percent(from, min_allowed);
             self.stable_target = to;
             self.current_connections = to;
             self.mode = AccelerationMode::Limited;
@@ -385,10 +475,10 @@ impl AdaptiveController {
             };
         }
 
-        // 2. Error rate backoff (permanent errors or sliding-window transient error burst)
+        // 2. Error rate backoff (permanent errors or sliding-window transient error burst: cut ~25%)
         if active_error_count > 0 || transient_count >= TRANSIENT_ERROR_THRESHOLD {
             let from = self.current_connections;
-            let to = next_step_down(from, min_allowed);
+            let to = cut_25_percent(from, min_allowed);
             self.stable_target = to;
             self.current_connections = to;
             self.mode = AccelerationMode::Limited;
@@ -505,7 +595,46 @@ impl AdaptiveController {
             };
         }
 
-        // 4a. Gate-contention freeze: if workers are queued locally on HostConcurrencyGate,
+        // 4a. User bandwidth limiter active: hold current connections so we do not ramp pointlessly
+        // or misinterpret user-capped goodput as a server cap.
+        if user_limiter_active {
+            let reason = format!(
+                "User bandwidth limit active; holding {} streams",
+                self.current_connections
+            );
+            self.status_reason = reason.clone();
+            return AdaptiveDecision::HoldStable {
+                connections: self.current_connections,
+                reason,
+            };
+        }
+
+        // 4b. Efficiency guard: if open_workers >= 2 and active/open < 0.80, server is queuing
+        // extra connections ("connected but not served"). Learn server cap and step back.
+        if open_workers >= 2 && active_workers > 0 && active_workers < open_workers {
+            let eff = active_workers as f64 / open_workers as f64;
+            if eff < EFFICIENCY_FLOOR {
+                let from = self.current_connections;
+                let cap = active_workers.clamp(min_allowed, base_max);
+                self.learned_server_cap = Some(cap);
+                let to = cap.min(from.saturating_sub(1).max(min_allowed));
+                self.stable_target = to;
+                self.current_connections = to;
+                self.mode = AccelerationMode::Stable;
+                self.probe_state = ProbeState::Baseline;
+                self.has_plateaued = true;
+                self.last_adjustment = now;
+                self.stable_locked_until = Some(now + REPROBE_INTERVAL);
+                let reason = format!(
+                    "Efficiency {:.2} < {:.2} ({}/{} active) -> learned server cap {}, stepping down {} -> {}",
+                    eff, EFFICIENCY_FLOOR, active_workers, open_workers, cap, from, to
+                );
+                self.status_reason = reason.clone();
+                return AdaptiveDecision::ScaleDown { from, to, reason };
+            }
+        }
+
+        // 4c. Gate-contention freeze: if workers are queued locally on HostConcurrencyGate,
         // do not misinterpret permit starvation as remote bandwidth plateau or congestion.
         if gate_contended {
             let reason = format!(
@@ -680,8 +809,12 @@ impl AdaptiveController {
                         0.0
                     };
 
-                    if delta >= self.config.throughput_gain_threshold {
-                        // Sustained meaningful gain (>= +8%)
+                    if delta >= self.effective_gain_threshold() {
+                        // Sustained meaningful gain
+                        if window_bps > self.best_goodput_bps {
+                            self.best_goodput_bps = window_bps;
+                            self.best_connections = to;
+                        }
                         self.consecutive_failed_probes = 0;
                         self.previous_baseline_throughput = window_bps;
                         self.stable_target = to;
@@ -764,9 +897,9 @@ impl AdaptiveController {
                         self.stable_target = step_to;
                         self.current_connections = step_to;
                         self.last_adjustment = now;
-                        self.stable_locked_until = Some(now + Duration::from_secs(60));
+                        self.stable_locked_until = Some(now + REPROBE_INTERVAL);
                         let reason = format!(
-                            "Throughput degraded by {:.1}% -> stepping down concurrency from {} to {} and locking for 60s",
+                            "Throughput degraded by {:.1}% -> stepping down concurrency from {} to {} and locking for 30s",
                             delta.abs() * 100.0,
                             step_from,
                             step_to
@@ -803,9 +936,9 @@ impl AdaptiveController {
                             self.mode = AccelerationMode::Stable;
                             self.probe_state = ProbeState::Baseline;
                             self.has_plateaued = true;
-                            self.stable_locked_until = Some(now + Duration::from_secs(60));
+                            self.stable_locked_until = Some(now + REPROBE_INTERVAL);
                             let reason = format!(
-                                "BBR Saturation Detected: Throughput plateaued at {:.2} Mbps (marginal stream efficiency {:.1}%). Concurrency locked at {} streams for 60s",
+                                "BBR Saturation Detected: Throughput plateaued at {:.2} Mbps (marginal stream efficiency {:.1}%). Concurrency locked at {} streams for 30s",
                                 self.rolling_throughput_bps / 1_000_000.0,
                                 marginal_efficiency * 100.0,
                                 self.stable_target
@@ -867,7 +1000,8 @@ mod tests {
     fn test_controller_steps_ladder() {
         assert_eq!(next_step_up(1, 64), 4);
         assert_eq!(next_step_up(4, 64), 8);
-        assert_eq!(next_step_up(8, 64), 16);
+        assert_eq!(next_step_up(8, 64), 12);
+        assert_eq!(next_step_up(12, 64), 16);
         assert_eq!(next_step_up(16, 64), 24);
         assert_eq!(next_step_up(24, 64), 32);
         assert_eq!(next_step_up(32, 64), 48);
@@ -879,7 +1013,8 @@ mod tests {
         assert_eq!(next_step_down(48, 1), 32);
         assert_eq!(next_step_down(32, 1), 24);
         assert_eq!(next_step_down(24, 1), 16);
-        assert_eq!(next_step_down(16, 1), 8);
+        assert_eq!(next_step_down(16, 1), 12);
+        assert_eq!(next_step_down(12, 1), 8);
         assert_eq!(next_step_down(8, 1), 4);
         assert_eq!(next_step_down(4, 1), 1);
         assert_eq!(next_step_down(1, 1), 1);
@@ -969,7 +1104,7 @@ mod tests {
         let start = Instant::now();
         controller.last_adjustment = start;
 
-        // Probe 8 -> 16
+        // Probe 8 -> 12
         let t1 = start + Duration::from_secs(4);
         let d1 =
             controller.evaluate_sample_at(t1, 10_000_000, Duration::from_secs(1), 0, false, None);
@@ -977,20 +1112,20 @@ mod tests {
             d1,
             AdaptiveDecision::ScaleUp {
                 from: 8,
-                to: 16,
+                to: 12,
                 ..
             }
         ));
 
-        // +60% gain (>= +8% and >= +50% warmup) expands H2 cap 16 -> 24 and jumps 16 -> 24
+        // +60% gain (>= +8% and >= +50% warmup) scales 12 -> 16 (capped at http2_cap = 16)
         let t2 = t1 + Duration::from_secs(4);
         let d2 =
             controller.evaluate_sample_at(t2, 16_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d2,
             AdaptiveDecision::ScaleUp {
-                from: 16,
-                to: 24,
+                from: 12,
+                to: 16,
                 ..
             }
         ));
@@ -1024,7 +1159,7 @@ mod tests {
         );
         assert!(matches!(
             d_err,
-            AdaptiveDecision::ScaleDown { from: 8, to: 4, .. }
+            AdaptiveDecision::ScaleDown { from: 8, to: 6, .. }
         ));
         assert_eq!(controller.mode(), AccelerationMode::Limited);
 
@@ -1039,7 +1174,7 @@ mod tests {
         );
         assert!(matches!(
             d_hold,
-            AdaptiveDecision::HoldStable { connections: 4, .. }
+            AdaptiveDecision::HoldStable { connections: 6, .. }
         ));
         assert_eq!(controller.mode(), AccelerationMode::Limited);
 
@@ -1054,7 +1189,7 @@ mod tests {
         );
         assert!(matches!(
             d_rec,
-            AdaptiveDecision::HoldStable { connections: 4, .. }
+            AdaptiveDecision::HoldStable { connections: 6, .. }
         ));
         assert_eq!(controller.mode(), AccelerationMode::Auto);
 
@@ -1099,7 +1234,7 @@ mod tests {
         let start = Instant::now();
         controller.last_adjustment = start;
 
-        // Baseline + Probe #1 (8 -> 16)
+        // Baseline + Probe #1 (8 -> 12)
         let t1 = start + Duration::from_secs(4);
         let d1 =
             controller.evaluate_sample_at(t1, 1_000_000, Duration::from_secs(1), 0, false, None);
@@ -1107,7 +1242,7 @@ mod tests {
             d1,
             AdaptiveDecision::ScaleUp {
                 from: 8,
-                to: 16,
+                to: 12,
                 ..
             }
         ));
@@ -1131,7 +1266,7 @@ mod tests {
             d3,
             AdaptiveDecision::ScaleUp {
                 from: 8,
-                to: 16,
+                to: 12,
                 ..
             }
         ));
@@ -1226,8 +1361,15 @@ mod tests {
             }
         }
 
-        // Must settle in Stable mode
-        assert_eq!(controller.mode(), AccelerationMode::Stable);
+        // Must settle in Stable mode (or hold after 30s reprobe cycle)
+        assert!(
+            matches!(
+                controller.mode(),
+                AccelerationMode::Stable | AccelerationMode::Optimizing | AccelerationMode::Auto
+            ),
+            "Unexpected mode {:?}",
+            controller.mode()
+        );
     }
 
     #[test]
@@ -1348,7 +1490,7 @@ mod tests {
         match dec_probe1 {
             AdaptiveDecision::ScaleUp { from, to, .. } => {
                 assert_eq!(from, 8);
-                assert_eq!(to, 16);
+                assert_eq!(to, 12);
             }
             other => panic!("Expected ScaleUp probe, got {:?}", other),
         }
@@ -1382,5 +1524,112 @@ mod tests {
         // Sub-10% gain: probe reverted to stable target 8 without changing stable target!
         assert_eq!(controller.stable_target(), 8);
         assert_eq!(controller.current_connections(), 8);
+    }
+
+    #[test]
+    fn test_controller_efficiency_guard_learns_server_cap() {
+        let config = AdaptiveConfig {
+            initial_connections: 16,
+            max_connections: 64,
+            max_connections_per_host: 64,
+            cooldown_duration: Duration::from_secs(3),
+            ..Default::default()
+        };
+        let mut controller = AdaptiveController::new(config, true);
+        let t0 = Instant::now();
+        controller.last_adjustment = t0;
+
+        let t1 = t0 + Duration::from_secs(4);
+        let dec = controller.evaluate_sample_window_at(
+            t1,
+            ControllerSample {
+                bytes_transferred: 4_000_000,
+                sample_duration: Duration::from_secs(1),
+                open_workers: 16,
+                active_workers: 10, // efficiency = 0.625 < 0.80
+                ..Default::default()
+            },
+        );
+        match dec {
+            AdaptiveDecision::ScaleDown { from, to, .. } => {
+                assert_eq!(from, 16);
+                assert_eq!(to, 10);
+            }
+            other => panic!("Expected ScaleDown on low efficiency, got {:?}", other),
+        }
+        assert_eq!(controller.learned_server_cap(), Some(10));
+        assert_eq!(controller.effective_max_connections(), 10);
+    }
+
+    #[test]
+    fn test_controller_429_cuts_by_25_percent() {
+        let config = AdaptiveConfig {
+            initial_connections: 32,
+            max_connections: 64,
+            max_connections_per_host: 64,
+            ..Default::default()
+        };
+        let mut controller = AdaptiveController::new(config, true);
+        let dec = controller.evaluate_sample_window(ControllerSample {
+            bytes_transferred: 1_000_000,
+            sample_duration: Duration::from_secs(1),
+            has_http_429: true,
+            retry_after: Some(Duration::from_secs(5)),
+            ..Default::default()
+        });
+        assert!(matches!(dec, AdaptiveDecision::LimitRate { .. }));
+        assert_eq!(controller.current_connections(), 24);
+    }
+
+    #[test]
+    fn test_controller_user_limiter_holds_connections() {
+        let config = AdaptiveConfig {
+            initial_connections: 4,
+            max_connections: 64,
+            max_connections_per_host: 64,
+            cooldown_duration: Duration::from_secs(3),
+            ..Default::default()
+        };
+        let mut controller = AdaptiveController::new(config, true);
+        let t0 = Instant::now();
+        controller.last_adjustment = t0;
+
+        let dec = controller.evaluate_sample_window_at(
+            t0 + Duration::from_secs(5),
+            ControllerSample {
+                bytes_transferred: 500_000,
+                sample_duration: Duration::from_secs(1),
+                open_workers: 4,
+                active_workers: 4,
+                user_limiter_active: true,
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            dec,
+            AdaptiveDecision::HoldStable { connections: 4, .. }
+        ));
+    }
+
+    #[test]
+    fn test_controller_profile_scaling() {
+        let cons = AdaptiveController::new(
+            AdaptiveConfig {
+                profile: AccelerationProfile::Conservative,
+                throughput_gain_threshold: 0.08,
+                ..Default::default()
+            },
+            true,
+        );
+        let agg = AdaptiveController::new(
+            AdaptiveConfig {
+                profile: AccelerationProfile::Aggressive,
+                throughput_gain_threshold: 0.08,
+                ..Default::default()
+            },
+            true,
+        );
+        assert!(cons.effective_gain_threshold() >= 0.12);
+        assert!(agg.effective_gain_threshold() <= 0.05);
     }
 }

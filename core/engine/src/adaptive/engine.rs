@@ -14,7 +14,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::client_registry::{ClientRegistry, ProxyKey};
-use super::controller::AdaptiveController;
+use super::controller::{AdaptiveController, ControllerSample};
 use super::host_gate::HostRegistry;
 use super::pipeline_writer::PipelinedWriterHandle;
 use super::range_set::RangeSet;
@@ -1207,16 +1207,29 @@ impl AdaptiveEngine {
                 _ = sample_ticker.tick() => {
                     let sample_duration = last_sample_time.elapsed();
                     let error_count = scheduler.active_error_count();
+                    let now_ms = epoch_ms_now();
+                    let (open_workers, active_workers) =
+                        scheduler.open_and_active_counts(now_ms, 1000);
+                    let user_limiter_active = task
+                        .limiter
+                        .as_ref()
+                        .is_some_and(|l| l.get_limit() > 0);
 
-                    let decision = controller.evaluate_sample_with_context(
-                        sample_bytes,
+                    let decision = controller.evaluate_sample_window(ControllerSample {
+                        bytes_transferred: sample_bytes,
                         sample_duration,
-                        error_count,
-                        false,
-                        None,
-                        latest_ttfb.take(),
-                        host_gate.is_contended(),
-                    );
+                        active_error_count: error_count,
+                        has_http_429: false,
+                        retry_after: None,
+                        sample_rtt: latest_ttfb.take(),
+                        gate_contended: host_gate.is_contended(),
+                        open_workers,
+                        active_workers,
+                        user_limiter_active,
+                    });
+                    if let Some(cap) = controller.learned_server_cap() {
+                        host_circuit.set_safe_initial_conns(cap);
+                    }
 
                     match decision {
                         AdaptiveDecision::ScaleUp { to, .. } => {

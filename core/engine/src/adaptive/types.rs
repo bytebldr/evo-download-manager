@@ -43,6 +43,15 @@ impl AccelerationMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccelerationProfile {
+    Conservative,
+    #[default]
+    Balanced,
+    Aggressive,
+}
+
 fn default_auto_scale() -> bool {
     true
 }
@@ -80,18 +89,20 @@ pub struct AdaptiveConfig {
     pub enable_hedged_requests: bool,
     #[serde(default = "default_max_hedged_workers")]
     pub max_hedged_workers: u32,
+    #[serde(default)]
+    pub profile: AccelerationProfile,
 }
 
 impl Default for AdaptiveConfig {
     fn default() -> Self {
         Self {
-            initial_connections: 8,
+            initial_connections: 4,
             min_connections: 1,
-            max_connections: 32,
-            max_connections_per_host: 32,
+            max_connections: 64,
+            max_connections_per_host: 64,
             min_chunk_size: 512 * 1024, // 512 KiB
             sample_interval: Duration::from_millis(250),
-            cooldown_duration: Duration::from_millis(1200),
+            cooldown_duration: Duration::from_secs(3),
             throughput_gain_threshold: 0.08, // +8% sustained gain required
             throughput_drop_threshold: -0.15, // -15% hysteresis against transient jitter
             stall_timeout: Duration::from_secs(8),
@@ -100,6 +111,7 @@ impl Default for AdaptiveConfig {
             request_timeout: Duration::from_secs(20),
             enable_hedged_requests: true,
             max_hedged_workers: 2,
+            profile: AccelerationProfile::Balanced,
         }
     }
 }

@@ -473,3 +473,41 @@ async fn test_phase2_per_connection_throttled_scaling() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn test_phase3_adaptive_convergence_and_integrity() {
+    // 1. Server with 429 threshold above 12 concurrent connections + 16 MiB file
+    let cfg = TestServerConfig {
+        file_size: 16 * 1024 * 1024,
+        inject_429_above_active: Some(12),
+        ..Default::default()
+    };
+    let (addr, server_handle) = start_test_server(cfg.clone()).await;
+    let url = format!("http://{}/file.bin", addr);
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
+    let engine = AdaptiveEngine::new(store);
+    let task = AdaptiveDownloadTask {
+        id: Uuid::new_v4(),
+        url: url.clone(),
+        filename: "adaptive_429.bin".to_string(),
+        save_dir: tmp.path().to_path_buf(),
+        config: AdaptiveConfig {
+            initial_connections: 4,
+            max_connections: 64,
+            max_connections_per_host: 64,
+            auto_scale: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let path = engine
+        .download(task, None)
+        .await
+        .expect("Adaptive download with 429 threshold should recover and complete");
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!(meta.len(), cfg.file_size);
+
+    server_handle.abort();
+}

@@ -9,6 +9,7 @@ use super::worker::epoch_ms_now;
 
 const MAX_HOST_ENTRIES: usize = 256;
 const CIRCUIT_DECAY_MS: u64 = 30_000;
+const HOST_MEMORY_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Dynamic per-host concurrency gate with RAII permit release and lost-wakeup-free waiting.
 #[derive(Debug)]
@@ -198,15 +199,22 @@ impl HostCircuitState {
 
     pub fn set_safe_initial_conns(&self, conns: u32) {
         self.safe_initial_conns.store(conns, Ordering::Release);
+        self.last_429_epoch_ms
+            .compare_exchange(0, epoch_ms_now(), Ordering::AcqRel, Ordering::Acquire)
+            .ok();
     }
 
     pub fn safe_initial_conns(&self) -> Option<u32> {
         let v = self.safe_initial_conns.load(Ordering::Acquire);
         if v == 0 {
-            None
-        } else {
-            Some(v)
+            return None;
         }
+        let last = self.last_429_epoch_ms.load(Ordering::Acquire);
+        if last > 0 && epoch_ms_now().saturating_sub(last) > HOST_MEMORY_TTL_MS {
+            self.safe_initial_conns.store(0, Ordering::Release);
+            return None;
+        }
+        Some(v)
     }
 }
 

@@ -9,14 +9,14 @@ pub mod types;
 pub mod worker;
 
 pub use client_registry::{ClientPair, ClientRegistry, ProxyKey};
-pub use controller::AdaptiveController;
+pub use controller::{AdaptiveController, ControllerSample};
 pub use engine::{AdaptiveDownloadTask, AdaptiveEngine, TelemetryCallback};
 pub use host_gate::{HostCircuitState, HostConcurrencyGate, HostPermit, HostRegistry};
 pub use pipeline_writer::{PipelinedWriterHandle, PipelinedWriterTx, WriteChunk};
 pub use range_set::RangeSet;
 pub use scheduler::WorkScheduler;
 pub use types::{
-    AccelerationMode, AdaptiveConfig, AdaptiveDecision, AdaptiveTelemetry, TransportProtocol,
-    WorkerStatus, WorkerTelemetry,
+    AccelerationMode, AccelerationProfile, AdaptiveConfig, AdaptiveDecision, AdaptiveTelemetry,
+    TransportProtocol, WorkerStatus, WorkerTelemetry,
 };
 pub use worker::{AdaptiveWorker, AdaptiveWorkerEvent};
