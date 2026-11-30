@@ -7,7 +7,7 @@
 <p align="center">
   <strong>High-speed, open-source download accelerator, BitTorrent client, and media grabber for Windows.</strong>
   <br />
-  <sub>Built with <b>Rust</b> and <b>Tauri v2</b> — engineered as a fast, private, ad-free alternative to IDM and FDM.</sub>
+  <sub>Built with <b>Rust</b> and <b>Tauri v2</b> &mdash; engineered as a fast, private, ad-free alternative to IDM and FDM.</sub>
 </p>
 
 <p align="center">
@@ -32,11 +32,11 @@
 
 ## Core Architecture
 
-- **Auto-Adaptive Acceleration** — Dynamically scales between **`1` and `64` parallel byte-range streams** with autonomous *tail-sniping* and token-bucket bandwidth regulation.
-- **Crash-Resilient Persistence** — Atomic `.part` writes backed by **SQLite WAL** checkpointing, `ETag` / `If-Range` / `Repr-Digest` verification, and zero-loss resume.
-- **Unified Swarm & Media Engine** — Native in-process BitTorrent/Magnet via `librqbit`, dual-stream **4K/8K** extraction via `yt-dlp` and `FFmpeg`, plus parallel **HLS / MPEG-DASH** capture.
-- **Near-Zero Idle Footprint** — Suspends inactive `WebView2` processes and trims working-set memory when minimized to the system tray.
-- **Privacy by Design** — **100% local execution** with zero telemetry, Windows **DPAPI** secret storage, and automatic **Mark-of-the-Web (MotW)** attachment.
+- **Auto-Adaptive Acceleration** &mdash; Dynamically scales between **`1` and `64` parallel byte-range streams** with autonomous *tail-sniping* and token-bucket bandwidth regulation.
+- **Crash-Resilient Persistence** &mdash; Atomic `.part` writes backed by **SQLite WAL** checkpointing, `ETag` / `If-Range` / `Repr-Digest` verification, and zero-loss resume.
+- **Unified Swarm & Media Engine** &mdash; Native in-process BitTorrent/Magnet via `librqbit`, dual-stream **4K/8K** extraction via `yt-dlp` and `FFmpeg`, plus parallel **HLS / MPEG-DASH** capture.
+- **Near-Zero Idle Footprint** &mdash; Suspends inactive `WebView2` processes and trims working-set memory when minimized to the system tray.
+- **Privacy by Design** &mdash; **100% local execution** with zero telemetry, Windows **DPAPI** secret storage, and automatic **Mark-of-the-Web (MotW)** attachment.
 
 ---
 
@@ -80,7 +80,7 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ### Smart Preflight & Media Sniffer
 
-*Inspect targets before starting — probe stream variants, audio tracks, subtitles, file collisions, and selective `.torrent` contents.*
+*Inspect targets before starting &mdash; probe stream variants, audio tracks, subtitles, file collisions, and selective `.torrent` contents.*
 
 <p align="center">
   <img src="./assets/screenshots/add-download.png" alt="Smart Preflight & Media Sniffer" width="65%" />
@@ -176,9 +176,11 @@ cd apps/desktop && npm install && npm run build && cd ../..
 
 ---
 
-## Security and License
+## Security & License
 
-- **Security Model** — Strict URL and redirect validation (SSRF guard), Windows **DPAPI** secret encryption, zero plaintext token storage, and isolated loopback Native Messaging IPC.
-- **Vulnerability Reporting** — See [SECURITY.md](docs/SECURITY.md).
-- **Third-Party Notices** — See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licenses of external helpers (`FFmpeg`, `yt-dlp`, `aria2`).
-- **License** — Released under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
+| Section | Details |
+| :--- | :--- |
+| **Security Architecture** | Strict URL and redirect validation with loopback/private IP blocking (SSRF guard), Windows DPAPI secret encryption, zero plaintext token storage, and isolated Native Messaging host communication. |
+| **Vulnerability Policy** | Security concerns and responsible disclosure guidelines are documented in [SECURITY.md](docs/SECURITY.md). |
+| **Third-Party Notices** | Bundled external helpers (`FFmpeg`, `yt-dlp`, `aria2`) and open-source dependencies are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). |
+| **Open Source License** | Evo Download Manager is free software distributed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE). |
