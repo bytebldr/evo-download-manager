@@ -47,7 +47,7 @@
 *Experience high-throughput multi-stream acceleration, native BitTorrent handling, and seamless desktop workflow in action.*
 
 <p align="center">
-  <video src="./assets/demos/demo_1.mp4" width="92%" controls autoplay loop muted playsinline></video>
+  <img src="./assets/demos/demo_1.gif" alt="EDM Interactive Application Demo" width="92%" />
 </p>
 
 ---
@@ -57,7 +57,7 @@
 *Adaptive stream allocation, multi-connection worker scaling, and integrated media extraction.*
 
 <p align="center">
-  <video src="./assets/demos/demo_2.mp4" width="92%" controls autoplay loop muted playsinline></video>
+  <img src="./assets/demos/demo_2.gif" alt="EDM Stream Allocation and Worker Acceleration Demo" width="92%" />
 </p>
 
 ---
