@@ -52,6 +52,16 @@
 
 ---
 
+### Application Walkthrough & Stream Acceleration
+
+*Adaptive stream allocation, multi-connection worker scaling, and integrated media extraction.*
+
+<p align="center">
+  <video src="./assets/demos/demo_2.mp4" width="92%" controls autoplay loop muted playsinline></video>
+</p>
+
+---
+
 ### Desktop Command Center
 
 *Unified download dashboard with categorized queues, real-time aggregate throughput, schedule windows, and global bandwidth limits.*
