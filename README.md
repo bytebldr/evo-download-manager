@@ -54,7 +54,7 @@
 
 ### Real-Time Telemetry & Inspector
 
-*Live `250ms` interval speed graph, per-connection progress bars, active byte ranges, and worker thread states.*
+*Live speed graph, per-connection progress bars, active byte ranges, and worker thread states.*
 
 <p align="center">
   <img src="./assets/screenshots/download-status.png" alt="Real-Time Telemetry Inspector" width="88%" />
