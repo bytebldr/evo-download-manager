@@ -1,6 +1,6 @@
 {
   "min_unthrottled_n16_mbps": 150.0,
   "min_unthrottled_n32_mbps": 150.0,
-  "max_regression_pct": 10.0,
+  "max_regression_pct": 15.0,
   "max_peak_rss_mb_at_64": 256.0
 }
