@@ -46,13 +46,7 @@
 
 *Experience high-throughput multi-stream acceleration, native BitTorrent handling, and seamless desktop workflow in action.*
 
-<p align="center">
-  <a href="https://youtu.be/HNYSgy93t8g" target="_blank">
-    <img src="https://img.youtube.com/vi/HNYSgy93t8g/maxresdefault.jpg" alt="EDM Interactive Application Demo (Watch on YouTube)" width="92%" />
-  </a>
-  <br />
-  <a href="https://youtu.be/HNYSgy93t8g" target="_blank"><b>Watch Demo 1: Interactive Application Overview on YouTube</b></a>
-</p>
+https://github.com/user-attachments/assets/5f68468a-3778-4b46-a628-d0e0107f06c6
 
 ---
 
@@ -60,13 +54,7 @@
 
 *Adaptive stream allocation, multi-connection worker scaling, and integrated media extraction.*
 
-<p align="center">
-  <a href="https://youtu.be/XsoVx7JmLaQ" target="_blank">
-    <img src="https://img.youtube.com/vi/XsoVx7JmLaQ/maxresdefault.jpg" alt="EDM Stream Allocation and Worker Acceleration Demo (Watch on YouTube)" width="92%" />
-  </a>
-  <br />
-  <a href="https://youtu.be/XsoVx7JmLaQ" target="_blank"><b>Watch Demo 2: Stream Allocation & Worker Acceleration on YouTube</b></a>
-</p>
+https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
