@@ -1,32 +1,33 @@
-<p align="center">
-  <img src="./assets/screenshots/hero-poster.jpg" alt="Evo Download Manager (EDM) Banner" width="100%" />
-</p>
+<div align="center">
 
-<h1 align="center">Evo Download Manager</h1>
+<img src="./assets/screenshots/hero-poster.jpg" alt="Evo Download Manager Banner" width="100%" />
+
+# Evo Download Manager
 
 <p align="center">
-  <strong>High-speed, open-source download accelerator, BitTorrent client, and media grabber for Windows.</strong>
+  <b>High-speed, open-source download accelerator, BitTorrent client, and media grabber for Windows.</b>
   <br />
-  <sub>Built with <b>Rust</b> and <b>Tauri v2</b> &mdash; engineered as a fast, private, ad-free alternative to IDM and FDM.</sub>
+  Built with <b>Rust</b> and <b>Tauri v2</b> &bull; Modern, private, and ad-free alternative to IDM & FDM.
 </p>
 
 <p align="center">
-  <a href="https://github.com/bytebldr/evo-download-manager/releases/latest"><img src="https://img.shields.io/github/v/release/bytebldr/evo-download-manager?color=00f2fe&style=flat-square&label=Release" alt="Latest Release" /></a>
-  <a href="https://github.com/bytebldr/evo-download-manager/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bytebldr/evo-download-manager/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
-  <a href="https://github.com/bytebldr/evo-download-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078d4?style=flat-square" alt="Platform" />
-  <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2-ea580c?style=flat-square" alt="Rust + Tauri v2" />
-  <img src="https://img.shields.io/badge/Streams-Up%20to%2064%20Adaptive-7c3aed?style=flat-square" alt="64 Adaptive Streams" />
+  <a href="https://github.com/bytebldr/evo-download-manager/releases/latest"><img src="https://img.shields.io/github/v/release/bytebldr/evo-download-manager?color=00f2fe&style=for-the-badge&logo=github&logoColor=white" alt="Release" /></a>
+  <a href="https://github.com/bytebldr/evo-download-manager/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bytebldr/evo-download-manager/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white" alt="CI" /></a>
+  <a href="https://github.com/bytebldr/evo-download-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge" alt="License" /></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 | 11" />
+  <img src="https://img.shields.io/badge/Adaptive%20Streams-Up%20to%2064-7c3aed?style=for-the-badge" alt="64 Streams" />
 </p>
 
 <p align="center">
-  <a href="#core-architecture"><b>Architecture</b></a> &nbsp;|&nbsp;
-  <a href="#visual-showcase"><b>Showcase</b></a> &nbsp;|&nbsp;
-  <a href="#comparison"><b>Comparison</b></a> &nbsp;|&nbsp;
-  <a href="#downloads-v015"><b>Downloads</b></a> &nbsp;|&nbsp;
-  <a href="#building-from-source"><b>Build</b></a> &nbsp;|&nbsp;
-  <a href="#security-and-license"><b>Security</b></a>
+  <a href="#core-architecture">Architecture</a> &bull;
+  <a href="#visual-showcase">Showcase</a> &bull;
+  <a href="#comparison">Comparison</a> &bull;
+  <a href="#downloads-v015">Downloads</a> &bull;
+  <a href="#building-from-source">Build</a> &bull;
+  <a href="#security--license">Security</a>
 </p>
+
+</div>
 
 ---
 
