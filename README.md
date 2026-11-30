@@ -42,6 +42,16 @@
 
 ## Visual Showcase
 
+### Interactive Application Demo
+
+*Experience high-throughput multi-stream acceleration, native BitTorrent handling, and seamless desktop workflow in action.*
+
+<p align="center">
+  <video src="./assets/demos/demo_1.mp4" width="92%" controls autoplay loop muted playsinline></video>
+</p>
+
+---
+
 ### Desktop Command Center
 
 *Unified download dashboard with categorized queues, real-time aggregate throughput, schedule windows, and global bandwidth limits.*
