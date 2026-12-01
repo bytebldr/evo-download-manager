@@ -177,6 +177,15 @@ cd apps/desktop && npm install && npm run build && cd ../..
 
 ---
 
+## Contributing
+
+Contributions are open to everyone! You are welcome to fork the repository, report bugs, improve performance, or propose new features.
+
+- **Have a new feature idea?** Please open a [GitHub Issue](https://github.com/bytebldr/evo-download-manager/issues) or [Discussion](https://github.com/bytebldr/evo-download-manager/discussions) first so we can discuss the design and scope before implementation.
+- **Ready to contribute?** Fork `main`, create a branch, run the relevant checks, and open a Pull Request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup and testing guide.
+
+---
+
 ## Security & License
 
 | Section | Details |
