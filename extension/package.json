@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && node build.js"
+    "build": "tsc --noEmit && node build.js",
+    "test": "node --test tests/manifest.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

@@ -2,9 +2,13 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
-## [v0.1.5] - 2026-11-29
+## [v0.1.5] - 2026-12-01
 
 ### 🛡️ Hardening, Observability, Daemon & Pack Reliability Release
+- **YouTube Progress Bar Fix (`yt-dlp` & UI Telemetry)**: Fixed premature 100% completion on YouTube video downloads in `App.tsx` and `core/engine/src/packs/ytdlp.rs` so active `DownloadingVideo` / `DownloadingAudio` / `Merging` phases track real `yt-dlp` progress without jumping to 100% when estimated or missing sizes are encountered.
+- **Core Engine Polish & Optimization**: Optimized `get_telemetry_snapshot` / `get_final_telemetry_snapshot` in `core/engine/src/adaptive/scheduler.rs` with `select_nth_unstable_by_key` and `checked_div`, and resolved `pipeline_writer.rs` clippy lints.
+- **Independent App & Extension Versioning**: Decoupled desktop app (`v0.1.5`) and browser extension (`v0.1.5`) version parity checks in `scripts/verify-invariants.ps1` and `scripts/bump-version.mjs` (`--target app|extension|all`).
+- **Path-Filtered CI & Modular Testing**: Split the monolithic CI into targeted workflows (`engine-ci.yml`, `perf-guard.yml`, `desktop-ui-ci.yml`, `extension-ci.yml`, `tauri-app-ci.yml`, `release-app.yml`, `release-extension.yml`) ignoring docs/README edits, and added modular unit tests for `ytdlp` and extension manifests.
 - **Performance Regression Guard (CI)**: Added automated `perf_regression_guard` benchmark sweep (`N = 1..64`, unthrottled, server cap = 10, bandwidth limited, N = 64 peak memory) with `perf-report.md` artifact upload.
 - **Reliability & Crash-Safe Resume**: Added preflight disk/path/permission checks, disk-type awareness (HDD vs SSD), network change pause/resume monitor, duplicate detection, and `refresh_url` support across Hugging Face, GitHub, and `yt-dlp` packs.
 - **Observability & Diagnostic Bundle**: Adopted `tracing` with per-download IDs, secret-redacted ring buffer, and ZIP diagnostic bundle export.

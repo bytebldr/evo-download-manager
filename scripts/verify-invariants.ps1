@@ -98,36 +98,42 @@ if (Test-Path $buildRsPath) {
 }
 
 # -----------------------------------------------------------------------------
-# Invariant 6: Version parity across all manifests and packages (Single Source of Truth)
+# Invariant 6: Independent version parity for App and Extension
 # -----------------------------------------------------------------------------
-Write-Host "`n[Check 6/6] Verifying version alignment across all packages and manifests..." -ForegroundColor Yellow
+Write-Host "`n[Check 6/6] Verifying independent version alignment for App and Extension..." -ForegroundColor Yellow
 $tauriConf = Get-Content "$RootDir/apps/desktop/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
-$expectedVersion = $tauriConf.version
-$extManifest = Get-Content "$RootDir/extension/manifest.json" -Raw | ConvertFrom-Json
+$expectedAppVersion = $tauriConf.version
 $desktopPkg = Get-Content "$RootDir/apps/desktop/package.json" -Raw | ConvertFrom-Json
-$extPkg = Get-Content "$RootDir/extension/package.json" -Raw | ConvertFrom-Json
-$extChromium = if (Test-Path "$RootDir/extension/manifest.chromium.json") { Get-Content "$RootDir/extension/manifest.chromium.json" -Raw | ConvertFrom-Json } else { $null }
-$extFirefox = if (Test-Path "$RootDir/extension/manifest.firefox.json") { Get-Content "$RootDir/extension/manifest.firefox.json" -Raw | ConvertFrom-Json } else { $null }
 
 $cargoToml = Get-Content "$RootDir/Cargo.toml" -Raw
 $cargoMatch = [regex]::Match($cargoToml, '\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"')
 $cargoVer = if ($cargoMatch.Success) { $cargoMatch.Groups[1].Value } else { "" }
-
 $desktopCargoToml = Get-Content "$RootDir/apps/desktop/src-tauri/Cargo.toml" -Raw
 
-$mismatches = @()
-if ($cargoVer -ne $expectedVersion) { $mismatches += "Cargo.toml ($cargoVer)" }
-if ($desktopCargoToml -notmatch 'version\.workspace\s*=\s*true') { $mismatches += "apps/desktop/src-tauri/Cargo.toml (must inherit version.workspace = true)" }
-if ($desktopPkg.version -ne $expectedVersion) { $mismatches += "apps/desktop/package.json ($($desktopPkg.version))" }
-if ($extPkg.version -ne $expectedVersion) { $mismatches += "extension/package.json ($($extPkg.version))" }
-if ($extManifest.version -ne $expectedVersion) { $mismatches += "extension/manifest.json ($($extManifest.version))" }
-if ($extChromium -and $extChromium.version -ne $expectedVersion) { $mismatches += "extension/manifest.chromium.json ($($extChromium.version))" }
-if ($extFirefox -and $extFirefox.version -ne $expectedVersion) { $mismatches += "extension/manifest.firefox.json ($($extFirefox.version))" }
+$appMismatches = @()
+if ($cargoVer -ne $expectedAppVersion) { $appMismatches += "Cargo.toml ($cargoVer)" }
+if ($desktopCargoToml -notmatch 'version\.workspace\s*=\s*true') { $appMismatches += "apps/desktop/src-tauri/Cargo.toml (must inherit version.workspace = true)" }
+if ($desktopPkg.version -ne $expectedAppVersion) { $appMismatches += "apps/desktop/package.json ($($desktopPkg.version))" }
 
-if ($mismatches.Count -gt 0) {
-    $Failures += "VERSION MISMATCH against tauri.conf.json ($expectedVersion): $($mismatches -join ', '). Run 'node scripts/bump-version.mjs' to sync."
-} else {
-    Write-Host "  PASS: All 7 manifests aligned to single source of truth version $expectedVersion." -ForegroundColor Green
+$extManifest = Get-Content "$RootDir/extension/manifest.json" -Raw | ConvertFrom-Json
+$expectedExtVersion = $extManifest.version
+$extPkg = Get-Content "$RootDir/extension/package.json" -Raw | ConvertFrom-Json
+$extChromium = if (Test-Path "$RootDir/extension/manifest.chromium.json") { Get-Content "$RootDir/extension/manifest.chromium.json" -Raw | ConvertFrom-Json } else { $null }
+$extFirefox = if (Test-Path "$RootDir/extension/manifest.firefox.json") { Get-Content "$RootDir/extension/manifest.firefox.json" -Raw | ConvertFrom-Json } else { $null }
+
+$extMismatches = @()
+if ($extPkg.version -ne $expectedExtVersion) { $extMismatches += "extension/package.json ($($extPkg.version))" }
+if ($extChromium -and $extChromium.version -ne $expectedExtVersion) { $extMismatches += "extension/manifest.chromium.json ($($extChromium.version))" }
+if ($extFirefox -and $extFirefox.version -ne $expectedExtVersion) { $extMismatches += "extension/manifest.firefox.json ($($extFirefox.version))" }
+
+if ($appMismatches.Count -gt 0) {
+    $Failures += "APP VERSION MISMATCH against tauri.conf.json ($expectedAppVersion): $($appMismatches -join ', '). Run 'node scripts/bump-version.mjs --target app $expectedAppVersion' to sync."
+}
+if ($extMismatches.Count -gt 0) {
+    $Failures += "EXTENSION VERSION MISMATCH against extension/manifest.json ($expectedExtVersion): $($extMismatches -join ', '). Run 'node scripts/bump-version.mjs --target extension $expectedExtVersion' to sync."
+}
+if ($appMismatches.Count -eq 0 -and $extMismatches.Count -eq 0) {
+    Write-Host "  PASS: App aligned at v$expectedAppVersion; Extension aligned at v$expectedExtVersion." -ForegroundColor Green
 }
 
 # -----------------------------------------------------------------------------

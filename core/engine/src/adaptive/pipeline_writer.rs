@@ -489,10 +489,10 @@ fn join_writer_thread(handle: std::thread::JoinHandle<io::Result<()>>) -> io::Re
             } else {
                 "unknown panic".to_string()
             };
-            Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!("pipeline writer thread panicked: {}", msg),
-            ))
+            Err(io::Error::other(format!(
+                "pipeline writer thread panicked: {}",
+                msg
+            )))
         }
     }
 }
@@ -539,6 +539,7 @@ fn set_windows_sparse(file: &File, part_path: &Path) -> bool {
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_writer_cmd(
     cmd: WriterCommand,
     file: &File,

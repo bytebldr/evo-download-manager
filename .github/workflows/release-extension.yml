@@ -1,0 +1,65 @@
+name: Release Extension
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "ext-v[0-9]+.[0-9]+.[0-9]+" ]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/release-extension.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+jobs:
+  release-extension:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build & Test Browser Extension
+        run: |
+          cd extension
+          npm install
+          npx tsc --noEmit
+          npm run build
+          npm test
+      - name: Package Extension Release
+        shell: bash
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          mkdir -p release-ext-dist
+          if [ -f extension/dist/edm-extension-chromium.zip ]; then
+            cp extension/dist/edm-extension-chromium.zip release-ext-dist/
+          fi
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            echo "[CI] Signing Firefox unlisted XPI via web-ext..."
+            npx web-ext sign --source-dir extension/dist/firefox --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --channel unlisted --artifacts-dir extension/dist/firefox-signed || echo "web-ext signing fallback to baseline xpi"
+            if ls extension/dist/firefox-signed/*.xpi 1> /dev/null 2>&1; then
+              cp extension/dist/firefox-signed/*.xpi release-ext-dist/edm-firefox.xpi
+            fi
+          fi
+          if [ ! -f release-ext-dist/edm-firefox.xpi ] && [ -f extension/dist/edm-firefox.xpi ]; then
+            cp extension/dist/edm-firefox.xpi release-ext-dist/
+          fi
+          tar -czvf release-ext-dist/edm-extension.tar.gz -C extension/dist/chromium .
+          (cd release-ext-dist && sha256sum * > SHA256SUMS.txt)
+      - name: Upload Extension Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: edm-extension-dist
+          path: release-ext-dist/
+      - name: Publish Extension Release
+        if: startsWith(github.ref, 'refs/tags/ext-v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release upload ${{ github.ref_name }} release-ext-dist/* --clobber || gh release create ${{ github.ref_name }} release-ext-dist/* --title "EDM Extension ${{ github.ref_name }}" --generate-notes

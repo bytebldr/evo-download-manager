@@ -607,10 +607,12 @@ export default function App() {
 
         const updated: DownloadItem[] = backendItems.map((b) => {
           const existing = existingMap.get(b.id);
+          const rawState = BACKEND_STATE_MAP[b.state] || (existing?.state || "downloading");
+          const isCompleted = b.state === "completed";
           const total = Math.max(b.size_total || 0, existing?.sizeTotal || 0);
           const done = Math.max(b.size_done || 0, existing?.sizeDone || 0);
-          const calculatedPct = total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
-          const pct = Math.max(calculatedPct, existing?.progress || 0);
+          const calculatedPct = total > 0 ? Math.min(isCompleted ? 100 : 99, Math.floor((done / total) * 100)) : 0;
+          const pct = isCompleted ? 100 : Math.min(99, Math.max(calculatedPct, existing?.progress || 0));
           const speedVal = b.speed_bytes_per_sec || 0;
 
           const category = VALID_DOWNLOAD_CATEGORIES.includes(b.category as any)
@@ -625,8 +627,6 @@ export default function App() {
             }
           })();
 
-          const rawState = BACKEND_STATE_MAP[b.state] || (existing?.state || "downloading");
-          const isCompleted = b.state === "completed" || (rawState === "completed" && pct >= 100);
           if (existing && existing.state !== "completed" && isCompleted) {
             triggerCompletionNotification(b.filename, b.id, b.save_dir ? `${b.save_dir}\\${b.filename}` : undefined);
           }
@@ -960,15 +960,25 @@ export default function App() {
           if (telem) {
             const phase = (telem as any).phase;
             const rawDone = telem.downloaded_bytes;
+            const isMediaStreamPhase =
+              phase === "DownloadingVideo" ||
+              phase === "DownloadingAudio" ||
+              phase === "Merging" ||
+              phase === "Resolving";
             const effectiveTotal = telem.total_bytes && telem.total_bytes > 0
               ? telem.total_bytes
-              : (phase === "Resolving" ? 0 : task.sizeTotal);
+              : (phase === "Resolving" || isMediaStreamPhase ? 0 : task.sizeTotal);
             let calculatedPct = 0;
             if (effectiveTotal > 0) {
-              calculatedPct = Math.min(100, Math.floor((rawDone / effectiveTotal) * 100));
+              calculatedPct = Math.min(99, Math.floor((rawDone / effectiveTotal) * 100));
             }
-            const rawProgress = Math.max(calculatedPct, Math.min(100, Math.floor(telem.progress_pct || 0)));
-            const isFinished = ((rawProgress >= 100 || (effectiveTotal > 0 && rawDone >= effectiveTotal)) && phase !== "Merging" && phase !== "Resolving") || phase === "Completed";
+            const telemPct = Math.min(100, Math.floor(telem.progress_pct || 0));
+            const isFinished = phase === "Completed";
+            const rawProgress = isFinished
+              ? 100
+              : isMediaStreamPhase
+                ? Math.min(99, telemPct)
+                : Math.min(99, Math.max(calculatedPct, telemPct));
             const sizeTotal = effectiveTotal > 0
               ? effectiveTotal
               : (rawDone > 0 && rawProgress > 0 ? Math.round((rawDone / (rawProgress / 100))) : 0);

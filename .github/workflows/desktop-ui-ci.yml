@@ -1,0 +1,52 @@
+name: Desktop UI CI
+
+on:
+  push:
+    branches: [ main, "phase-*" ]
+    paths:
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/index.html'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/package-lock.json'
+      - 'apps/desktop/tsconfig.json'
+      - 'apps/desktop/vite.config.ts'
+      - 'tests/**'
+      - '.github/workflows/desktop-ui-ci.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/index.html'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/tsconfig.json'
+      - 'apps/desktop/vite.config.ts'
+      - 'tests/**'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+
+jobs:
+  desktop-ui-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Desktop UI typecheck, build & audit
+        run: |
+          cd apps/desktop
+          npm install
+          npm audit --omit=dev
+          npx tsc --noEmit
+          npm run build
+      - name: Node verification suites
+        run: |
+          node tests/v0_14_verification_suite.test.mjs
+          node tests/v0_15_verification_suite.test.mjs
+          node tests/progress.test.mjs

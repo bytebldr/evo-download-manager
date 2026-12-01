@@ -385,6 +385,7 @@ impl WorkScheduler {
         best
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_stolen_worker(
         &mut self,
         victim_idx: u32,
@@ -1042,18 +1043,21 @@ impl WorkScheduler {
         }
     }
 
+    fn top_archived_workers(&self) -> BTreeMap<u32, WorkerTelemetry> {
+        let mut archived: Vec<WorkerTelemetry> = self.archived_workers.values().cloned().collect();
+        if archived.len() > 16 {
+            archived.select_nth_unstable_by_key(15, |a| std::cmp::Reverse(a.bytes_downloaded));
+            archived.truncate(16);
+        }
+        archived.into_iter().map(|w| (w.idx, w)).collect()
+    }
+
     /// Returns a monotonic, read-safe telemetry snapshot without dropping bytes on `delta_t == 0`.
     /// Includes previously completed/pruned workers that transferred data alongside active workers.
     pub fn get_telemetry_snapshot(&self) -> Vec<WorkerTelemetry> {
         let now_ms = self.elapsed_ms();
         let mut snaps = self.snapshots.lock().unwrap_or_else(|p| p.into_inner());
-        let mut archived: Vec<WorkerTelemetry> = self.archived_workers.values().cloned().collect();
-        if archived.len() > 16 {
-            archived.sort_by(|a, b| b.bytes_downloaded.cmp(&a.bytes_downloaded));
-            archived.truncate(16);
-        }
-        let mut merged: BTreeMap<u32, WorkerTelemetry> =
-            archived.into_iter().map(|w| (w.idx, w)).collect();
+        let mut merged = self.top_archived_workers();
 
         for w in &self.workers {
             let start = w.start;
@@ -1067,11 +1071,13 @@ impl WorkScheduler {
             });
 
             let delta_t = now_ms.saturating_sub(state.last_ms);
-            let speed_bps = if delta_t > 0 {
-                let delta_b = bytes.saturating_sub(state.last_bytes);
+            let speed_bps = if let Some(bps) = bytes
+                .saturating_sub(state.last_bytes)
+                .saturating_mul(8000)
+                .checked_div(delta_t)
+            {
                 state.last_bytes = bytes;
                 state.last_ms = now_ms;
-                let bps = delta_b.saturating_mul(8000) / delta_t;
                 w.speed_bps.store(bps, Ordering::Relaxed);
                 bps
             } else {
@@ -1108,13 +1114,7 @@ impl WorkScheduler {
     /// Returns the final telemetry snapshot on download completion, preserving all workers
     /// that actually transferred data (including mid-download scaled and completed workers).
     pub fn get_final_telemetry_snapshot(&self) -> Vec<WorkerTelemetry> {
-        let mut archived: Vec<WorkerTelemetry> = self.archived_workers.values().cloned().collect();
-        if archived.len() > 16 {
-            archived.sort_by(|a, b| b.bytes_downloaded.cmp(&a.bytes_downloaded));
-            archived.truncate(16);
-        }
-        let mut merged: BTreeMap<u32, WorkerTelemetry> =
-            archived.into_iter().map(|w| (w.idx, w)).collect();
+        let mut merged = self.top_archived_workers();
 
         for w in &self.workers {
             let bytes = w.bytes_downloaded.load(Ordering::Relaxed);

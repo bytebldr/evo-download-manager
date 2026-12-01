@@ -1,0 +1,55 @@
+name: Tauri App CI
+
+on:
+  push:
+    branches: [ main, "phase-*" ]
+    paths:
+      - 'apps/desktop/src-tauri/**'
+      - 'apps/cli/**'
+      - 'core/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/tauri-app-ci.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'apps/desktop/src-tauri/**'
+      - 'apps/cli/**'
+      - 'core/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+
+jobs:
+  tauri-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Ensure frontend dist exists for Tauri context
+        shell: bash
+        run: |
+          mkdir -p apps/desktop/dist
+          echo '<!doctype html><html><head><title>EDM</title></head><body><div id="root"></div></body></html>' > apps/desktop/dist/index.html
+      - name: Verify Architecture Invariants
+        shell: powershell
+        run: .\scripts\verify-invariants.ps1
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (desktop & cli)
+        run: cargo clippy -p edm-desktop -p edm-cli --all-targets
+      - name: Tauri & CLI Tests
+        run: cargo test -p edm-desktop -p edm-cli

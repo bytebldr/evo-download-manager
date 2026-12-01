@@ -1,0 +1,91 @@
+name: Release App
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v[0-9]+.[0-9]+.[0-9]+" ]
+    paths:
+      - 'core/**'
+      - 'apps/desktop/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/**'
+      - '.github/workflows/release-app.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  workflow_dispatch:
+
+jobs:
+  release-app:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Execute Unified Release Build Script
+        shell: powershell
+        run: .\scripts\build-release.ps1
+      - name: Stage First-Party Binaries for SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: bash
+        run: |
+          mkdir -p signpath-unsigned
+          for dir in target/release target/x86_64-pc-windows-msvc/release; do
+            [ -f "$dir/EDM.exe" ] && cp "$dir/EDM.exe" signpath-unsigned/ || true
+            [ -f "$dir/edm-nmh.exe" ] && cp "$dir/edm-nmh.exe" signpath-unsigned/ || true
+            if [ -d "$dir/bundle/nsis" ]; then
+              find "$dir/bundle/nsis" -maxdepth 1 -type f -name "EDM_*_x64-setup.exe" -exec cp {} signpath-unsigned/ \;
+            fi
+          done
+      - name: Upload Unsigned First-Party Artifacts for SignPath
+        id: upload-unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: edm-unsigned-binaries
+          path: signpath-unsigned/
+          if-no-files-found: error
+      - name: Submit SignPath.org Signing Request
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: 'evo-download-manager'
+          signing-policy-slug: 'release-signing'
+          artifact-configuration-slug: 'edm-windows-x64'
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: 'signpath-signed'
+      - name: Package App Release
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          if [ -d signpath-signed ] && ls signpath-signed/EDM_*_x64-setup.exe 1> /dev/null 2>&1; then
+            cp signpath-signed/EDM_*_x64-setup.exe release-dist/
+          else
+            find target -type f -name "EDM_*_x64-setup.exe" -exec cp {} release-dist/ \;
+          fi
+          (cd release-dist && sha256sum * > SHA256SUMS.txt)
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: edm-windows-x64
+          path: release-dist/
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release upload ${{ github.ref_name }} release-dist/* --clobber || gh release create ${{ github.ref_name }} release-dist/* --title "EDM ${{ github.ref_name }}" --generate-notes --latest
+          gh release edit ${{ github.ref_name }} --latest

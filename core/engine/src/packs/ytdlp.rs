@@ -821,12 +821,12 @@ impl YtDlpPack {
                                         if current_stream == 0 {
                                             stream0_done = parsed_done;
                                             if parsed_total > 0 {
-                                                stream0_total = parsed_total;
+                                                stream0_total = parsed_total.max(stream0_done);
                                             }
                                             let tot = if stream0_total > 0 && stream1_total > 0 {
-                                                stream0_total + stream1_total
+                                                (stream0_total + stream1_total).max(stream0_done)
                                             } else if stream0_total > 0 {
-                                                stream0_total + (stream0_total as f64 * 0.12) as u64
+                                                (stream0_total + (stream0_total as f64 * 0.12) as u64).max(stream0_done)
                                             } else {
                                                 combined_total_reported
                                             };
@@ -843,16 +843,17 @@ impl YtDlpPack {
                                         } else {
                                             stream1_done = parsed_done;
                                             if parsed_total > 0 {
-                                                stream1_total = parsed_total;
+                                                stream1_total = parsed_total.max(stream1_done);
                                             }
-                                            let tot = if stream0_total > 0 && stream1_total > 0 {
-                                                stream0_total + stream1_total
-                                            } else if stream0_total > 0 {
-                                                stream0_total + (stream0_total as f64 * 0.12) as u64
+                                            let base_video = stream0_total.max(stream0_done);
+                                            let done = base_video + stream1_done;
+                                            let tot = if base_video > 0 && stream1_total > 0 {
+                                                (base_video + stream1_total).max(done)
+                                            } else if base_video > 0 {
+                                                (base_video + (base_video as f64 * 0.12) as u64).max(done)
                                             } else {
-                                                combined_total_reported
+                                                combined_total_reported.max(done)
                                             };
-                                            let done = stream0_total + stream1_done;
                                             let mapped = if tot > 0 {
                                                 (done as f64 / tot as f64 * 90.0).clamp(0.0, 90.0)
                                             } else {
@@ -866,7 +867,7 @@ impl YtDlpPack {
                                     } else {
                                         stream0_done = parsed_done;
                                         if parsed_total > 0 {
-                                            stream0_total = parsed_total;
+                                            stream0_total = parsed_total.max(stream0_done);
                                         }
                                         let mapped = (raw_pct * 0.92).clamp(0.0, 92.0);
                                         highest_pct = highest_pct.max(mapped);
@@ -1097,5 +1098,35 @@ impl YtDlpPack {
         }
 
         Ok(target_file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_size_strings_across_units() {
+        assert_eq!(parse_size_str("N/A"), 0);
+        assert_eq!(parse_size_str("Unknown"), 0);
+        assert_eq!(parse_size_str("512B"), 512);
+        assert_eq!(parse_size_str("10KiB"), 10 * 1024);
+        assert_eq!(parse_size_str("~2.0MiB"), 2 * 1024 * 1024);
+        assert_eq!(parse_size_str("1.5MB"), 1_500_000);
+    }
+
+    #[test]
+    fn parses_speed_strings_to_bits_per_sec() {
+        assert_eq!(parse_speed_str("N/A"), 0);
+        assert_eq!(parse_speed_str("1.00MiB/s"), 1024 * 1024 * 8);
+        assert_eq!(parse_speed_str("500.00KiB/s"), 500 * 1024 * 8);
+    }
+
+    #[test]
+    fn parses_eta_formats() {
+        assert_eq!(parse_eta_secs("NA"), None);
+        assert_eq!(parse_eta_secs("42"), Some(42));
+        assert_eq!(parse_eta_secs("02:15"), Some(135));
+        assert_eq!(parse_eta_secs("01:02:03"), Some(3723));
     }
 }

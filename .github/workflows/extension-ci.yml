@@ -1,0 +1,37 @@
+name: Extension CI
+
+on:
+  push:
+    branches: [ main, "phase-*" ]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/extension-ci.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'extension/**'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+
+jobs:
+  extension-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Extension typecheck, build, test & audit
+        run: |
+          cd extension
+          npm install
+          npm audit
+          npx tsc --noEmit
+          npm run build
+          npm test

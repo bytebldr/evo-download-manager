@@ -1,0 +1,73 @@
+name: Engine CI
+
+on:
+  push:
+    branches: [ main, "phase-*" ]
+    paths:
+      - 'core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/engine-ci.yml'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'assets/**'
+
+jobs:
+  format-and-lint:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (core crates)
+        run: cargo clippy -p edm-core -p edm-store -p edm-ipc --all-targets
+
+  core-unit-tests:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - name: adaptive
+            filter: "adaptive::"
+          - name: packs
+            filter: "packs::"
+          - name: security-routing-utils
+            filter: "security::|sanitizer::|routing::|planner::|limiter::|verify::|probe::"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Run edm-core ${{ matrix.suite.name }} tests
+        run: cargo test -p edm-core --lib ${{ matrix.suite.filter }}
+
+  core-integration-and-workspace-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Run edm-store & edm-ipc tests
+        run: cargo test -p edm-store -p edm-ipc
+      - name: Run edm-core integration suites
+        run: cargo test -p edm-core --tests

@@ -6,25 +6,53 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
 
-// 1. Determine target version
+const args = process.argv.slice(2);
+const isCheck = args.includes("--check");
+
+let target = "app";
+const targetIdx = args.indexOf("--target");
+if (targetIdx !== -1 && args[targetIdx + 1]) {
+  target = args[targetIdx + 1].toLowerCase();
+}
+if (!["app", "extension", "all"].includes(target)) {
+  console.error(`Invalid --target "${target}". Expected: app, extension, or all.`);
+  process.exit(1);
+}
+
+const positionalVersion = args.find(
+  (a, idx) => !a.startsWith("--") && (targetIdx === -1 || idx !== targetIdx + 1)
+);
+
 const tauriConfPath = path.join(rootDir, "apps", "desktop", "src-tauri", "tauri.conf.json");
 const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8"));
+const extManifestPath = path.join(rootDir, "extension", "manifest.json");
+const extManifest = JSON.parse(fs.readFileSync(extManifestPath, "utf-8"));
 
-const argVersion = process.argv[2];
+const checkJson = (filePath, name, expected) => {
+  if (!fs.existsSync(filePath)) return false;
+  const data = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  if (data.version !== expected) {
+    console.error(`  ✗ ${name} mismatch: expected ${expected}, found ${data.version}`);
+    return true;
+  }
+  console.log(`  ✓ ${name} matches (${expected})`);
+  return false;
+};
 
-if (argVersion === "--check") {
-  const version = tauriConf.version;
-  console.log(`[bump-version] Checking version parity across all files (expected: ${version})...`);
+if (isCheck) {
+  const appVer = tauriConf.version;
+  const extVer = extManifest.version;
+  console.log(`[bump-version] Checking independent version parity (app: v${appVer}, extension: v${extVer})...`);
   let hasMismatch = false;
 
   const cargoTomlPath = path.join(rootDir, "Cargo.toml");
   const cargoToml = fs.readFileSync(cargoTomlPath, "utf-8");
   const cargoMatch = cargoToml.match(/\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/);
-  if (!cargoMatch || cargoMatch[1] !== version) {
-    console.error(`  ✗ Cargo.toml mismatch: expected ${version}, found ${cargoMatch ? cargoMatch[1] : 'none'}`);
+  if (!cargoMatch || cargoMatch[1] !== appVer) {
+    console.error(`  ✗ Cargo.toml mismatch: expected ${appVer}, found ${cargoMatch ? cargoMatch[1] : "none"}`);
     hasMismatch = true;
   } else {
-    console.log(`  ✓ Cargo.toml matches (${version})`);
+    console.log(`  ✓ Cargo.toml matches (${appVer})`);
   }
 
   const desktopCargoPath = path.join(rootDir, "apps", "desktop", "src-tauri", "Cargo.toml");
@@ -36,119 +64,85 @@ if (argVersion === "--check") {
     console.log(`  ✓ apps/desktop/src-tauri/Cargo.toml inherits workspace version`);
   }
 
-  const checkJson = (filePath, name) => {
-    if (!fs.existsSync(filePath)) return;
-    const data = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    if (data.version !== version) {
-      console.error(`  ✗ ${name} mismatch: expected ${version}, found ${data.version}`);
-      hasMismatch = true;
-    } else {
-      console.log(`  ✓ ${name} matches (${version})`);
-    }
-  };
-
-  checkJson(path.join(rootDir, "apps", "desktop", "package.json"), "apps/desktop/package.json");
-  checkJson(path.join(rootDir, "extension", "package.json"), "extension/package.json");
-  checkJson(path.join(rootDir, "extension", "manifest.json"), "extension/manifest.json");
-  checkJson(path.join(rootDir, "extension", "manifest.chromium.json"), "extension/manifest.chromium.json");
-  checkJson(path.join(rootDir, "extension", "manifest.firefox.json"), "extension/manifest.firefox.json");
+  hasMismatch = checkJson(path.join(rootDir, "apps", "desktop", "package.json"), "apps/desktop/package.json", appVer) || hasMismatch;
+  hasMismatch = checkJson(path.join(rootDir, "extension", "package.json"), "extension/package.json", extVer) || hasMismatch;
+  hasMismatch = checkJson(extManifestPath, "extension/manifest.json", extVer) || hasMismatch;
+  hasMismatch = checkJson(path.join(rootDir, "extension", "manifest.chromium.json"), "extension/manifest.chromium.json", extVer) || hasMismatch;
+  hasMismatch = checkJson(path.join(rootDir, "extension", "manifest.firefox.json"), "extension/manifest.firefox.json", extVer) || hasMismatch;
 
   if (hasMismatch) {
     console.error(`[bump-version] Version parity check FAILED!`);
     process.exit(1);
-  } else {
-    console.log(`[bump-version] All versions in sync at v${version}`);
-    process.exit(0);
+  }
+  console.log(`[bump-version] App (v${appVer}) and Extension (v${extVer}) versions are in sync.`);
+  process.exit(0);
+}
+
+const updateJsonVersion = (filePath, label, version) => {
+  if (!fs.existsSync(filePath)) return;
+  const data = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  data.version = version;
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n", "utf-8");
+  console.log(`  ✓ Updated ${label}`);
+};
+
+if (target === "app" || target === "all") {
+  const appVer = (positionalVersion || tauriConf.version).replace(/^v/, "");
+  if (!/^\d+\.\d+\.\d+/.test(appVer)) {
+    console.error(`Invalid app version format: ${appVer}. Expected semver (e.g. 0.1.6)`);
+    process.exit(1);
+  }
+  console.log(`[bump-version] Syncing APP version to: ${appVer}`);
+
+  tauriConf.version = appVer;
+  if (tauriConf.app?.windows?.[0]?.title) {
+    tauriConf.app.windows[0].title = `EDM — Evo Download Manager v${appVer}`;
+  }
+  fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + "\n", "utf-8");
+  console.log(`  ✓ Updated apps/desktop/src-tauri/tauri.conf.json`);
+
+  const cargoTomlPath = path.join(rootDir, "Cargo.toml");
+  let cargoToml = fs.readFileSync(cargoTomlPath, "utf-8");
+  cargoToml = cargoToml.replace(
+    /(\[workspace\.package\][\s\S]*?version\s*=\s*")[^"]+(")/,
+    `$1${appVer}$2`
+  );
+  fs.writeFileSync(cargoTomlPath, cargoToml, "utf-8");
+  console.log(`  ✓ Updated Cargo.toml`);
+
+  const desktopCargoPath = path.join(rootDir, "apps", "desktop", "src-tauri", "Cargo.toml");
+  let desktopCargo = fs.readFileSync(desktopCargoPath, "utf-8");
+  if (!desktopCargo.includes("version.workspace = true")) {
+    desktopCargo = desktopCargo.replace(/version\s*=\s*"[^"]+"/, "version.workspace = true");
+    fs.writeFileSync(desktopCargoPath, desktopCargo, "utf-8");
+    console.log(`  ✓ Enforced version.workspace = true in apps/desktop/src-tauri/Cargo.toml`);
+  }
+
+  updateJsonVersion(path.join(rootDir, "apps", "desktop", "package.json"), "apps/desktop/package.json", appVer);
+
+  const hooksNshPath = path.join(rootDir, "apps", "desktop", "src-tauri", "windows", "hooks.nsh");
+  if (fs.existsSync(hooksNshPath)) {
+    let hooksNsh = fs.readFileSync(hooksNshPath, "utf-8");
+    hooksNsh = hooksNsh.replace(
+      /(WriteRegStr HKCU "Software\\EDM" "Version" ")[^"]+(")/,
+      `$1${appVer}$2`
+    );
+    fs.writeFileSync(hooksNshPath, hooksNsh, "utf-8");
+    console.log(`  ✓ Updated apps/desktop/src-tauri/windows/hooks.nsh`);
   }
 }
 
-const targetVersion = argVersion ? argVersion.replace(/^v/, "") : tauriConf.version;
-
-if (!targetVersion || !/^\d+\.\d+\.\d+/.test(targetVersion)) {
-  console.error(`Invalid version format: ${targetVersion}. Expected semver (e.g. 0.0.14)`);
-  process.exit(1);
+if (target === "extension" || target === "all") {
+  const extVer = (positionalVersion || extManifest.version).replace(/^(ext-)?v/, "");
+  if (!/^\d+\.\d+\.\d+/.test(extVer)) {
+    console.error(`Invalid extension version format: ${extVer}. Expected semver (e.g. 0.1.5)`);
+    process.exit(1);
+  }
+  console.log(`[bump-version] Syncing EXTENSION version to: ${extVer}`);
+  updateJsonVersion(path.join(rootDir, "extension", "package.json"), "extension/package.json", extVer);
+  updateJsonVersion(path.join(rootDir, "extension", "manifest.chromium.json"), "extension/manifest.chromium.json", extVer);
+  updateJsonVersion(path.join(rootDir, "extension", "manifest.firefox.json"), "extension/manifest.firefox.json", extVer);
+  updateJsonVersion(extManifestPath, "extension/manifest.json", extVer);
 }
 
-console.log(`[bump-version] Syncing version to: ${targetVersion}`);
-
-// 2. apps/desktop/src-tauri/tauri.conf.json
-tauriConf.version = targetVersion;
-if (tauriConf.app?.windows?.[0]?.title) {
-  tauriConf.app.windows[0].title = `EDM — Evo Download Manager v${targetVersion}`;
-}
-fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + "\n", "utf-8");
-console.log(`  ✓ Updated apps/desktop/src-tauri/tauri.conf.json`);
-
-// 3. Root Cargo.toml
-const cargoTomlPath = path.join(rootDir, "Cargo.toml");
-let cargoToml = fs.readFileSync(cargoTomlPath, "utf-8");
-cargoToml = cargoToml.replace(
-  /(\[workspace\.package\][\s\S]*?version\s*=\s*")[^"]+(")/,
-  `$1${targetVersion}$2`
-);
-fs.writeFileSync(cargoTomlPath, cargoToml, "utf-8");
-console.log(`  ✓ Updated Cargo.toml`);
-
-// 3b. apps/desktop/src-tauri/Cargo.toml (must inherit workspace version)
-const desktopCargoPath = path.join(rootDir, "apps", "desktop", "src-tauri", "Cargo.toml");
-let desktopCargo = fs.readFileSync(desktopCargoPath, "utf-8");
-if (!desktopCargo.includes("version.workspace = true")) {
-  desktopCargo = desktopCargo.replace(/version\s*=\s*"[^"]+"/, "version.workspace = true");
-  fs.writeFileSync(desktopCargoPath, desktopCargo, "utf-8");
-  console.log(`  ✓ Enforced version.workspace = true in apps/desktop/src-tauri/Cargo.toml`);
-}
-
-// 4. apps/desktop/package.json
-const desktopPkgPath = path.join(rootDir, "apps", "desktop", "package.json");
-const desktopPkg = JSON.parse(fs.readFileSync(desktopPkgPath, "utf-8"));
-desktopPkg.version = targetVersion;
-fs.writeFileSync(desktopPkgPath, JSON.stringify(desktopPkg, null, 2) + "\n", "utf-8");
-console.log(`  ✓ Updated apps/desktop/package.json`);
-
-// 5. extension/package.json
-const extPkgPath = path.join(rootDir, "extension", "package.json");
-const extPkg = JSON.parse(fs.readFileSync(extPkgPath, "utf-8"));
-extPkg.version = targetVersion;
-fs.writeFileSync(extPkgPath, JSON.stringify(extPkg, null, 2) + "\n", "utf-8");
-console.log(`  ✓ Updated extension/package.json`);
-
-// 6. extension/manifest.chromium.json
-const extChromiumPath = path.join(rootDir, "extension", "manifest.chromium.json");
-if (fs.existsSync(extChromiumPath)) {
-  const extChromium = JSON.parse(fs.readFileSync(extChromiumPath, "utf-8"));
-  extChromium.version = targetVersion;
-  fs.writeFileSync(extChromiumPath, JSON.stringify(extChromium, null, 2) + "\n", "utf-8");
-  console.log(`  ✓ Updated extension/manifest.chromium.json`);
-}
-
-// 7. extension/manifest.firefox.json
-const extFirefoxPath = path.join(rootDir, "extension", "manifest.firefox.json");
-if (fs.existsSync(extFirefoxPath)) {
-  const extFirefox = JSON.parse(fs.readFileSync(extFirefoxPath, "utf-8"));
-  extFirefox.version = targetVersion;
-  fs.writeFileSync(extFirefoxPath, JSON.stringify(extFirefox, null, 2) + "\n", "utf-8");
-  console.log(`  ✓ Updated extension/manifest.firefox.json`);
-}
-
-// 8. extension/manifest.json
-const extManifestPath = path.join(rootDir, "extension", "manifest.json");
-if (fs.existsSync(extManifestPath)) {
-  const extManifest = JSON.parse(fs.readFileSync(extManifestPath, "utf-8"));
-  extManifest.version = targetVersion;
-  fs.writeFileSync(extManifestPath, JSON.stringify(extManifest, null, 2) + "\n", "utf-8");
-  console.log(`  ✓ Updated extension/manifest.json`);
-}
-
-// 9. hooks.nsh registry Version string
-const hooksNshPath = path.join(rootDir, "apps", "desktop", "src-tauri", "windows", "hooks.nsh");
-if (fs.existsSync(hooksNshPath)) {
-  let hooksNsh = fs.readFileSync(hooksNshPath, "utf-8");
-  hooksNsh = hooksNsh.replace(
-    /(WriteRegStr HKCU "Software\\EDM" "Version" ")[^"]+(")/,
-    `$1${targetVersion}$2`
-  );
-  fs.writeFileSync(hooksNshPath, hooksNsh, "utf-8");
-  console.log(`  ✓ Updated apps/desktop/src-tauri/windows/hooks.nsh`);
-}
-
-console.log(`[bump-version] Version synchronization complete: v${targetVersion}`);
+console.log(`[bump-version] Version synchronization complete.`);
