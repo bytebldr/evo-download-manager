@@ -8,20 +8,18 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/perf-guard.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   pull_request:
     branches: [ main ]
     paths:
       - 'core/engine/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
 
 jobs:
   perf-guard:

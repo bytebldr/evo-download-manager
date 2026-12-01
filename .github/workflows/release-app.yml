@@ -11,10 +11,9 @@ on:
       - 'Cargo.lock'
       - 'scripts/**'
       - '.github/workflows/release-app.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   workflow_dispatch:
 
 jobs:

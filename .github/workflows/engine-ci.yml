@@ -8,20 +8,18 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/engine-ci.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   pull_request:
     branches: [ main ]
     paths:
       - 'core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
 
 jobs:
   format-and-lint:

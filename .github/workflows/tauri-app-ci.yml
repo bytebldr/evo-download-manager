@@ -11,10 +11,9 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/tauri-app-ci.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -24,10 +23,9 @@ on:
       - 'scripts/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
 
 jobs:
   tauri-check:

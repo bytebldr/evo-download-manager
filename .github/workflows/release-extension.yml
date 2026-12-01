@@ -7,9 +7,8 @@ on:
     paths:
       - 'extension/**'
       - '.github/workflows/release-extension.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
+      - '!**.md'
+      - '!docs/**'
   workflow_dispatch:
 
 jobs:

@@ -12,10 +12,9 @@ on:
       - 'apps/desktop/vite.config.ts'
       - 'tests/**'
       - '.github/workflows/desktop-ui-ci.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -25,10 +24,9 @@ on:
       - 'apps/desktop/tsconfig.json'
       - 'apps/desktop/vite.config.ts'
       - 'tests/**'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
 
 jobs:
   desktop-ui-check:

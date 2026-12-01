@@ -6,18 +6,16 @@ on:
     paths:
       - 'extension/**'
       - '.github/workflows/extension-ci.yml'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
   pull_request:
     branches: [ main ]
     paths:
       - 'extension/**'
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!assets/**'
 
 jobs:
   extension-check:
