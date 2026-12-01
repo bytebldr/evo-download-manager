@@ -43,11 +43,11 @@ jobs:
       matrix:
         suite:
           - name: adaptive
-            filter: "adaptive::"
+            filters: "adaptive::"
           - name: packs
-            filter: "packs::"
+            filters: "packs::"
           - name: security-routing-utils
-            filter: "security::|sanitizer::|routing::|planner::|limiter::|verify::|probe::"
+            filters: "security:: sanitizer:: routing:: planner:: limiter:: verify:: probe::"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,7 +55,12 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Run edm-core ${{ matrix.suite.name }} tests
-        run: cargo test -p edm-core --lib ${{ matrix.suite.filter }}
+        shell: bash
+        run: |
+          for filter in ${{ matrix.suite.filters }}; do
+            echo "=== Running $filter ==="
+            cargo test -p edm-core --lib "$filter"
+          done
 
   core-integration-and-workspace-tests:
     runs-on: windows-latest

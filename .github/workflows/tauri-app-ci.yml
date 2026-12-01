@@ -42,12 +42,20 @@ jobs:
         run: |
           mkdir -p apps/desktop/dist
           echo '<!doctype html><html><head><title>EDM</title></head><body><div id="root"></div></body></html>' > apps/desktop/dist/index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build extension for Tauri context
+        run: |
+          cd extension
+          npm install
+          npm run build
       - name: Verify Architecture Invariants
         shell: powershell
         run: .\scripts\verify-invariants.ps1
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy (desktop & cli)
-        run: cargo clippy -p edm-desktop -p edm-cli --all-targets
+        run: cargo clippy -p edm-desktop-app -p edm-cli --all-targets
       - name: Tauri & CLI Tests
-        run: cargo test -p edm-desktop -p edm-cli
+        run: cargo test -p edm-desktop-app -p edm-cli
