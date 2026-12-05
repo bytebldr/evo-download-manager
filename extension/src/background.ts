@@ -58,8 +58,6 @@ function detectCurrentBrowser(): string {
   return "chrome";
 }
 
-let lastReloadAttemptTime = 0;
-
 function checkAndPerformAutoReload(expectedVersion?: string) {
   if (!expectedVersion) return;
   const currentVersion = chrome.runtime.getManifest().version;
@@ -73,37 +71,14 @@ function checkAndPerformAutoReload(expectedVersion?: string) {
     return;
   }
 
-  // Only if installed extension is older than expected version (cmp < 0)
+  // Desktop app is newer than extension: surface update_available badge/status without
+  // calling chrome.runtime.reload() in a loop (which causes Chrome/Edge to disable the extension).
+  pendingReload = false;
   chrome.storage.local.set({ edm_update_status: "update_available" });
-
-  if (activeHandoffsCount > 0 || isWaking) {
-    pendingReload = true;
-    return;
-  }
-
-  // Cooldown guard: Prevent infinite crash loop if version manifest is different from backend
-  const now = Date.now();
-  if (now - lastReloadAttemptTime < 60000) {
-    console.warn(`[EDM Extension] Skipping reload loop; tried reloading less than 60s ago (${currentVersion} vs expected ${expectedVersion})`);
-    return;
-  }
-  lastReloadAttemptTime = now;
-
-  try {
-    chrome.runtime.reload();
-  } catch (err) {
-    console.warn("[EDM Extension] runtime.reload() invocation:", err);
-  }
 }
 
 function onHandoffSettle() {
-  if (pendingReload && activeHandoffsCount === 0 && !isWaking) {
-    try {
-      chrome.runtime.reload();
-    } catch (err) {
-      console.warn("[EDM Extension] runtime.reload() invocation:", err);
-    }
-  }
+  pendingReload = false;
 }
 
 // 1. Get Authentication Token from chrome.storage.local or auto-detect

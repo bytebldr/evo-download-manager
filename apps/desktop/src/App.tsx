@@ -306,6 +306,7 @@ export default function App() {
         console.warn("Update installation trigger failed:", err);
         setUpdateBannerState("failed");
         setUpdateBannerError(err?.message || String(err) || "Failed to download update");
+      } finally {
         if (unlistenFn) unlistenFn();
       }
     } else {
@@ -2678,7 +2679,7 @@ export default function App() {
             <div className="flex items-center gap-2 min-w-0">
               <span
                 className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: "var(--accent-primary)" }}
+                style={{ backgroundColor: "var(--accent)" }}
               />
               <span className="font-semibold text-[var(--text-primary)] text-xs whitespace-nowrap tabular-nums">
                 Update available: v{updateInfo.latest_version}
@@ -2689,7 +2690,7 @@ export default function App() {
                   target="_blank"
                   rel="noreferrer"
                   className="text-[11px] font-medium hover:underline underline-offset-2 whitespace-nowrap"
-                  style={{ color: "var(--accent-primary)" }}
+                  style={{ color: "var(--accent)" }}
                   onClick={(e) => e.stopPropagation()}
                 >
                   Release notes ↗
@@ -2699,12 +2700,12 @@ export default function App() {
 
             {updateBannerState === "downloading" && (
               <div className="flex items-center gap-2 min-w-[110px]">
-                <div className="flex-1 h-1.5 bg-[var(--bg-surface)] rounded-full overflow-hidden border border-[var(--border-subtle)]">
+                <div className="flex-1 h-1.5 bg-[var(--bg-card)] rounded-full overflow-hidden border border-[var(--border-subtle)]">
                   <div
                     className="h-full rounded-full transition-all duration-200"
                     style={{
-                      width: `${updateBannerProgress}%`,
-                      backgroundColor: "var(--accent-primary)",
+                      width: `${Math.max(0, Math.min(100, updateBannerProgress))}%`,
+                      backgroundColor: "var(--accent)",
                     }}
                   />
                 </div>
@@ -2729,7 +2730,7 @@ export default function App() {
               {updateBannerState === "failed" && (
                 <button
                   onClick={() => tauriOpenInstallerFolder()}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-1 transition-colors"
+                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--text-primary)] bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-1 transition-colors"
                   title="Open installer folder in File Explorer"
                 >
                   <FolderOpen className="w-3 h-3" />
@@ -2740,7 +2741,7 @@ export default function App() {
                 onClick={handleBannerUpdate}
                 disabled={updateBannerState === "downloading" || updateBannerState === "installing"}
                 className="px-3 py-1 rounded-md text-[11px] font-semibold text-white cursor-pointer flex items-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{ backgroundColor: "var(--accent-primary)" }}
+                style={{ backgroundColor: "var(--accent)" }}
                 aria-label="Install software update"
               >
                 {updateBannerState === "downloading" ? (

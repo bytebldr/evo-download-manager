@@ -112,7 +112,6 @@
     if (navigator.brave && typeof navigator.brave.isBrave === "function") return "brave";
     return "chrome";
   }
-  var lastReloadAttemptTime = 0;
   function checkAndPerformAutoReload(expectedVersion) {
     if (!expectedVersion) return;
     const currentVersion = chrome.runtime.getManifest().version;
@@ -123,31 +122,11 @@
       chrome.storage.local.set({ edm_update_status: "latest" });
       return;
     }
+    pendingReload = false;
     chrome.storage.local.set({ edm_update_status: "update_available" });
-    if (activeHandoffsCount > 0 || isWaking) {
-      pendingReload = true;
-      return;
-    }
-    const now = Date.now();
-    if (now - lastReloadAttemptTime < 6e4) {
-      console.warn(`[EDM Extension] Skipping reload loop; tried reloading less than 60s ago (${currentVersion} vs expected ${expectedVersion})`);
-      return;
-    }
-    lastReloadAttemptTime = now;
-    try {
-      chrome.runtime.reload();
-    } catch (err) {
-      console.warn("[EDM Extension] runtime.reload() invocation:", err);
-    }
   }
   function onHandoffSettle() {
-    if (pendingReload && activeHandoffsCount === 0 && !isWaking) {
-      try {
-        chrome.runtime.reload();
-      } catch (err) {
-        console.warn("[EDM Extension] runtime.reload() invocation:", err);
-      }
-    }
+    pendingReload = false;
   }
   async function autoDetectAndSetToken() {
     return autoDetectToken();
