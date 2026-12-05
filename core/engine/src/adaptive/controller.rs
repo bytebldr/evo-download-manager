@@ -60,8 +60,8 @@ pub fn next_step_down(current: u32, min: u32) -> u32 {
 }
 
 /// Smooth fine-grained 1..=64 step up (supports any odd or even integer).
-/// Steps by +1 below 8 streams or when RTT is elevated, and scales by +2/+4 only
-/// on high-throughput links where each existing stream is already fast.
+/// Steps by +1 below 8 streams or when RTT is elevated (preventing overshoot on 5-10 MB/s links),
+/// and scales by +2/+4/+8 at higher concurrency when added streams keep delivering >= threshold gain.
 pub fn smooth_step_up(
     current: u32,
     max: u32,
@@ -73,12 +73,20 @@ pub fn smooth_step_up(
         return max;
     }
     let per_stream_mbps = (rolling_bps / 1_000_000.0) / (current.max(1) as f64);
-    let step = if rtt_elevated || current < 8 || gain_delta < 0.25 {
+    let step = if rtt_elevated || current < 8 || gain_delta < 0.08 {
         1
-    } else if current >= 24 && gain_delta >= 0.40 && per_stream_mbps >= 4.0 {
-        4
-    } else if gain_delta >= 0.25 && per_stream_mbps >= 2.0 {
-        2
+    } else if current >= 16 && per_stream_mbps >= 1.5 {
+        if gain_delta >= 0.30 {
+            16
+        } else {
+            8
+        }
+    } else if per_stream_mbps >= 1.5 {
+        if gain_delta >= 0.30 {
+            8
+        } else {
+            4
+        }
     } else {
         1
     };
@@ -792,7 +800,7 @@ impl AdaptiveController {
                         let to = smooth_step_up(
                             from,
                             max_allowed,
-                            0.0,
+                            0.20,
                             false,
                             self.rolling_throughput_bps,
                         );
@@ -1157,24 +1165,28 @@ mod tests {
         let start = Instant::now();
         controller.last_adjustment = start;
 
-        // Probe 8 -> 9
+        // Probe 8 -> 12
         let t1 = start + Duration::from_secs(4);
         let d1 =
             controller.evaluate_sample_at(t1, 10_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d1,
-            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
+            AdaptiveDecision::ScaleUp {
+                from: 8,
+                to: 12,
+                ..
+            }
         ));
 
-        // +60% gain (>= +8% and >= +25% with fast streams) scales smoothly within http2_cap = 16
+        // +60% gain (>= +8% and >= +50% warmup) scales smoothly up to http2_cap = 16
         let t2 = t1 + Duration::from_secs(4);
         let d2 =
             controller.evaluate_sample_at(t2, 16_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d2,
             AdaptiveDecision::ScaleUp {
-                from: 9,
-                to: 11,
+                from: 12,
+                to: 16,
                 ..
             }
         ));
@@ -1531,7 +1543,7 @@ mod tests {
         match dec_probe1 {
             AdaptiveDecision::ScaleUp { from, to, .. } => {
                 assert_eq!(from, 8);
-                assert_eq!(to, 9);
+                assert_eq!(to, 12);
             }
             other => panic!("Expected ScaleUp probe, got {:?}", other),
         }

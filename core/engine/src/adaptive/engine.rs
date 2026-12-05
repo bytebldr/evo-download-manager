@@ -1267,12 +1267,12 @@ impl AdaptiveEngine {
                         AdaptiveDecision::ScaleUp { to, .. } => {
                             scheduler.set_target_connections(to);
                             if is_resumable && controller.mode() != AccelerationMode::FallbackSingleStream {
-                                // Stagger new socket spawns (at most 2 per 250ms tick) to avoid TCP/TLS handshake storms
+                                // Stagger new socket spawns (at most 16 per 250ms tick) to avoid TCP/TLS handshake storms
                                 let mut spawned_this_tick = 0u32;
                                 let mut spawned_any = true;
                                 while scheduler.active_count() < to
                                     && spawned_any
-                                    && spawned_this_tick < 2
+                                    && spawned_this_tick < 16
                                 {
                                     let rem_total = total_size
                                         .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
@@ -1336,7 +1336,7 @@ impl AdaptiveEngine {
                                 if rem_total > TAIL_THRESHOLD_BYTES {
                                     let mut spawned_this_tick = 0u32;
                                     while scheduler.active_count() < connections
-                                        && spawned_this_tick < 2
+                                        && spawned_this_tick < 4
                                     {
                                         if scheduler
                                             .try_steal_work(
