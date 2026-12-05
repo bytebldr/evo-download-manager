@@ -1267,13 +1267,14 @@ impl AdaptiveEngine {
                         AdaptiveDecision::ScaleUp { to, .. } => {
                             scheduler.set_target_connections(to);
                             if is_resumable && controller.mode() != AccelerationMode::FallbackSingleStream {
+                                // Stagger new socket spawns (at most 2 per 250ms tick) to avoid TCP/TLS handshake storms
+                                let mut spawned_this_tick = 0u32;
                                 let mut spawned_any = true;
-                                while scheduler.active_count() < to && spawned_any {
-                                    if error_count == 0 && http_429_count == 0 {
-                        host_circuit.decay_if_healthy();
-                    }
-
-                    let rem_total = total_size
+                                while scheduler.active_count() < to
+                                    && spawned_any
+                                    && spawned_this_tick < 2
+                                {
+                                    let rem_total = total_size
                                         .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
                                         .unwrap_or(u64::MAX);
 
@@ -1302,6 +1303,9 @@ impl AdaptiveEngine {
                                         )
                                     };
                                     spawned_any = spawned.is_some();
+                                    if spawned_any {
+                                        spawned_this_tick += 1;
+                                    }
                                 }
                             }
                         }
@@ -1330,7 +1334,10 @@ impl AdaptiveEngine {
                                     .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
                                     .unwrap_or(u64::MAX);
                                 if rem_total > TAIL_THRESHOLD_BYTES {
-                                    while scheduler.active_count() < connections {
+                                    let mut spawned_this_tick = 0u32;
+                                    while scheduler.active_count() < connections
+                                        && spawned_this_tick < 2
+                                    {
                                         if scheduler
                                             .try_steal_work(
                                                 worker_client.clone(),
@@ -1342,6 +1349,7 @@ impl AdaptiveEngine {
                                         {
                                             break;
                                         }
+                                        spawned_this_tick += 1;
                                     }
                                 }
                             }

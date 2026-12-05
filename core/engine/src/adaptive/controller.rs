@@ -16,7 +16,7 @@ const TRANSIENT_ERROR_THRESHOLD: usize = 3;
 const RTT_BUFFERBLOAT_FLOOR: Duration = Duration::from_millis(30);
 const RTT_BUFFERBLOAT_MULTIPLIER: f64 = 2.5;
 const EFFICIENCY_FLOOR: f64 = 0.80;
-const REPROBE_INTERVAL: Duration = Duration::from_secs(30);
+const REPROBE_INTERVAL: Duration = Duration::from_secs(120);
 
 /// Pure telemetry window input for `AdaptiveController`.
 #[derive(Debug, Clone, Default)]
@@ -57,6 +57,41 @@ pub fn next_step_down(current: u32, min: u32) -> u32 {
         .rfind(|&s| s < current)
         .unwrap_or(min);
     target.max(min)
+}
+
+/// Smooth fine-grained 1..=64 step up (supports any odd or even integer).
+/// Steps by +1 below 8 streams or when RTT is elevated, and scales by +2/+4 only
+/// on high-throughput links where each existing stream is already fast.
+pub fn smooth_step_up(
+    current: u32,
+    max: u32,
+    gain_delta: f64,
+    rtt_elevated: bool,
+    rolling_bps: f64,
+) -> u32 {
+    if current >= max {
+        return max;
+    }
+    let per_stream_mbps = (rolling_bps / 1_000_000.0) / (current.max(1) as f64);
+    let step = if rtt_elevated || current < 8 || gain_delta < 0.25 {
+        1
+    } else if current >= 24 && gain_delta >= 0.40 && per_stream_mbps >= 4.0 {
+        4
+    } else if gain_delta >= 0.25 && per_stream_mbps >= 2.0 {
+        2
+    } else {
+        1
+    };
+    current.saturating_add(step).min(max)
+}
+
+/// Smooth fine-grained 1..=64 step down (avoids coarse drops that destabilize steady workers).
+pub fn smooth_step_down(current: u32, min: u32) -> u32 {
+    if current <= min {
+        return min;
+    }
+    let step = (current / 6).max(1);
+    current.saturating_sub(step).max(min)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -654,7 +689,7 @@ impl AdaptiveController {
                 && rtt.as_secs_f64() > base_rtt.as_secs_f64() * RTT_BUFFERBLOAT_MULTIPLIER
             {
                 let step_from = self.current_connections;
-                let step_to = next_step_down(step_from, min_allowed);
+                let step_to = smooth_step_down(step_from, min_allowed);
                 self.stable_target = step_to;
                 self.current_connections = step_to;
                 self.mode = AccelerationMode::Stable;
@@ -754,7 +789,13 @@ impl AdaptiveController {
                     self.window_secs = 0.0;
                     if self.current_connections < max_allowed {
                         let from = self.current_connections;
-                        let to = next_step_up(from, max_allowed);
+                        let to = smooth_step_up(
+                            from,
+                            max_allowed,
+                            0.0,
+                            false,
+                            self.rolling_throughput_bps,
+                        );
                         if to > from {
                             self.current_connections = to;
                             self.mode = AccelerationMode::Optimizing;
@@ -829,29 +870,31 @@ impl AdaptiveController {
                             && delta >= HTTP2_PER_STREAM_THROTTLE_GAIN
                             && self.http2_cap < base_max.min(HTTP2_THROTTLED_MAX_CONNECTIONS)
                         {
-                            self.http2_cap = next_step_up(
+                            self.http2_cap = smooth_step_up(
                                 self.http2_cap,
                                 base_max.min(HTTP2_THROTTLED_MAX_CONNECTIONS),
+                                delta,
+                                false,
+                                self.rolling_throughput_bps,
                             );
                         }
 
                         let updated_max = self.effective_max_connections();
                         if self.current_connections < updated_max {
                             let next_from = self.current_connections;
-                            let single_step = next_step_up(next_from, updated_max);
-                            // Multiplicative warmup jump when scaling strongly (>= +50% gain) below 32 streams,
-                            // suppressed if RTT is already elevated (> 1.75x baseline) to avoid bufferbloat overshoot.
                             let rtt_elevated = match (sample_rtt, self.baseline_rtt) {
                                 (Some(rtt), Some(base)) => {
                                     rtt.as_secs_f64() > base.as_secs_f64() * 1.75
                                 }
                                 _ => false,
                             };
-                            let next_to = if delta >= 0.50 && next_from < 32 && !rtt_elevated {
-                                next_step_up(single_step, updated_max)
-                            } else {
-                                single_step
-                            };
+                            let next_to = smooth_step_up(
+                                next_from,
+                                updated_max,
+                                delta,
+                                rtt_elevated,
+                                self.rolling_throughput_bps,
+                            );
                             if next_to > next_from {
                                 self.current_connections = next_to;
                                 self.mode = AccelerationMode::Optimizing;
@@ -904,7 +947,7 @@ impl AdaptiveController {
                         self.probe_state = ProbeState::Baseline;
                         self.has_plateaued = true;
                         let step_from = self.current_connections;
-                        let step_to = next_step_down(step_from, min_allowed);
+                        let step_to = smooth_step_down(step_from, min_allowed);
                         self.stable_target = step_to;
                         self.current_connections = step_to;
                         self.last_adjustment = now;
@@ -1068,33 +1111,32 @@ mod tests {
             d1,
             AdaptiveDecision::ScaleUp {
                 from: 32,
-                to: 48,
+                to: 33,
                 ..
             }
         ));
 
-        let t2 = t1 + Duration::from_secs(4);
-        let d2 =
-            controller.evaluate_sample_at(t2, 8_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d2,
-            AdaptiveDecision::ScaleUp {
-                from: 48,
-                to: 64,
-                ..
+        let mut last_conn = 33u32;
+        let mut t = t1;
+        let mut bytes = 8_000_000u64;
+        for _ in 0..20 {
+            t += Duration::from_secs(4);
+            bytes = bytes.saturating_mul(3) / 2;
+            let d = controller.evaluate_sample_at(t, bytes, Duration::from_secs(1), 0, false, None);
+            match d {
+                AdaptiveDecision::ScaleUp { to, .. } => {
+                    assert!(to > last_conn && to <= 64);
+                    last_conn = to;
+                }
+                AdaptiveDecision::HoldStable { connections, .. } => {
+                    assert_eq!(connections, 64);
+                    last_conn = 64;
+                    break;
+                }
+                other => panic!("Unexpected decision while scaling to 64: {:?}", other),
             }
-        ));
-
-        let t3 = t2 + Duration::from_secs(4);
-        let d3 =
-            controller.evaluate_sample_at(t3, 14_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d3,
-            AdaptiveDecision::HoldStable {
-                connections: 64,
-                ..
-            }
-        ));
+        }
+        assert_eq!(last_conn, 64);
         assert_eq!(controller.stable_target(), 64);
     }
 
@@ -1115,28 +1157,24 @@ mod tests {
         let start = Instant::now();
         controller.last_adjustment = start;
 
-        // Probe 8 -> 12
+        // Probe 8 -> 9
         let t1 = start + Duration::from_secs(4);
         let d1 =
             controller.evaluate_sample_at(t1, 10_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d1,
-            AdaptiveDecision::ScaleUp {
-                from: 8,
-                to: 12,
-                ..
-            }
+            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
         ));
 
-        // +60% gain (>= +8% and >= +50% warmup) scales 12 -> 16 (capped at http2_cap = 16)
+        // +60% gain (>= +8% and >= +25% with fast streams) scales smoothly within http2_cap = 16
         let t2 = t1 + Duration::from_secs(4);
         let d2 =
             controller.evaluate_sample_at(t2, 16_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d2,
             AdaptiveDecision::ScaleUp {
-                from: 12,
-                to: 16,
+                from: 9,
+                to: 11,
                 ..
             }
         ));
@@ -1245,17 +1283,13 @@ mod tests {
         let start = Instant::now();
         controller.last_adjustment = start;
 
-        // Baseline + Probe #1 (8 -> 12)
+        // Baseline + Probe #1 (8 -> 9)
         let t1 = start + Duration::from_secs(4);
         let d1 =
             controller.evaluate_sample_at(t1, 1_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d1,
-            AdaptiveDecision::ScaleUp {
-                from: 8,
-                to: 12,
-                ..
-            }
+            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
         ));
 
         // Probe #1 fails (flat throughput) -> reverts to 8, preserves BBR Probe reason, stays Optimizing
@@ -1269,17 +1303,13 @@ mod tests {
         assert!(controller.status_reason().contains("BBR Probe:"));
         assert_eq!(controller.mode(), AccelerationMode::Optimizing);
 
-        // After widened cooldown (8s), must launch a REAL Probe #2 (8 -> 16), NOT lock Stable without probing!
+        // After widened cooldown (8s), must launch a REAL Probe #2 (8 -> 9), NOT lock Stable without probing!
         let t3 = t2 + Duration::from_secs(8);
         let d3 =
             controller.evaluate_sample_at(t3, 1_000_000, Duration::from_secs(1), 0, false, None);
         assert!(matches!(
             d3,
-            AdaptiveDecision::ScaleUp {
-                from: 8,
-                to: 12,
-                ..
-            }
+            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
         ));
 
         // Probe #2 also fails -> now locks Stable at 8
@@ -1501,7 +1531,7 @@ mod tests {
         match dec_probe1 {
             AdaptiveDecision::ScaleUp { from, to, .. } => {
                 assert_eq!(from, 8);
-                assert_eq!(to, 12);
+                assert_eq!(to, 9);
             }
             other => panic!("Expected ScaleUp probe, got {:?}", other),
         }
@@ -1671,11 +1701,11 @@ mod tests {
         );
         assert!(matches!(
             d1,
-            AdaptiveDecision::ScaleUp { from: 4, to: 8, .. }
+            AdaptiveDecision::ScaleUp { from: 4, to: 5, .. }
         ));
 
         // Strong >50% throughput gain, but RTT is 80ms (2.0x of 40ms baseline > 1.75x):
-        // should step up by 1 step (8 -> 12), not double-jump (8 -> 16).
+        // should step up smoothly by +1 (5 -> 6), not jump.
         let d2 = ctrl.evaluate_sample_window_at(
             t0 + Duration::from_secs(4),
             ControllerSample {
@@ -1687,11 +1717,90 @@ mod tests {
         );
         assert!(matches!(
             d2,
-            AdaptiveDecision::ScaleUp {
-                from: 8,
-                to: 12,
-                ..
-            }
+            AdaptiveDecision::ScaleUp { from: 5, to: 6, .. }
         ));
+    }
+
+    #[test]
+    fn test_controller_smooth_odd_and_even_ramp_and_steady_lock() {
+        let mut ctrl = AdaptiveController::new(
+            AdaptiveConfig {
+                initial_connections: 2,
+                min_connections: 1,
+                max_connections: 64,
+                max_connections_per_host: 64,
+                auto_scale: true,
+                cooldown_duration: Duration::from_secs(2),
+                ..Default::default()
+            },
+            true,
+        );
+        let t0 = Instant::now();
+        // 2 -> 3
+        let d1 = ctrl.evaluate_sample_at(
+            t0 + Duration::from_secs(2),
+            4_000_000,
+            Duration::from_secs(1),
+            0,
+            false,
+            None,
+        );
+        assert!(matches!(
+            d1,
+            AdaptiveDecision::ScaleUp { from: 2, to: 3, .. }
+        ));
+        // 3 -> 4 (good gain)
+        let d2 = ctrl.evaluate_sample_at(
+            t0 + Duration::from_secs(4),
+            6_000_000,
+            Duration::from_secs(1),
+            0,
+            false,
+            None,
+        );
+        assert!(matches!(
+            d2,
+            AdaptiveDecision::ScaleUp { from: 3, to: 4, .. }
+        ));
+        // 4 -> 5 (good gain)
+        let d3 = ctrl.evaluate_sample_at(
+            t0 + Duration::from_secs(6),
+            9_000_000,
+            Duration::from_secs(1),
+            0,
+            false,
+            None,
+        );
+        assert!(matches!(
+            d3,
+            AdaptiveDecision::ScaleUp { from: 4, to: 5, .. }
+        ));
+        // 5 -> 6 (good gain, settles at 5 then probes 6)
+        let d4 = ctrl.evaluate_sample_at(
+            t0 + Duration::from_secs(8),
+            10_000_000,
+            Duration::from_secs(1),
+            0,
+            false,
+            None,
+        );
+        assert!(matches!(
+            d4,
+            AdaptiveDecision::ScaleUp { from: 5, to: 6, .. }
+        ));
+        // 6 is flat (10 MB/s saturated link) -> reverts to 5 (odd integer!) and stays steady
+        let d5 = ctrl.evaluate_sample_at(
+            t0 + Duration::from_secs(10),
+            10_000_000,
+            Duration::from_secs(1),
+            0,
+            false,
+            None,
+        );
+        assert!(matches!(
+            d5,
+            AdaptiveDecision::HoldStable { connections: 5, .. }
+        ));
+        assert_eq!(ctrl.stable_target(), 5);
     }
 }
