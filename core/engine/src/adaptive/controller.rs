@@ -1669,7 +1669,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(d1, AdaptiveDecision::ScaleUp { from: 4, to: 8, .. }));
+        assert!(matches!(
+            d1,
+            AdaptiveDecision::ScaleUp { from: 4, to: 8, .. }
+        ));
 
         // Strong >50% throughput gain, but RTT is 80ms (2.0x of 40ms baseline > 1.75x):
         // should step up by 1 step (8 -> 12), not double-jump (8 -> 16).
@@ -1682,6 +1685,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(d2, AdaptiveDecision::ScaleUp { from: 8, to: 12, .. }));
+        assert!(matches!(
+            d2,
+            AdaptiveDecision::ScaleUp {
+                from: 8,
+                to: 12,
+                ..
+            }
+        ));
     }
 }

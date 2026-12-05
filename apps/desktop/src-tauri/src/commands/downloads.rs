@@ -74,7 +74,8 @@ pub async fn list_downloads(
 pub async fn list_active_downloads(
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let reply = handle_extension_message(ExtensionMessage::ListDownloads { filter: None }, &state).await;
+    let reply =
+        handle_extension_message(ExtensionMessage::ListDownloads { filter: None }, &state).await;
     if let edm_ipc::AppReply::DownloadList {
         downloads,
         active_count,

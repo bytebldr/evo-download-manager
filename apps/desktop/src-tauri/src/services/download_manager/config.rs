@@ -226,35 +226,124 @@ pub(super) fn classify_category(filename: &str, is_p2p: bool, is_stream: bool) -
     } else if is_stream
         || matches!(
             ext.as_str(),
-            "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "wmv" | "m4v" | "ts" | "mts"
-                | "m2ts" | "vob" | "ogv" | "3gp" | "3g2" | "rm" | "rmvb" | "divx" | "asf"
+            "mp4"
+                | "mkv"
+                | "webm"
+                | "avi"
+                | "mov"
+                | "flv"
+                | "wmv"
+                | "m4v"
+                | "ts"
+                | "mts"
+                | "m2ts"
+                | "vob"
+                | "ogv"
+                | "3gp"
+                | "3g2"
+                | "rm"
+                | "rmvb"
+                | "divx"
+                | "asf"
         )
     {
         "Video"
     } else if matches!(
         ext.as_str(),
-        "mp3" | "flac" | "wav" | "aac" | "ogg" | "m4a" | "wma" | "opus" | "aiff" | "alac" | "mid"
-            | "midi" | "ape" | "ac3" | "dts" | "amr"
+        "mp3"
+            | "flac"
+            | "wav"
+            | "aac"
+            | "ogg"
+            | "m4a"
+            | "wma"
+            | "opus"
+            | "aiff"
+            | "alac"
+            | "mid"
+            | "midi"
+            | "ape"
+            | "ac3"
+            | "dts"
+            | "amr"
     ) {
         "Music"
     } else if matches!(
         ext.as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "ico" | "tiff" | "tif"
-            | "psd" | "ai" | "raw" | "cr2" | "nef" | "heic" | "heif" | "dng"
+        "jpg"
+            | "jpeg"
+            | "png"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "svg"
+            | "bmp"
+            | "ico"
+            | "tiff"
+            | "tif"
+            | "psd"
+            | "ai"
+            | "raw"
+            | "cr2"
+            | "nef"
+            | "heic"
+            | "heif"
+            | "dng"
     ) {
         "Pictures"
     } else if matches!(
         ext.as_str(),
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "rtf" | "odt" | "ods"
-            | "odp" | "csv" | "tsv" | "md" | "epub" | "mobi" | "azw3" | "djvu" | "pages"
-            | "numbers" | "key"
+        "pdf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "txt"
+            | "rtf"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "csv"
+            | "tsv"
+            | "md"
+            | "epub"
+            | "mobi"
+            | "azw3"
+            | "djvu"
+            | "pages"
+            | "numbers"
+            | "key"
     ) {
         "Documents"
     } else if matches!(
         ext.as_str(),
-        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "zst" | "lz4" | "iso" | "dmg"
-            | "img" | "vhd" | "vhdx" | "tgz" | "tbz2" | "txz" | "cab" | "cpio" | "z" | "lzma"
-            | "pkg" | "deb" | "rpm" | "wim"
+        "zip"
+            | "rar"
+            | "7z"
+            | "tar"
+            | "gz"
+            | "bz2"
+            | "xz"
+            | "zst"
+            | "lz4"
+            | "iso"
+            | "dmg"
+            | "img"
+            | "vhd"
+            | "vhdx"
+            | "tgz"
+            | "tbz2"
+            | "txz"
+            | "cab"
+            | "cpio"
+            | "z"
+            | "lzma"
+            | "pkg"
+            | "deb"
+            | "rpm"
+            | "wim"
     ) {
         "Compressed"
     } else {
@@ -351,13 +440,8 @@ pub(super) fn resolve_destination(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    let resolved_category = resolve_category_with_settings(
-        settings_val,
-        &clean_name,
-        &ext,
-        is_p2p,
-        is_stream,
-    );
+    let resolved_category =
+        resolve_category_with_settings(settings_val, &clean_name, &ext, is_p2p, is_stream);
 
     let is_default_save_dir = save_dir.is_none()
         || save_path == default_downloads_path
@@ -497,7 +581,14 @@ fn resolve_category_dir(
             .map(PathBuf::from)
             .unwrap_or_else(|| default_downloads_path.to_path_buf());
         let edm_root = ensure_single_edm_dir(&base_dir);
-        for sub in ["Programs", "Video", "Audio", "Pictures", "Documents", "Archives"] {
+        for sub in [
+            "Programs",
+            "Video",
+            "Audio",
+            "Pictures",
+            "Documents",
+            "Archives",
+        ] {
             let _ = std::fs::create_dir_all(edm_root.join(sub));
         }
         return Some(edm_root.join(fixed_edm_subfolder(category)));
@@ -525,9 +616,7 @@ fn resolve_category_dir(
                     .unwrap_or(false);
 
                 if matches {
-                    if let Some(dest) =
-                        cat.get("destinationDirectory").and_then(|d| d.as_str())
-                    {
+                    if let Some(dest) = cat.get("destinationDirectory").and_then(|d| d.as_str()) {
                         if !dest.trim().is_empty() {
                             routed_path = Some(PathBuf::from(dest.trim()));
                             break;
@@ -545,8 +634,7 @@ fn resolve_category_dir(
                     let id = cat.get("id").and_then(|i| i.as_str()).unwrap_or("");
                     let name = cat.get("name").and_then(|n| n.as_str()).unwrap_or("");
                     if canonical_category_from_rule(id, name).eq_ignore_ascii_case(category) {
-                        if let Some(dest) =
-                            cat.get("destinationDirectory").and_then(|d| d.as_str())
+                        if let Some(dest) = cat.get("destinationDirectory").and_then(|d| d.as_str())
                         {
                             if !dest.trim().is_empty() {
                                 routed_path = Some(PathBuf::from(dest.trim()));
@@ -734,8 +822,14 @@ mod tests {
     fn test_extension_classification_and_fixed_edm_routing() {
         assert_eq!(classify_category("setup.exe", false, false), "Programs");
         assert_eq!(classify_category("firmware.bin", false, false), "Programs");
-        assert_eq!(classify_category("archive.tar.gz", false, false), "Compressed");
-        assert_eq!(classify_category("installer.dmg", false, false), "Compressed");
+        assert_eq!(
+            classify_category("archive.tar.gz", false, false),
+            "Compressed"
+        );
+        assert_eq!(
+            classify_category("installer.dmg", false, false),
+            "Compressed"
+        );
         assert_eq!(classify_category("ubuntu.iso", false, false), "Compressed");
         assert_eq!(classify_category("movie.mkv", false, false), "Video");
         assert_eq!(classify_category("song.flac", false, false), "Music");

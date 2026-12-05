@@ -233,7 +233,10 @@ impl PackExecutor {
                                         .send()
                                         .await
                                         .map_err(|e| {
-                                            format!("Failed to fetch HLS key from {}: {}", key_url, e)
+                                            format!(
+                                                "Failed to fetch HLS key from {}: {}",
+                                                key_url, e
+                                            )
                                         })?;
                                     if !k_resp.status().is_success() {
                                         return Err(format!(
@@ -301,7 +304,10 @@ impl PackExecutor {
                                 let pct = (done_now as f64 / total_segments as f64) * 100.0;
                                 let eta = if done_now > 0 {
                                     let per_seg = elapsed_secs / done_now as f64;
-                                    Some(((total_segments.saturating_sub(done_now)) as f64 * per_seg).ceil() as u64)
+                                    Some(
+                                        ((total_segments.saturating_sub(done_now)) as f64 * per_seg)
+                                            .ceil() as u64,
+                                    )
                                 } else {
                                     None
                                 };
