@@ -2,6 +2,26 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.1.6] - 2026-12-05
+
+### 🚀 Low-Memory UI/Tray Optimization, `EDM` Fixed Folder Routing, Torrent Folder Preservation & Core/Pack Upgrades
+- **App & Tray Flyout Memory Optimization**:
+  - Added WebView2 memory/process flags (`--disable-gpu`, `--renderer-process-limit=1`, `512 KiB` disk/media cache caps, `--js-flags=--max-old-space-size=48`, and disabled unused Chromium subsystems) in `apps/desktop/src-tauri/src/os/assets.rs`, plus delayed working-set trimming (`schedule_working_set_trim`) after opening `main` or `tray-flyout`.
+  - Added `list_active_downloads` in `apps/desktop/src-tauri/src/commands/downloads.rs` so `TrayFlyout.tsx` polls only active/queued/paused transfers adaptively (1000 ms active / 2500 ms idle) and skips redundant React state updates.
+  - Fixed `main.tsx` lifecycle wizard code-splitting so `TrayFlyout` and `AddDownloadPopup` no longer bundle the 50 kB lifecycle wizard chunk at startup.
+- **Storage Strategy & Organized `EDM` Subfolder Tree**:
+  - Swapped **Fixed Target Directory** to first place with the **Recommended** badge and set `"fixed"` as the default `folderMode` in `SettingsPage.tsx` and `settings.ts`.
+  - In `"fixed"` mode, EDM now creates `<defaultDirectory>\EDM\{Programs, Video, Audio, Pictures, Documents, Archives}` (preventing duplicate `\EDM\EDM`) and routes every download into its matching category folder.
+- **Extension-to-Folder Mapping Fixes (Archives vs. Programs)**:
+  - Unified extension lists across `config.rs`, `constants.ts`, `settings.ts`, `AddDownloadModal.tsx`, `AddDownloadPopup.tsx`, and `core/bridge/src/handlers.rs`: moved `.bin` to `Programs`, expanded archive extensions (`bz2`, `xz`, `zst`, `lz4`, `dmg`, `img`, `vhd`, `vhdx`, `tgz`, `tbz2`, `txz`, `cab`, `cpio`, `z`, `lzma`, `pkg`, `deb`, `rpm`, `wim`), checked user-configured category rules before built-in fallbacks, and prevented `"fixed"` mode from falling through to `"auto"` folders.
+- **Multi-File Torrents Without Zipping**:
+  - Removed `maybe_zip_multifile_torrent` in `telemetry.rs` and largest-file collapsing in `bittorrent.rs` so multi-file torrent folders remain intact without zipping, with recursive directory sizing (`dir_size_recursive`).
+- **Core Engine, Wrapper & Feature Pack Upgrades**:
+  - Reduced `H2_POOL_SIZE` from `64` to `4` in `client_registry.rs` (keeping `h1_client`'s 64-connection pool intact) and enabled HTTP/2 keep-alive pings.
+  - Added `Scout::race_endpoints_ranked` for TTFB-ordered mirror fallbacks in `HttpAdapter` and `HuggingFaceAdapter`, and added an explicit error if `ffmpeg` is missing during `DualParallelStream` muxing.
+  - Added RTT-elevated suppression on double-step warmup jumps and `Baseline` peak tracking in `AdaptiveController`, plus host-circuit rate-limit sharing, idle slot stealing in `HoldStable`, and `PipelinedWriterTx::close_budget()` to prevent cancel-before-flush resume corruption in `engine.rs` / `pipeline_writer.rs`.
+  - Upgraded `PackExecutor::execute_m3u8` and `execute_ftp` with header forwarding on playlists, `TokenBucketLimiter` enforcement, `512 KiB` buffered FTP writes (`128 KiB` read buffer), and 250 ms throttled bits/sec telemetry.
+
 ## [v0.1.5] - 2026-12-01
 
 ### 🛡️ Hardening, Observability, Daemon & Pack Reliability Release
