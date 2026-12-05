@@ -17,6 +17,22 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub struct PackExecutor;
 
+fn apply_task_headers(
+    mut req: reqwest::RequestBuilder,
+    task: &AdaptiveDownloadTask,
+) -> reqwest::RequestBuilder {
+    if let Some(ref ua) = task.user_agent {
+        req = req.header("User-Agent", ua);
+    }
+    if let Some(ref cookies) = task.cookies {
+        req = req.header("Cookie", cookies);
+    }
+    if let Some(ref referer) = task.referer {
+        req = req.header("Referer", referer);
+    }
+    req
+}
+
 impl PackExecutor {
     /// Execute a download using the appropriate feature pack pipeline through the AdaptiveWrapper
     pub async fn execute(
@@ -67,8 +83,7 @@ impl PackExecutor {
             return res.map(|p| p.output_path);
         }
 
-        let resp = client
-            .get(&task.url)
+        let resp = apply_task_headers(client.get(&task.url), &task)
             .send()
             .await
             .map_err(|e| format!("Failed to fetch M3U8 manifest: {}", e))?;
@@ -85,8 +100,7 @@ impl PackExecutor {
                 .max_by_key(|v| v.bandwidth)
                 .ok_or_else(|| "No stream variants found in master playlist".to_string())?;
 
-            let sub_resp = client
-                .get(&best_variant.url)
+            let sub_resp = apply_task_headers(client.get(&best_variant.url), &task)
                 .send()
                 .await
                 .map_err(|e| e.to_string())?;
@@ -113,35 +127,30 @@ impl PackExecutor {
 
         // 1. Download initialization segment if present (#EXT-X-MAP)
         if let Some(ref init_url) = playlist.init_segment_url {
-            let mut req = client.get(init_url);
-            if let Some(ref ua) = task.user_agent {
-                req = req.header("User-Agent", ua);
-            }
-            if let Some(ref cookies) = task.cookies {
-                req = req.header("Cookie", cookies);
-            }
-            if let Some(ref referer) = task.referer {
-                req = req.header("Referer", referer);
-            }
-
-            let init_resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Init segment download failed: {}", e))?;
+            let init_resp = match apply_task_headers(client.get(init_url), &task).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                    return Err(format!("Init segment download failed: {}", e));
+                }
+            };
             if !init_resp.status().is_success() {
-                return Err(format!(
-                    "M3U8 init segment returned HTTP {}",
-                    init_resp.status().as_u16()
-                ));
+                let code = init_resp.status().as_u16();
+                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                return Err(format!("M3U8 init segment returned HTTP {}", code));
             }
-            let init_bytes = init_resp
-                .bytes()
-                .await
-                .map_err(|e| format!("Init segment read error: {}", e))?;
+            let init_bytes = match init_resp.bytes().await {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                    return Err(format!("Init segment read error: {}", e));
+                }
+            };
             let init_path = temp_dir.join("init.mp4");
-            tokio::fs::write(&init_path, init_bytes)
-                .await
-                .map_err(|e| e.to_string())?;
+            if let Err(e) = tokio::fs::write(&init_path, init_bytes).await {
+                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                return Err(e.to_string());
+            }
             segment_files.push(init_path);
         }
 
@@ -150,7 +159,8 @@ impl PackExecutor {
         let concurrency = (task.config.max_connections.clamp(1, 32)) as usize;
         let total_downloaded = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let completed_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let start_time = Utc::now();
+        let last_telem_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let start_inst = std::time::Instant::now();
 
         let results: Vec<Result<(usize, PathBuf), String>> =
             stream::iter(playlist.segments.iter().cloned().enumerate())
@@ -161,6 +171,7 @@ impl PackExecutor {
                     let key_cache = key_cache.clone();
                     let total_downloaded = total_downloaded.clone();
                     let completed_count = completed_count.clone();
+                    let last_telem_ms = last_telem_ms.clone();
                     let telemetry_cb = telemetry_cb.clone();
                     async move {
                         if task.cancelled.load(Ordering::Relaxed) {
@@ -173,16 +184,7 @@ impl PackExecutor {
                             if task.cancelled.load(Ordering::Relaxed) {
                                 return Err("Download cancelled by user".to_string());
                             }
-                            let mut req = client.get(&seg.url);
-                            if let Some(ref ua) = task.user_agent {
-                                req = req.header("User-Agent", ua);
-                            }
-                            if let Some(ref cookies) = task.cookies {
-                                req = req.header("Cookie", cookies);
-                            }
-                            if let Some(ref referer) = task.referer {
-                                req = req.header("Referer", referer);
-                            }
+                            let req = apply_task_headers(client.get(&seg.url), &task);
 
                             match req.send().await {
                                 Ok(resp) if resp.status().is_success() => {
@@ -217,6 +219,9 @@ impl PackExecutor {
                         }
 
                         let raw_bytes = raw_bytes_opt.ok_or(last_err)?;
+                        if let Some(ref lim) = task.limiter {
+                            lim.acquire(raw_bytes.len() as u64).await;
+                        }
 
                         let final_bytes = if let Some(ref key_url) = seg.key_url {
                             let key_bytes = {
@@ -224,19 +229,12 @@ impl PackExecutor {
                                 if let Some(cached) = guard.get(key_url) {
                                     *cached
                                 } else {
-                                    let mut k_req = client.get(key_url);
-                                    if let Some(ref ua) = task.user_agent {
-                                        k_req = k_req.header("User-Agent", ua);
-                                    }
-                                    if let Some(ref cookies) = task.cookies {
-                                        k_req = k_req.header("Cookie", cookies);
-                                    }
-                                    if let Some(ref referer) = task.referer {
-                                        k_req = k_req.header("Referer", referer);
-                                    }
-                                    let k_resp = k_req.send().await.map_err(|e| {
-                                        format!("Failed to fetch HLS key from {}: {}", key_url, e)
-                                    })?;
+                                    let k_resp = apply_task_headers(client.get(key_url), &task)
+                                        .send()
+                                        .await
+                                        .map_err(|e| {
+                                            format!("Failed to fetch HLS key from {}: {}", key_url, e)
+                                        })?;
                                     if !k_resp.status().is_success() {
                                         return Err(format!(
                                             "HLS key {} returned HTTP {}",
@@ -285,34 +283,54 @@ impl PackExecutor {
                         let done_now = completed_count.fetch_add(1, Ordering::Relaxed) + 1;
 
                         if let Some(ref cb) = telemetry_cb {
-                            let elapsed = (Utc::now() - start_time).num_seconds().max(1) as u64;
-                            let bps = dl_now / elapsed;
-                            let pct = (done_now as f64 / total_segments as f64) * 100.0;
+                            let now_ms = start_inst.elapsed().as_millis() as u64;
+                            let prev_ms = last_telem_ms.load(Ordering::Relaxed);
+                            if done_now == total_segments
+                                || (now_ms.saturating_sub(prev_ms) >= 250
+                                    && last_telem_ms
+                                        .compare_exchange(
+                                            prev_ms,
+                                            now_ms,
+                                            Ordering::Relaxed,
+                                            Ordering::Relaxed,
+                                        )
+                                        .is_ok())
+                            {
+                                let elapsed_secs = start_inst.elapsed().as_secs_f64().max(0.1);
+                                let bps = ((dl_now as f64 / elapsed_secs) * 8.0) as u64;
+                                let pct = (done_now as f64 / total_segments as f64) * 100.0;
+                                let eta = if done_now > 0 {
+                                    let per_seg = elapsed_secs / done_now as f64;
+                                    Some(((total_segments.saturating_sub(done_now)) as f64 * per_seg).ceil() as u64)
+                                } else {
+                                    None
+                                };
 
-                            cb(AdaptiveTelemetry {
-                                download_id: task.id.to_string(),
-                                total_bytes: None,
-                                downloaded_bytes: dl_now,
-                                progress_pct: pct,
-                                instant_throughput_bps: bps,
-                                rolling_throughput_bps: bps,
-                                upload_throughput_bps: 0,
-                                uploaded_bytes: 0,
-                                active_connections: concurrency as u32,
-                                target_connections: concurrency as u32,
-                                live_workers: concurrency as u32,
-                                max_allowed_connections: 32,
-                                mode: AccelerationMode::Optimizing,
-                                eta_seconds: Some((total_segments.saturating_sub(done_now)) as u64),
-                                decision_reason: format!(
-                                    "M3U8 32-way Parallel Chunk {}/{}",
-                                    done_now, total_segments
-                                ),
-                                phase: Some("Downloading".to_string()),
-                                workers: Vec::new(),
-                                updated_at: Utc::now(),
-                                ..Default::default()
-                            });
+                                cb(AdaptiveTelemetry {
+                                    download_id: task.id.to_string(),
+                                    total_bytes: None,
+                                    downloaded_bytes: dl_now,
+                                    progress_pct: pct,
+                                    instant_throughput_bps: bps,
+                                    rolling_throughput_bps: bps,
+                                    upload_throughput_bps: 0,
+                                    uploaded_bytes: 0,
+                                    active_connections: concurrency as u32,
+                                    target_connections: concurrency as u32,
+                                    live_workers: concurrency as u32,
+                                    max_allowed_connections: 32,
+                                    mode: AccelerationMode::Optimizing,
+                                    eta_seconds: eta,
+                                    decision_reason: format!(
+                                        "M3U8 {}-way Parallel Chunk {}/{}",
+                                        concurrency, done_now, total_segments
+                                    ),
+                                    phase: Some("Downloading".to_string()),
+                                    workers: Vec::new(),
+                                    updated_at: Utc::now(),
+                                    ..Default::default()
+                                });
+                            }
                         }
 
                         Ok((i, seg_file_path))
@@ -465,7 +483,7 @@ impl PackExecutor {
     ) -> Result<PathBuf, String> {
         let target = FtpPack::parse_url(&task.url)?;
         let target_file = task.save_dir.join(&task.filename);
-        let mut file = tokio::fs::File::create(&target_file)
+        let file = tokio::fs::File::create(&target_file)
             .await
             .map_err(|e| format!("Failed to create FTP target file: {}", e))?;
 
@@ -553,9 +571,11 @@ impl PackExecutor {
             .map_err(|e| e.to_string())?;
         read_ftp_reply(&mut control_stream, &mut buf, &['1'], "RETR").await?;
 
+        let mut writer = tokio::io::BufWriter::with_capacity(512 * 1024, file);
         let mut total_downloaded: u64 = 0;
-        let mut data_chunk = [0u8; 32768];
-        let start_time = Utc::now();
+        let mut data_chunk = vec![0u8; 131_072];
+        let start_inst = std::time::Instant::now();
+        let mut last_telem = start_inst;
 
         loop {
             if task.cancelled.load(Ordering::Relaxed) {
@@ -570,49 +590,65 @@ impl PackExecutor {
                 break;
             }
 
-            file.write_all(&data_chunk[..bytes_read])
+            if let Some(ref lim) = task.limiter {
+                lim.acquire(bytes_read as u64).await;
+            }
+
+            writer
+                .write_all(&data_chunk[..bytes_read])
                 .await
                 .map_err(|e| e.to_string())?;
             total_downloaded += bytes_read as u64;
 
             if let Some(ref cb) = telemetry_cb {
-                let elapsed = (Utc::now() - start_time).num_seconds().max(1) as u64;
-                let bps = total_downloaded / elapsed;
-                let progress_pct = total_size
-                    .map(|t| {
-                        if t > 0 {
-                            ((total_downloaded as f64 / t as f64) * 100.0).min(100.0)
+                if last_telem.elapsed() >= std::time::Duration::from_millis(250) {
+                    last_telem = std::time::Instant::now();
+                    let elapsed_secs = start_inst.elapsed().as_secs_f64().max(0.1);
+                    let bps = ((total_downloaded as f64 / elapsed_secs) * 8.0) as u64;
+                    let bytes_per_sec = total_downloaded as f64 / elapsed_secs;
+                    let progress_pct = total_size
+                        .map(|t| {
+                            if t > 0 {
+                                ((total_downloaded as f64 / t as f64) * 100.0).min(100.0)
+                            } else {
+                                0.0
+                            }
+                        })
+                        .unwrap_or(0.0);
+                    let eta_seconds = total_size.and_then(|t| {
+                        if bytes_per_sec > 0.0 && t > total_downloaded {
+                            Some(((t - total_downloaded) as f64 / bytes_per_sec).ceil() as u64)
                         } else {
-                            0.0
+                            None
                         }
-                    })
-                    .unwrap_or(0.0);
+                    });
 
-                cb(AdaptiveTelemetry {
-                    download_id: task.id.to_string(),
-                    total_bytes: total_size,
-                    downloaded_bytes: total_downloaded,
-                    progress_pct,
-                    instant_throughput_bps: bps,
-                    rolling_throughput_bps: bps,
-                    upload_throughput_bps: 0,
-                    uploaded_bytes: 0,
-                    active_connections: 1,
-                    target_connections: 1,
-                    live_workers: 1,
-                    max_allowed_connections: 1,
-                    mode: AccelerationMode::Stable,
-                    eta_seconds: None,
-                    decision_reason: "FTP Stream Transfer".into(),
-                    phase: Some("Downloading".to_string()),
-                    workers: vec![],
-                    updated_at: Utc::now(),
-                    ..Default::default()
-                });
+                    cb(AdaptiveTelemetry {
+                        download_id: task.id.to_string(),
+                        total_bytes: total_size,
+                        downloaded_bytes: total_downloaded,
+                        progress_pct,
+                        instant_throughput_bps: bps,
+                        rolling_throughput_bps: bps,
+                        upload_throughput_bps: 0,
+                        uploaded_bytes: 0,
+                        active_connections: 1,
+                        target_connections: 1,
+                        live_workers: 1,
+                        max_allowed_connections: 1,
+                        mode: AccelerationMode::Stable,
+                        eta_seconds,
+                        decision_reason: "FTP Buffered Stream Transfer".into(),
+                        phase: Some("Downloading".to_string()),
+                        workers: vec![],
+                        updated_at: Utc::now(),
+                        ..Default::default()
+                    });
+                }
             }
         }
 
-        file.flush().await.map_err(|e| e.to_string())?;
+        writer.flush().await.map_err(|e| e.to_string())?;
         Ok(target_file)
     }
 

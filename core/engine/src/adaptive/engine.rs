@@ -669,7 +669,7 @@ impl AdaptiveEngine {
             if task.cancelled.load(Ordering::Relaxed) {
                 info!("Download task {} received cancellation signal", task.id);
                 scheduler.cancel_all();
-                writer_tx.cancel_and_close_budget();
+                writer_tx.close_budget();
                 scheduler.join_all().await;
 
                 while let Ok(ev) = event_rx.try_recv() {
@@ -1009,6 +1009,10 @@ impl AdaptiveEngine {
                                 http_503_count = http_503_count.saturating_add(1);
                             }
                             warn!("Worker {} reported HTTP {} rate limiting from host", idx, status_code);
+                            let host_backoff = retry_after
+                                .unwrap_or_else(|| Duration::from_secs(15))
+                                .clamp(Duration::from_secs(5), Duration::from_secs(120));
+                            host_circuit.record_rate_limit(host_backoff);
                             let decision = controller.evaluate_sample(
                                 sample_bytes,
                                 last_sample_time.elapsed(),
@@ -1259,7 +1263,11 @@ impl AdaptiveEngine {
                             if is_resumable && controller.mode() != AccelerationMode::FallbackSingleStream {
                                 let mut spawned_any = true;
                                 while scheduler.active_count() < to && spawned_any {
-                                    let rem_total = total_size
+                                    if error_count == 0 && http_429_count == 0 {
+                        host_circuit.decay_if_healthy();
+                    }
+
+                    let rem_total = total_size
                                         .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
                                         .unwrap_or(u64::MAX);
 
@@ -1308,10 +1316,37 @@ impl AdaptiveEngine {
                         }
                         AdaptiveDecision::HoldStable { connections, .. } => {
                             scheduler.set_target_connections(connections);
+                            if is_resumable
+                                && controller.mode() != AccelerationMode::FallbackSingleStream
+                                && scheduler.active_count() < connections
+                            {
+                                let rem_total = total_size
+                                    .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
+                                    .unwrap_or(u64::MAX);
+                                if rem_total > TAIL_THRESHOLD_BYTES {
+                                    while scheduler.active_count() < connections {
+                                        if scheduler
+                                            .try_steal_work(
+                                                worker_client.clone(),
+                                                writer_tx.clone(),
+                                                task.limiter.clone(),
+                                                event_tx.clone(),
+                                            )
+                                            .is_none()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         AdaptiveDecision::FallbackSingleStream { .. } => {
                             scheduler.set_target_connections(1);
                         }
+                    }
+
+                    if error_count == 0 && http_429_count == 0 {
+                        host_circuit.decay_if_healthy();
                     }
 
                     let rem_total = total_size

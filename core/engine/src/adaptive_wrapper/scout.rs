@@ -18,18 +18,18 @@ impl Scout {
         }
     }
 
-    /// Races multiple endpoint candidates in parallel with a strict 600ms timeout
-    /// Returns the fastest responsive URL, or falls back to the default original URL
-    pub async fn race_endpoints(
+    /// Races multiple endpoint candidates in parallel with a strict 600ms timeout.
+    /// Returns `(winning_url, ranked_fallbacks)` sorted by measured TTFB.
+    pub async fn race_endpoints_ranked(
         candidates: &[EndpointCandidate],
         fallback_url: &str,
         client: &Client,
-    ) -> String {
+    ) -> (String, Vec<String>) {
         if candidates.is_empty() {
-            return fallback_url.to_string();
+            return (fallback_url.to_string(), Vec::new());
         }
         if candidates.len() == 1 {
-            return candidates[0].url.clone();
+            return (candidates[0].url.clone(), Vec::new());
         }
 
         let mut set = tokio::task::JoinSet::new();
@@ -39,7 +39,6 @@ impl Scout {
             let c = client.clone();
             set.spawn(async move {
                 let start = Instant::now();
-                // Probe bytes 0-0 with lightweight range request
                 let res = c
                     .get(&url)
                     .header("Range", "bytes=0-0")
@@ -49,8 +48,7 @@ impl Scout {
 
                 match res {
                     Ok(resp) if resp.status().is_success() || resp.status().as_u16() == 206 => {
-                        let ttfb = start.elapsed();
-                        Some((url, ttfb))
+                        Some((url, start.elapsed()))
                     }
                     _ => None,
                 }
@@ -58,31 +56,46 @@ impl Scout {
         }
 
         let race_fut = async {
-            let mut fastest: Option<(String, Duration)> = None;
+            let mut results: Vec<(String, Duration)> = Vec::with_capacity(candidates.len());
             while let Some(res) = set.join_next().await {
                 if let Ok(Some((url, ttfb))) = res {
-                    match &fastest {
-                        None => {
-                            fastest = Some((url, ttfb));
-                            // Short-circuit if fast enough (<100ms)
-                            if ttfb < Duration::from_millis(100) {
-                                break;
-                            }
-                        }
-                        Some((_, best_ttfb)) if ttfb < *best_ttfb => {
-                            fastest = Some((url, ttfb));
-                        }
-                        _ => {}
+                    let is_fast = ttfb < Duration::from_millis(100);
+                    results.push((url, ttfb));
+                    if is_fast && results.len() == 1 {
+                        break;
                     }
                 }
             }
-            fastest.map(|(u, _)| u)
+            results.sort_by_key(|(_, ttfb)| *ttfb);
+            results
         };
 
-        match timeout(Self::RACE_TIMEOUT, race_fut).await {
-            Ok(Some(winner)) => winner,
-            _ => fallback_url.to_string(),
+        let ranked = match timeout(Self::RACE_TIMEOUT, race_fut).await {
+            Ok(list) if !list.is_empty() => list,
+            _ => return (fallback_url.to_string(), Vec::new()),
+        };
+
+        let mut urls = ranked.into_iter().map(|(u, _)| u);
+        let winner = urls.next().unwrap_or_else(|| fallback_url.to_string());
+        let mut fallbacks: Vec<String> = urls.filter(|u| u != &winner).collect();
+        for c in candidates {
+            if c.url != winner && !fallbacks.contains(&c.url) {
+                fallbacks.push(c.url.clone());
+            }
         }
+        (winner, fallbacks)
+    }
+
+    /// Races multiple endpoint candidates in parallel with a strict 600ms timeout.
+    /// Returns the fastest responsive URL, or falls back to the default original URL.
+    pub async fn race_endpoints(
+        candidates: &[EndpointCandidate],
+        fallback_url: &str,
+        client: &Client,
+    ) -> String {
+        Self::race_endpoints_ranked(candidates, fallback_url, client)
+            .await
+            .0
     }
 }
 

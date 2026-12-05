@@ -152,6 +152,7 @@ impl LifecycleManager {
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
+                crate::os::assets::schedule_working_set_trim(1500);
             } else {
                 // Recreate main window on-demand using WebviewWindowBuilder
                 info!("Recreating main webview window on-demand...");
@@ -168,6 +169,7 @@ impl LifecycleManager {
                     Ok(w) => {
                         let _ = w.show();
                         let _ = w.set_focus();
+                        crate::os::assets::schedule_working_set_trim(1500);
                         info!("Main webview window successfully created on-demand");
                     }
                     Err(e) => {

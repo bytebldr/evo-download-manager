@@ -355,6 +355,21 @@ export async function tauriListDownloads(): Promise<BackendDownloadItem[] | null
   return null;
 }
 
+export async function tauriListActiveDownloads(): Promise<BackendDownloadItem[] | null> {
+  if (isTauri()) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const res = await invoke<{ downloads: BackendDownloadItem[] }>("list_active_downloads");
+      if (res && Array.isArray(res.downloads)) {
+        return res.downloads;
+      }
+    } catch (err) {
+      console.warn("Tauri list_active_downloads:", err);
+    }
+  }
+  return null;
+}
+
 export async function tauriSaveSettings(settings: EdmSettings): Promise<void> {
   if (isTauri()) {
     try {

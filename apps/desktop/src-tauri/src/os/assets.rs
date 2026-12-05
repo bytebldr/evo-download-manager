@@ -69,11 +69,11 @@ pub fn ensure_runtime_environment() {
             self_heal_dll_in_dir(&edm_dir);
         }
 
-        // 3. Cap WebView2 V8 heap & disk/media caches to keep flyout & main window lean
+        // 3. Cap WebView2 V8 heap, disable separate GPU process & unused Chromium subsystems
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--disable-gpu-shader-disk-cache --disk-cache-size=1048576 --media-cache-size=1048576 --js-flags=--max-old-space-size=64",
+                "--disable-gpu --disable-gpu-shader-disk-cache --disk-cache-size=524288 --media-cache-size=524288 --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,CalculateNativeWinOcclusion --js-flags=--max-old-space-size=48",
             );
         }
 
@@ -106,6 +106,16 @@ if (Test-Path $base) {
         .args(["-NoProfile", "-NonInteractive", "-Command", ps])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
+}
+
+/// Schedules a delayed working-set trim on a background thread so transient
+/// WebView2 startup/JIT pages are reclaimed right after a window renders.
+pub fn schedule_working_set_trim(delay_ms: u64) {
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        trim_process_working_set();
+    });
 }
 
 /// Asks the Windows memory manager to trim unused working-set pages from the

@@ -215,35 +215,93 @@ pub(super) fn build_execution_config(
 
 /// Classify a download into a canonical category name from its filename and target flags.
 pub(super) fn classify_category(filename: &str, is_p2p: bool, is_stream: bool) -> &'static str {
-    let ext = filename.split('.').next_back().unwrap_or("").to_lowercase();
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
     if is_p2p || ext == "torrent" {
         "Compressed"
     } else if is_stream
-        || [
-            "mp4", "mkv", "webm", "avi", "mov", "flv", "wmv", "m4v", "ts",
-        ]
-        .contains(&ext.as_str())
+        || matches!(
+            ext.as_str(),
+            "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "wmv" | "m4v" | "ts" | "mts"
+                | "m2ts" | "vob" | "ogv" | "3gp" | "3g2" | "rm" | "rmvb" | "divx" | "asf"
+        )
     {
         "Video"
-    } else if ["mp3", "flac", "wav", "aac", "ogg", "m4a", "wma", "opus"].contains(&ext.as_str()) {
+    } else if matches!(
+        ext.as_str(),
+        "mp3" | "flac" | "wav" | "aac" | "ogg" | "m4a" | "wma" | "opus" | "aiff" | "alac" | "mid"
+            | "midi" | "ape" | "ac3" | "dts" | "amr"
+    ) {
         "Music"
-    } else if [
-        "jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "bmp", "ico",
-    ]
-    .contains(&ext.as_str())
-    {
+    } else if matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "ico" | "tiff" | "tif"
+            | "psd" | "ai" | "raw" | "cr2" | "nef" | "heic" | "heif" | "dng"
+    ) {
         "Pictures"
-    } else if [
-        "pdf", "doc", "docx", "txt", "xlsx", "pptx", "rtf", "odt", "csv",
-    ]
-    .contains(&ext.as_str())
-    {
+    } else if matches!(
+        ext.as_str(),
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "rtf" | "odt" | "ods"
+            | "odp" | "csv" | "tsv" | "md" | "epub" | "mobi" | "azw3" | "djvu" | "pages"
+            | "numbers" | "key"
+    ) {
         "Documents"
-    } else if ["zip", "rar", "7z", "tar", "gz", "iso", "bin", "bz2", "xz"].contains(&ext.as_str()) {
+    } else if matches!(
+        ext.as_str(),
+        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "zst" | "lz4" | "iso" | "dmg"
+            | "img" | "vhd" | "vhdx" | "tgz" | "tbz2" | "txz" | "cab" | "cpio" | "z" | "lzma"
+            | "pkg" | "deb" | "rpm" | "wim"
+    ) {
         "Compressed"
     } else {
         "Programs"
+    }
+}
+
+fn canonical_category_from_rule(id: &str, name: &str) -> &'static str {
+    let key = if !id.trim().is_empty() { id } else { name };
+    if key.eq_ignore_ascii_case("video") {
+        "Video"
+    } else if key.eq_ignore_ascii_case("audio") || key.eq_ignore_ascii_case("music") {
+        "Music"
+    } else if key.eq_ignore_ascii_case("pictures") || key.eq_ignore_ascii_case("images") {
+        "Pictures"
+    } else if key.eq_ignore_ascii_case("documents") {
+        "Documents"
+    } else if key.eq_ignore_ascii_case("archives") || key.eq_ignore_ascii_case("compressed") {
+        "Compressed"
+    } else {
+        "Programs"
+    }
+}
+
+fn ensure_single_edm_dir(base: &Path) -> PathBuf {
+    let s = base.to_string_lossy();
+    let trimmed = s.trim_end_matches(['\\', '/']);
+    if trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .map(|seg| seg.eq_ignore_ascii_case("EDM"))
+        .unwrap_or(false)
+    {
+        PathBuf::from(trimmed)
+    } else {
+        PathBuf::from(trimmed).join("EDM")
+    }
+}
+
+fn fixed_edm_subfolder(category: &str) -> &'static str {
+    match category {
+        "Video" => "Video",
+        "Music" => "Audio",
+        "Pictures" => "Pictures",
+        "Documents" => "Documents",
+        "Compressed" => "Archives",
+        _ => "Programs",
     }
 }
 
@@ -275,21 +333,46 @@ pub(super) fn resolve_destination(
         .map(|p| PathBuf::from(p).join("Downloads"))
         .unwrap_or_else(|_| std::env::temp_dir());
 
+    let configured_default_dir = settings_val
+        .and_then(|v| v.get("downloads"))
+        .and_then(|d| d.get("defaultDirectory"))
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
     let mut save_path = save_dir
         .cloned()
+        .or_else(|| configured_default_dir.clone())
         .unwrap_or_else(|| default_downloads_path.clone());
 
     let ext = clean_name
-        .split('.')
-        .next_back()
+        .rsplit('.')
+        .next()
         .unwrap_or("")
-        .to_lowercase();
-    let initial_category = classify_category(&clean_name, is_p2p, is_stream);
-    let is_p2p_or_archive =
-        is_p2p || initial_category.eq_ignore_ascii_case("Compressed") || ext == "torrent";
+        .to_ascii_lowercase();
+    let resolved_category = resolve_category_with_settings(
+        settings_val,
+        &clean_name,
+        &ext,
+        is_p2p,
+        is_stream,
+    );
 
-    if save_dir.is_none() || save_path == default_downloads_path {
-        if let Some(target) = resolve_auto_category_dir(settings_val, &ext, is_p2p_or_archive) {
+    let is_default_save_dir = save_dir.is_none()
+        || save_path == default_downloads_path
+        || configured_default_dir
+            .as_ref()
+            .map(|d| d == &save_path)
+            .unwrap_or(false);
+
+    if is_default_save_dir {
+        if let Some(target) = resolve_category_dir(
+            settings_val,
+            &ext,
+            resolved_category,
+            &default_downloads_path,
+        ) {
             let _ = std::fs::create_dir_all(&target);
             save_path = target;
         }
@@ -311,7 +394,18 @@ pub(super) fn resolve_destination(
         tracing::warn!("[SECURITY] {}", warn_msg);
     }
 
-    let final_category = classify_category(&final_clean_name, is_p2p, is_stream);
+    let final_ext = final_clean_name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let final_category = resolve_category_with_settings(
+        settings_val,
+        &final_clean_name,
+        &final_ext,
+        is_p2p,
+        is_stream,
+    );
     Ok((final_clean_name, save_path, final_category))
 }
 
@@ -339,97 +433,124 @@ fn extract_filename_from_url(url: &str) -> String {
     }
 }
 
-fn resolve_auto_category_dir(
+fn resolve_category_with_settings(
+    settings_val: Option<&serde_json::Value>,
+    clean_name: &str,
+    ext: &str,
+    is_p2p: bool,
+    is_stream: bool,
+) -> &'static str {
+    if is_p2p || ext == "torrent" {
+        return "Compressed";
+    }
+    if is_stream {
+        return "Video";
+    }
+    if let Some(cats) = settings_val
+        .and_then(|v| v.get("categories"))
+        .and_then(|c| c.as_array())
+    {
+        for cat in cats {
+            if !cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true) {
+                continue;
+            }
+            let matches = cat
+                .get("extensions")
+                .and_then(|exts| exts.as_array())
+                .map(|arr| {
+                    arr.iter().any(|e| {
+                        e.as_str()
+                            .map(|s| s.trim_start_matches('.').eq_ignore_ascii_case(ext))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if matches {
+                let id = cat.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                let name = cat.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                return canonical_category_from_rule(id, name);
+            }
+        }
+    }
+    classify_category(clean_name, is_p2p, is_stream)
+}
+
+fn resolve_category_dir(
     settings_val: Option<&serde_json::Value>,
     ext: &str,
-    is_p2p_or_archive: bool,
+    category: &str,
+    default_downloads_path: &Path,
 ) -> Option<PathBuf> {
+    let folder_mode = settings_val
+        .and_then(|v| v.get("storage"))
+        .and_then(|s| s.get("folderMode"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("fixed");
+
+    if folder_mode == "fixed" {
+        let base_dir = settings_val
+            .and_then(|v| v.get("downloads"))
+            .and_then(|d| d.get("defaultDirectory"))
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_downloads_path.to_path_buf());
+        let edm_root = ensure_single_edm_dir(&base_dir);
+        for sub in ["Programs", "Video", "Audio", "Pictures", "Documents", "Archives"] {
+            let _ = std::fs::create_dir_all(edm_root.join(sub));
+        }
+        return Some(edm_root.join(fixed_edm_subfolder(category)));
+    }
+
     let mut routed_path: Option<PathBuf> = None;
 
     if let Some(settings) = settings_val {
-        let is_auto = settings
-            .get("storage")
-            .and_then(|s| s.get("folderMode"))
-            .and_then(|m| m.as_str())
-            .map(|m| m == "auto")
-            .unwrap_or(true);
-
-        if is_auto {
-            if is_p2p_or_archive {
-                if let Some(cats_obj) = settings.get("categories").and_then(|c| c.as_object()) {
-                    if let Some(val) = cats_obj
-                        .get("archives")
-                        .or_else(|| cats_obj.get("compressed"))
-                    {
-                        if let Some(s) = val.as_str() {
-                            if !s.trim().is_empty() {
-                                routed_path = Some(PathBuf::from(s.trim()));
-                            }
-                        } else if let Some(dest) =
-                            val.get("destinationDirectory").and_then(|d| d.as_str())
-                        {
-                            if !dest.trim().is_empty() {
-                                routed_path = Some(PathBuf::from(dest.trim()));
-                            }
-                        }
-                    }
+        if let Some(cats) = settings.get("categories").and_then(|c| c.as_array()) {
+            // 1. Prefer exact extension match in enabled user categories
+            for cat in cats {
+                if !cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true) {
+                    continue;
                 }
+                let matches = cat
+                    .get("extensions")
+                    .and_then(|exts| exts.as_array())
+                    .map(|arr| {
+                        arr.iter().any(|e| {
+                            e.as_str()
+                                .map(|s| s.trim_start_matches('.').eq_ignore_ascii_case(ext))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false);
 
-                if routed_path.is_none() {
-                    if let Some(cats) = settings.get("categories").and_then(|c| c.as_array()) {
-                        for cat in cats {
-                            if !cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true) {
-                                continue;
-                            }
-                            let id = cat.get("id").and_then(|i| i.as_str()).unwrap_or("");
-                            let name = cat.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                            if id.eq_ignore_ascii_case("archives")
-                                || id.eq_ignore_ascii_case("compressed")
-                                || name.eq_ignore_ascii_case("archives")
-                                || name.eq_ignore_ascii_case("compressed")
-                            {
-                                if let Some(dest) =
-                                    cat.get("destinationDirectory").and_then(|d| d.as_str())
-                                {
-                                    if !dest.trim().is_empty() {
-                                        routed_path = Some(PathBuf::from(dest.trim()));
-                                        break;
-                                    }
-                                }
-                            }
+                if matches {
+                    if let Some(dest) =
+                        cat.get("destinationDirectory").and_then(|d| d.as_str())
+                    {
+                        if !dest.trim().is_empty() {
+                            routed_path = Some(PathBuf::from(dest.trim()));
+                            break;
                         }
                     }
                 }
             }
 
+            // 2. Fallback to matching category ID/name (e.g. Compressed -> archives, Music -> audio)
             if routed_path.is_none() {
-                if let Some(cats) = settings.get("categories").and_then(|c| c.as_array()) {
-                    for cat in cats {
-                        if !cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true) {
-                            continue;
-                        }
-                        let matches = cat
-                            .get("extensions")
-                            .and_then(|exts| exts.as_array())
-                            .map(|arr| {
-                                arr.iter().any(|e| {
-                                    e.as_str()
-                                        .map(|s| {
-                                            s.trim_start_matches('.').eq_ignore_ascii_case(ext)
-                                        })
-                                        .unwrap_or(false)
-                                })
-                            })
-                            .unwrap_or(false);
-
-                        if matches {
-                            if let Some(dest) =
-                                cat.get("destinationDirectory").and_then(|d| d.as_str())
-                            {
-                                if !dest.trim().is_empty() {
-                                    routed_path = Some(PathBuf::from(dest.trim()));
-                                    break;
-                                }
+                for cat in cats {
+                    if !cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true) {
+                        continue;
+                    }
+                    let id = cat.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                    let name = cat.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    if canonical_category_from_rule(id, name).eq_ignore_ascii_case(category) {
+                        if let Some(dest) =
+                            cat.get("destinationDirectory").and_then(|d| d.as_str())
+                        {
+                            if !dest.trim().is_empty() {
+                                routed_path = Some(PathBuf::from(dest.trim()));
+                                break;
                             }
                         }
                     }
@@ -440,33 +561,14 @@ fn resolve_auto_category_dir(
 
     if routed_path.is_none() {
         let dirs = crate::os::get_system_user_dirs_internal();
-        if is_p2p_or_archive {
-            routed_path = Some(PathBuf::from(dirs.downloads).join("Archives"));
-        } else if [
-            "mp4", "mkv", "webm", "avi", "mov", "flv", "wmv", "m4v", "ts",
-        ]
-        .contains(&ext)
-        {
-            routed_path = Some(PathBuf::from(dirs.videos));
-        } else if ["mp3", "flac", "wav", "aac", "ogg", "m4a", "wma", "opus"].contains(&ext) {
-            routed_path = Some(PathBuf::from(dirs.music));
-        } else if [
-            "jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "bmp", "ico",
-        ]
-        .contains(&ext)
-        {
-            routed_path = Some(PathBuf::from(dirs.pictures));
-        } else if [
-            "pdf", "doc", "docx", "txt", "xlsx", "pptx", "rtf", "odt", "csv",
-        ]
-        .contains(&ext)
-        {
-            routed_path = Some(PathBuf::from(dirs.documents));
-        } else if ["zip", "rar", "7z", "tar", "gz", "iso", "bin", "bz2", "xz"].contains(&ext) {
-            routed_path = Some(PathBuf::from(dirs.downloads).join("Archives"));
-        } else if ["exe", "msi", "apk", "bat", "cmd", "ps1", "appx", "msix"].contains(&ext) {
-            routed_path = Some(PathBuf::from(dirs.downloads).join("Programs"));
-        }
+        routed_path = Some(match category {
+            "Video" => PathBuf::from(dirs.videos),
+            "Music" => PathBuf::from(dirs.music),
+            "Pictures" => PathBuf::from(dirs.pictures),
+            "Documents" => PathBuf::from(dirs.documents),
+            "Compressed" => PathBuf::from(dirs.downloads).join("Archives"),
+            _ => PathBuf::from(dirs.downloads).join("Programs"),
+        });
     }
 
     routed_path
@@ -626,5 +728,60 @@ mod tests {
         assert_eq!(single_cfg.min_connections, 1);
         assert_eq!(single_cfg.max_connections, 1);
         assert_eq!(single_cfg.max_connections_per_host, 1);
+    }
+
+    #[test]
+    fn test_extension_classification_and_fixed_edm_routing() {
+        assert_eq!(classify_category("setup.exe", false, false), "Programs");
+        assert_eq!(classify_category("firmware.bin", false, false), "Programs");
+        assert_eq!(classify_category("archive.tar.gz", false, false), "Compressed");
+        assert_eq!(classify_category("installer.dmg", false, false), "Compressed");
+        assert_eq!(classify_category("ubuntu.iso", false, false), "Compressed");
+        assert_eq!(classify_category("movie.mkv", false, false), "Video");
+        assert_eq!(classify_category("song.flac", false, false), "Music");
+        assert_eq!(classify_category("photo.webp", false, false), "Pictures");
+        assert_eq!(classify_category("report.pdf", false, false), "Documents");
+
+        let tmp = std::env::temp_dir().join("edm_fixed_route_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let settings = json!({
+            "downloads": { "defaultDirectory": tmp.to_string_lossy() },
+            "storage": { "folderMode": "fixed", "filenameConflictPolicy": "rename" }
+        });
+
+        let (name_arch, dir_arch, cat_arch) = resolve_destination(
+            Some(&settings),
+            "https://example.com/pkg.7z",
+            Some("pkg.7z"),
+            None,
+            None,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(name_arch, "pkg.7z");
+        assert_eq!(cat_arch, "Compressed");
+        assert_eq!(dir_arch, tmp.join("EDM").join("Archives"));
+
+        let (_, dir_prog, cat_prog) = resolve_destination(
+            Some(&settings),
+            "https://example.com/app.bin",
+            Some("app.bin"),
+            None,
+            None,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cat_prog, "Programs");
+        assert_eq!(dir_prog, tmp.join("EDM").join("Programs"));
+        assert!(tmp.join("EDM").join("Video").is_dir());
+        assert!(tmp.join("EDM").join("Audio").is_dir());
+        assert!(tmp.join("EDM").join("Pictures").is_dir());
+        assert!(tmp.join("EDM").join("Documents").is_dir());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

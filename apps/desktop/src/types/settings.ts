@@ -159,7 +159,7 @@ export const defaultSettings: EdmSettings = {
     resumeEnabled: true,
   },
   storage: {
-    folderMode: "auto",
+    folderMode: "fixed",
     suggestFoldersByType: true,
     suggestFoldersByDomain: false,
     askForSaveLocation: false,
@@ -230,7 +230,7 @@ export const defaultSettings: EdmSettings = {
       icon: "Archive",
       enabled: true,
       extensions: [
-        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "dmg", "img", "vhd", "vhdx", "tgz", "tbz2", "cab", "cpio", "z", "lzma", "pkg", "deb", "rpm"
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "lz4", "iso", "dmg", "img", "vhd", "vhdx", "tgz", "tbz2", "txz", "cab", "cpio", "z", "lzma", "pkg", "deb", "rpm", "wim"
       ],
       destinationDirectory: "",
       priority: "normal",

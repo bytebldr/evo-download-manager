@@ -746,6 +746,10 @@ impl AdaptiveController {
                         self.rolling_throughput_bps
                     };
                     self.previous_baseline_throughput = baseline_bps;
+                    if baseline_bps > self.best_goodput_bps {
+                        self.best_goodput_bps = baseline_bps;
+                        self.best_connections = self.current_connections;
+                    }
                     self.window_bytes = 0;
                     self.window_secs = 0.0;
                     if self.current_connections < max_allowed {
@@ -835,8 +839,15 @@ impl AdaptiveController {
                         if self.current_connections < updated_max {
                             let next_from = self.current_connections;
                             let single_step = next_step_up(next_from, updated_max);
-                            // Multiplicative warmup jump when scaling strongly (>= +50% gain) below 32 streams
-                            let next_to = if delta >= 0.50 && next_from < 32 {
+                            // Multiplicative warmup jump when scaling strongly (>= +50% gain) below 32 streams,
+                            // suppressed if RTT is already elevated (> 1.75x baseline) to avoid bufferbloat overshoot.
+                            let rtt_elevated = match (sample_rtt, self.baseline_rtt) {
+                                (Some(rtt), Some(base)) => {
+                                    rtt.as_secs_f64() > base.as_secs_f64() * 1.75
+                                }
+                                _ => false,
+                            };
+                            let next_to = if delta >= 0.50 && next_from < 32 && !rtt_elevated {
                                 next_step_up(single_step, updated_max)
                             } else {
                                 single_step
@@ -1631,5 +1642,46 @@ mod tests {
         );
         assert!(cons.effective_gain_threshold() >= 0.12);
         assert!(agg.effective_gain_threshold() <= 0.05);
+    }
+
+    #[test]
+    fn test_controller_rtt_elevated_suppresses_double_jump() {
+        let mut ctrl = AdaptiveController::new(
+            AdaptiveConfig {
+                initial_connections: 4,
+                min_connections: 1,
+                max_connections: 32,
+                max_connections_per_host: 32,
+                auto_scale: true,
+                cooldown_duration: Duration::from_millis(100),
+                ..Default::default()
+            },
+            true,
+        );
+        let t0 = Instant::now();
+        // Establish 40ms baseline RTT and 10 MB/s baseline at 4 streams
+        let d1 = ctrl.evaluate_sample_window_at(
+            t0 + Duration::from_secs(2),
+            ControllerSample {
+                bytes_transferred: 2_500_000,
+                sample_duration: Duration::from_secs(2),
+                sample_rtt: Some(Duration::from_millis(40)),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(d1, AdaptiveDecision::ScaleUp { from: 4, to: 8, .. }));
+
+        // Strong >50% throughput gain, but RTT is 80ms (2.0x of 40ms baseline > 1.75x):
+        // should step up by 1 step (8 -> 12), not double-jump (8 -> 16).
+        let d2 = ctrl.evaluate_sample_window_at(
+            t0 + Duration::from_secs(4),
+            ControllerSample {
+                bytes_transferred: 5_000_000,
+                sample_duration: Duration::from_secs(2),
+                sample_rtt: Some(Duration::from_millis(80)),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(d2, AdaptiveDecision::ScaleUp { from: 8, to: 12, .. }));
     }
 }

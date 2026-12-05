@@ -117,10 +117,27 @@ export default function SettingsPage({
     });
   }, [settings.downloads.defaultDirectory]);
 
+  const updateFixedDirectory = (newDir: string) => {
+    const edmBase = ensureSingleEdm(newDir);
+    const updated = {
+      ...settings,
+      downloads: { ...settings.downloads, defaultDirectory: newDir },
+      categories:
+        settings.storage.folderMode === "fixed" && edmBase
+          ? settings.categories.map((cat) => ({
+              ...cat,
+              destinationDirectory: `${edmBase}\\${cat.name}`,
+            }))
+          : settings.categories,
+    };
+    onUpdateSettings(updated);
+    saveSettings(updated);
+  };
+
   const handleBrowseFolder = async () => {
     const chosen = await tauriSelectDownloadDirectory(settings.downloads.defaultDirectory);
     if (chosen) {
-      update("downloads", { defaultDirectory: chosen });
+      updateFixedDirectory(chosen);
     }
   };
 
@@ -174,10 +191,11 @@ export default function SettingsPage({
         destinationDirectory: autoMap[cat.id.toLowerCase()] ?? cat.destinationDirectory,
       }));
     } else if (mode === "fixed") {
-      const base = settings.downloads.defaultDirectory;
+      const base = settings.downloads.defaultDirectory || dirs?.downloads || "";
+      const edmBase = ensureSingleEdm(base);
       updatedCats = settings.categories.map((cat) => ({
         ...cat,
-        destinationDirectory: `${base}\\${cat.name}`,
+        destinationDirectory: edmBase ? `${edmBase}\\${cat.name}` : cat.destinationDirectory,
       }));
     }
 
@@ -224,8 +242,15 @@ export default function SettingsPage({
           needsSave = true;
         }
 
-        // 3. In intelligent categorized mode ("auto"), ensure paths stay strictly mapped to standard folders
-        if (settings.storage.folderMode === "auto" && categoryFolderMap[catId]) {
+        // 3. Keep category paths synced with the active folder mode
+        if (settings.storage.folderMode === "fixed") {
+          const edmBase = ensureSingleEdm(updatedDownloads.defaultDirectory || dirs.downloads);
+          const expected = `${edmBase}\\${cat.name}`;
+          if (dest !== expected) {
+            dest = expected;
+            needsSave = true;
+          }
+        } else if (settings.storage.folderMode === "auto" && categoryFolderMap[catId]) {
           if (dest !== categoryFolderMap[catId]) {
             dest = categoryFolderMap[catId];
             needsSave = true;
@@ -674,11 +699,11 @@ export default function SettingsPage({
                 </div>
 
                 <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {/* Option 1: Automatic Folder Routing */}
+                  {/* Option 1: Fixed Target Directory (Recommended) */}
                   <div
-                    onClick={() => handleFolderModeSwitch("auto")}
+                    onClick={() => handleFolderModeSwitch("fixed")}
                     className={`p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between ${
-                      settings.storage.folderMode === "auto"
+                      settings.storage.folderMode === "fixed"
                         ? "bg-[var(--bg-active)] border-[var(--accent)]"
                         : "bg-[var(--bg-chassis)] border-[var(--border-dim)] hover:border-[var(--border-subtle)]"
                     }`}
@@ -688,15 +713,15 @@ export default function SettingsPage({
                         <div className="flex items-center gap-2">
                           <div
                             className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                              settings.storage.folderMode === "auto"
+                              settings.storage.folderMode === "fixed"
                                 ? "border-[var(--accent)] bg-[var(--accent)]"
                                 : "border-[var(--border-subtle)] bg-[var(--bg-card)]"
                             }`}
                           >
-                            {settings.storage.folderMode === "auto" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                            {settings.storage.folderMode === "fixed" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                           </div>
                           <span className="font-semibold text-xs text-[var(--text-primary)]">
-                            Intelligent Categorization
+                            Fixed Target Directory
                           </span>
                         </div>
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
@@ -704,7 +729,71 @@ export default function SettingsPage({
                         </span>
                       </div>
                       <p className="text-[11px] text-[var(--text-muted)] mt-2">
-                        Inspects MIME signatures to auto-sort into Programs, Videos, Music, Documents, and Archives.
+                        Creates an EDM folder with Programs, Video, Audio, Pictures, Documents, and Archives subfolders inside your chosen directory.
+                      </p>
+                    </div>
+
+                    <div className="mt-3 pt-3 border-t border-[var(--border-dim)] space-y-2" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 relative">
+                          <Folder className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
+                          <input
+                            type="text"
+                            value={settings.downloads.defaultDirectory}
+                            onChange={(e) => updateFixedDirectory(e.target.value)}
+                            className="w-full h-8 pl-8 pr-2.5 rounded-lg text-xs font-mono bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                        </div>
+                        <Tooltip content="Choose folder" side="top" align="end">
+                          <button
+                            onClick={handleBrowseFolder}
+                            aria-label="Choose folder"
+                            className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Browse</span>
+                          </button>
+                        </Tooltip>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <HardDrive className="w-3 h-3 text-emerald-400" />
+                          <span>Volume ({diskSpace?.drive || "C:"})</span>
+                        </div>
+                        <span className="text-emerald-400 font-semibold">
+                          {diskSpace && diskSpace.total_bytes > 0 ? `${diskSpace.pct_free}% Free` : "Online"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Option 2: Intelligent Categorization */}
+                  <div
+                    onClick={() => handleFolderModeSwitch("auto")}
+                    className={`p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between ${
+                      settings.storage.folderMode === "auto"
+                        ? "bg-[var(--bg-active)] border-[var(--accent)]"
+                        : "bg-[var(--bg-chassis)] border-[var(--border-dim)] hover:border-[var(--border-subtle)]"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            settings.storage.folderMode === "auto"
+                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-card)]"
+                          }`}
+                        >
+                          {settings.storage.folderMode === "auto" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </div>
+                        <span className="font-semibold text-xs text-[var(--text-primary)]">
+                          Intelligent Categorization
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-2">
+                        Inspects MIME signatures to auto-sort into Windows Known Folders (Videos, Music, Pictures, Documents) and Downloads.
                       </p>
                     </div>
 
@@ -737,70 +826,6 @@ export default function SettingsPage({
                           Group by domain name
                         </span>
                       </label>
-                    </div>
-                  </div>
-
-                  {/* Option 2: Fixed Folder */}
-                  <div
-                    onClick={() => handleFolderModeSwitch("fixed")}
-                    className={`p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between ${
-                      settings.storage.folderMode === "fixed"
-                        ? "bg-[var(--bg-active)] border-[var(--accent)]"
-                        : "bg-[var(--bg-chassis)] border-[var(--border-dim)] hover:border-[var(--border-subtle)]"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                            settings.storage.folderMode === "fixed"
-                              ? "border-[var(--accent)] bg-[var(--accent)]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-card)]"
-                          }`}
-                        >
-                          {settings.storage.folderMode === "fixed" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                        </div>
-                        <span className="font-semibold text-xs text-[var(--text-primary)]">
-                          Fixed Target Directory
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[var(--text-muted)] mt-2">
-                        Saves all incoming files directly into a specific designated folder without subdirectories.
-                      </p>
-                    </div>
-
-                    <div className="mt-3 pt-3 border-t border-[var(--border-dim)] space-y-2" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 relative">
-                          <Folder className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
-                          <input
-                            type="text"
-                            value={settings.downloads.defaultDirectory}
-                            onChange={(e) => update("downloads", { defaultDirectory: e.target.value })}
-                            className="w-full h-8 pl-8 pr-2.5 rounded-lg text-xs font-mono bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                          />
-                        </div>
-                        <Tooltip content="Choose folder" side="top" align="end">
-                          <button
-                            onClick={handleBrowseFolder}
-                            aria-label="Choose folder"
-                            className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-                          >
-                            <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            <span>Browse</span>
-                          </button>
-                        </Tooltip>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <HardDrive className="w-3 h-3 text-emerald-400" />
-                          <span>Volume ({diskSpace?.drive || "C:"})</span>
-                        </div>
-                        <span className="text-emerald-400 font-semibold">
-                          {diskSpace && diskSpace.total_bytes > 0 ? `${diskSpace.pct_free}% Free` : "Online"}
-                        </span>
-                      </div>
                     </div>
                   </div>
                 </div>

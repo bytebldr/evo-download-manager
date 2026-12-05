@@ -7,7 +7,7 @@ use reqwest::Client;
 use super::types::TransportProtocol;
 
 const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0";
-const H2_POOL_SIZE: usize = 64;
+const H2_POOL_SIZE: usize = 4;
 const MAX_REGISTRY_ENTRIES: usize = 16;
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -70,6 +70,8 @@ impl ClientPair {
         for i in 0..H2_POOL_SIZE {
             let mut h2_builder = Client::builder()
                 .http2_adaptive_window(true)
+                .http2_keep_alive_interval(Some(Duration::from_secs(15)))
+                .http2_keep_alive_timeout(Duration::from_secs(10))
                 .tcp_nodelay(true)
                 .pool_max_idle_per_host(64)
                 .pool_idle_timeout(Some(Duration::from_secs(90)))

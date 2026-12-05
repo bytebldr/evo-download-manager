@@ -53,6 +53,7 @@ import {
   inferCategoryFromExtension,
   ensureSingleEdmPath,
   buildCategoryFolderMap,
+  resolveCategoryDestination,
 } from "./config/constants";
 import { BatchImportModal, ImportedLink } from "./features/batch-import";
 import { QueueSchedulerPanel } from "./features/scheduler";
@@ -569,8 +570,15 @@ export default function App() {
             changed = true;
           }
 
-          // 3. In intelligent categorized mode ("auto"), ensure paths stay strictly mapped to standard folders
-          if (current.storage.folderMode === "auto" && categoryFolderMap[catId]) {
+          // 3. Keep category paths synced with active folder mode
+          if (current.storage.folderMode === "fixed") {
+            const edmBase = ensureSingleEdmPath(downloads.defaultDirectory || dirs.downloads);
+            const expected = `${edmBase}\\${c.name}`;
+            if (dest !== expected) {
+              dest = expected;
+              changed = true;
+            }
+          } else if (current.storage.folderMode === "auto" && categoryFolderMap[catId]) {
             if (dest !== categoryFolderMap[catId]) {
               dest = categoryFolderMap[catId];
               changed = true;
@@ -833,23 +841,10 @@ export default function App() {
         : settings.downloads.maxConnectionsPerFile;
     const finalCategory = (customCategory && customCategory !== "auto") ? (customCategory as DownloadItem["category"]) : categoryName;
 
-    // Intelligent Categorization: if user didn't explicitly pick a custom save directory,
-    // route into the matching category's destinationDirectory!
+    // Route into the matching category folder in both "fixed" (EDM\<Category>) and "auto" modes
     let targetDir = (customSaveDir && customSaveDir.trim()) || "";
     if (!targetDir || targetDir === settings.downloads.defaultDirectory) {
-      if (settings.storage.folderMode === "auto") {
-        const catRule = settings.categories.find((c) =>
-          c.enabled && (
-            c.name.toLowerCase() === finalCategory.toLowerCase() ||
-            c.id.toLowerCase() === finalCategory.toLowerCase() ||
-            (finalCategory === "Compressed" && (c.id === "archives" || c.name === "Archives")) ||
-            (finalCategory === "Music" && (c.id === "audio" || c.name === "Audio"))
-          )
-        );
-        if (catRule && catRule.destinationDirectory) {
-          targetDir = catRule.destinationDirectory;
-        }
-      }
+      targetDir = resolveCategoryDestination(settings, finalCategory);
     }
     if (!targetDir) {
       targetDir = settings.downloads.defaultDirectory;

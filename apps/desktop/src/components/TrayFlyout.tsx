@@ -5,7 +5,7 @@ import {
   BackendDownloadItem,
   isTauri,
   tauriCancelDownload,
-  tauriListDownloads,
+  tauriListActiveDownloads,
   tauriLoadSettings,
   tauriPauseDownload,
   tauriResumeDownload,
@@ -82,13 +82,23 @@ export default function TrayFlyout() {
     }
   }, [sortedItems]);
 
-  const refreshDownloads = useCallback(async () => {
+  const lastSigRef = useRef<string>("");
+
+  const refreshDownloads = useCallback(async (): Promise<boolean> => {
     if (!isTauri()) {
-      return;
+      return false;
     }
-    const list = await tauriListDownloads();
-    if (!list) return;
-    setItems(list.filter((d) => ACTIVE_STATES.has(d.state)));
+    const list = await tauriListActiveDownloads();
+    if (!list) return false;
+    const active = list.filter((d) => ACTIVE_STATES.has(d.state));
+    const sig = active
+      .map((d) => `${d.id}:${d.state}:${d.size_done}:${d.size_total ?? 0}:${d.speed_bytes_per_sec}`)
+      .join("|");
+    if (sig !== lastSigRef.current) {
+      lastSigRef.current = sig;
+      setItems(active);
+    }
+    return active.length > 0;
   }, []);
 
   useEffect(() => {
@@ -117,11 +127,21 @@ export default function TrayFlyout() {
   }, []);
 
   useEffect(() => {
-    void refreshDownloads();
-    const timer = window.setInterval(() => {
-      void refreshDownloads();
-    }, 800);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timerId: number | undefined;
+
+    const tick = async () => {
+      const hasActive = await refreshDownloads();
+      if (!cancelled) {
+        timerId = window.setTimeout(tick, hasActive ? 1000 : 2500);
+      }
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
   }, [refreshDownloads]);
 
   const hideFlyout = useCallback(async () => {

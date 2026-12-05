@@ -189,6 +189,8 @@ impl AdaptiveWrapper {
                     .await?;
                     let _ = tokio::fs::remove_file(&video_path).await;
                     let _ = tokio::fs::remove_file(&audio_path).await;
+                } else {
+                    return Err("ffmpeg binary not found to mux dual video+audio streams".into());
                 }
                 (final_target, vec![video_path, audio_path])
             }

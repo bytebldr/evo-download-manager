@@ -240,6 +240,7 @@ fn toggle_tray_flyout(app: &tauri::AppHandle, rect: tauri::Rect) {
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();
+    crate::os::assets::schedule_working_set_trim(1200);
 }
 
 fn main() {
@@ -952,6 +953,7 @@ fn main() {
             cancel_download,
             delete_download,
             list_downloads,
+            list_active_downloads,
             open_file_path,
             open_dir_path,
             get_download_telemetry,

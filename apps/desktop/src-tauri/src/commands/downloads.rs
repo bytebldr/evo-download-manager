@@ -71,6 +71,44 @@ pub async fn list_downloads(
 }
 
 #[command]
+pub async fn list_active_downloads(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let reply = handle_extension_message(ExtensionMessage::ListDownloads { filter: None }, &state).await;
+    if let edm_ipc::AppReply::DownloadList {
+        downloads,
+        active_count,
+        queued_count,
+        completed_count,
+        aggregate_speed_bps,
+    } = reply
+    {
+        let active: Vec<_> = downloads
+            .into_iter()
+            .filter(|d| {
+                matches!(
+                    d.state,
+                    DownloadState::Downloading
+                        | DownloadState::Probing
+                        | DownloadState::Queued
+                        | DownloadState::Verifying
+                        | DownloadState::Paused
+                )
+            })
+            .collect();
+        return serde_json::to_value(edm_ipc::AppReply::DownloadList {
+            downloads: active,
+            active_count,
+            queued_count,
+            completed_count,
+            aggregate_speed_bps,
+        })
+        .map_err(|e| e.to_string());
+    }
+    serde_json::to_value(reply).map_err(|e| e.to_string())
+}
+
+#[command]
 pub async fn resume_download(
     state: State<'_, AppState>,
     id: String,

@@ -1,8 +1,26 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
 import ReactDOM from "react-dom/client";
-import { resolveLifecycleRoute, LifecycleRoute } from "./lifecycle";
 import { tauriWindowClose } from "./services/tauriBridge";
 import "./styles/theme.css";
+
+type LifecycleRoute = "setup" | "repair" | "update" | "uninstall";
+
+function resolveLifecycleRoute(): LifecycleRoute | null {
+  if (typeof window === "undefined") return null;
+  const hash = window.location.hash.toLowerCase();
+  if (hash === "#update") return "update";
+  if (hash === "#setup") return "setup";
+  if (hash === "#repair") return "repair";
+  if (hash === "#uninstall") return "uninstall";
+
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode")?.toLowerCase();
+  if (mode === "update" || params.get("update") === "1") return "update";
+  if (mode === "setup" || params.get("installer") === "1") return "setup";
+  if (mode === "repair" || params.get("repair") === "1") return "repair";
+  if (mode === "uninstall" || params.get("uninstall") === "1") return "uninstall";
+  return null;
+}
 
 const App = React.lazy(() => import("./App"));
 const I18nProvider = React.lazy(() =>

@@ -134,6 +134,12 @@ impl PipelinedWriterTx {
         self.write_bytes_at(offset, Bytes::from(data)).await
     }
 
+    /// Closes the byte-budget semaphore so any blocked `write_bytes_at()` calls wake up
+    /// without discarding already-queued writes in the writer thread.
+    pub fn close_budget(&self) {
+        self.byte_budget.close();
+    }
+
     /// Signals cancellation and closes the byte-budget semaphore so any blocked
     /// `write_bytes_at()` calls wake up and return immediately before `join_all()`.
     pub fn cancel_and_close_budget(&self) {
@@ -302,6 +308,12 @@ impl PipelinedWriterHandle {
 
     pub async fn write_at(&self, offset: u64, data: Vec<u8>) -> io::Result<()> {
         self.tx.write_at(offset, data).await
+    }
+
+    /// Closes the byte-budget semaphore so any blocked `write_bytes_at()` calls wake up
+    /// without discarding already-queued writes in the writer thread.
+    pub fn close_budget(&self) {
+        self.byte_budget.close();
     }
 
     /// Signals cancellation and closes the byte-budget semaphore so any blocked

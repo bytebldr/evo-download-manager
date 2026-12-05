@@ -383,17 +383,40 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
             let clean_name = Sanitizer::sanitize_filename(&raw_name);
 
             let ext = clean_name
-                .split('.')
-                .next_back()
+                .rsplit('.')
+                .next()
                 .unwrap_or("")
-                .to_lowercase();
-            let category = if ["mp4", "mkv", "webm", "avi", "mov"].contains(&ext.as_str()) {
+                .to_ascii_lowercase();
+            let category = if matches!(
+                ext.as_str(),
+                "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "wmv" | "m4v" | "ts" | "mts"
+                    | "m2ts" | "vob" | "ogv" | "3gp" | "3g2"
+            ) {
                 "Video"
-            } else if ["mp3", "flac", "wav", "aac"].contains(&ext.as_str()) {
+            } else if matches!(
+                ext.as_str(),
+                "mp3" | "flac" | "wav" | "aac" | "ogg" | "m4a" | "wma" | "opus" | "aiff"
+                    | "alac"
+            ) {
                 "Music"
-            } else if ["zip", "rar", "7z", "tar", "gz", "iso"].contains(&ext.as_str()) {
+            } else if matches!(
+                ext.as_str(),
+                "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "ico"
+                    | "tiff" | "tif"
+            ) {
+                "Pictures"
+            } else if matches!(
+                ext.as_str(),
+                "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "zst" | "lz4" | "iso"
+                    | "dmg" | "img" | "vhd" | "vhdx" | "tgz" | "tbz2" | "txz" | "cab"
+                    | "cpio" | "z" | "lzma" | "pkg" | "deb" | "rpm" | "wim" | "torrent"
+            ) {
                 "Compressed"
-            } else if ["pdf", "doc", "docx", "txt"].contains(&ext.as_str()) {
+            } else if matches!(
+                ext.as_str(),
+                "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "rtf"
+                    | "odt" | "ods" | "odp" | "csv" | "tsv" | "md" | "epub" | "mobi"
+            ) {
                 "Documents"
             } else {
                 "Programs"

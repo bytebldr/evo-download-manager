@@ -47,9 +47,9 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
         // 2. Determine if user token is present (security isolation: never leak tokens to third-party mirrors)
         let has_auth = task.cookies.is_some() || task.url.contains("token=");
 
-        let winning_url = if has_auth {
+        let (winning_url, fallback_urls) = if has_auth {
             // Strictly stay on official origin when authenticated
-            download_url.clone()
+            (download_url.clone(), Vec::new())
         } else if let Some(target) = HuggingFacePack::parse_target(&download_url) {
             let candidates = vec![
                 EndpointCandidate {
@@ -63,9 +63,9 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
                     priority: 2,
                 },
             ];
-            Scout::race_endpoints(&candidates, &target.direct_download_url, client).await
+            Scout::race_endpoints_ranked(&candidates, &target.direct_download_url, client).await
         } else {
-            download_url.clone()
+            (download_url.clone(), Vec::new())
         };
 
         let mut accelerated_task = task.clone();
@@ -80,7 +80,7 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
             expected_size: None,
             expected_hash,
             suggested_filename: None,
-            fallback_urls: Vec::new(),
+            fallback_urls,
         })
     }
 

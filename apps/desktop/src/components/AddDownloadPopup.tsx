@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { X, CheckCircle2, FolderOpen, FileCode, Search, AlertCircle, Film } from "lucide-react";
 import { EdmSettings, loadSettings } from "../types/settings";
+import { inferCategoryFromExtension, resolveCategoryDestination } from "../config/constants";
 import { Select } from "./Select";
 import { applyFontFamily } from "../lib/fonts";
 import {
@@ -241,37 +242,16 @@ export default function AddDownloadPopup() {
     lowerUrl.startsWith("magnet:") || lowerUrl.split("?")[0].endsWith(".torrent");
 
   const detectCategoryName = (fname: string): string => {
-    const ext = fname.split(".").pop()?.toLowerCase() || "";
-    if (["mp4", "mkv", "webm", "avi", "mov", "flv", "wmv"].includes(ext)) return "Video";
-    if (["mp3", "flac", "wav", "aac", "ogg", "m4a"].includes(ext)) return "Music";
-    if (["zip", "rar", "7z", "tar", "gz", "iso", "bin"].includes(ext)) return "Compressed";
-    if (["pdf", "doc", "docx", "txt", "xlsx", "pptx"].includes(ext)) return "Documents";
-    if (["jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "bmp", "ico", "tiff", "tif"].includes(ext)) {
-      return "Pictures";
-    }
-    const matched = settings.categories.find((c) => c.enabled && c.extensions.includes(ext));
-    return matched ? matched.name : "Programs";
+    const clean = fname.split("?")[0].split("#")[0];
+    const ext = clean.split(".").pop()?.toLowerCase() || "";
+    if (isTorrentTarget || ext === "torrent") return "Compressed";
+    return inferCategoryFromExtension(ext, settings.categories);
   };
 
   const effectiveCategory =
     addCategory === "auto" ? detectCategoryName(fileNameInput || urlInput) : addCategory;
 
-  const getAutoDestination = (catName: string): string => {
-    if (settings.storage.folderMode === "auto") {
-      const cat = settings.categories.find(
-        (c) =>
-          c.enabled &&
-          (c.name.toLowerCase() === catName.toLowerCase() ||
-            c.id.toLowerCase() === catName.toLowerCase() ||
-            (catName === "Compressed" && (c.id === "archives" || c.name === "Archives")) ||
-            (catName === "Music" && (c.id === "audio" || c.name === "Audio")))
-      );
-      if (cat?.destinationDirectory) return cat.destinationDirectory;
-    }
-    return settings.downloads.defaultDirectory;
-  };
-
-  const currentDestination = addSaveDir || getAutoDestination(effectiveCategory);
+  const currentDestination = addSaveDir || resolveCategoryDestination(settings, effectiveCategory);
 
   const handleUrlInputChange = (val: string) => {
     setUrlInput(val);
