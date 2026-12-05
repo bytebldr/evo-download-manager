@@ -589,6 +589,7 @@ impl AdaptiveWorker {
         let mut retries = 0u32;
         let mut expected_last_modified = self.last_modified.clone();
         let mut reported_protocol = false;
+        let mut received_200_full_stream = false;
 
         if !self.spawn_delay.is_zero() {
             if sleep_or_cancel(&self.cancelled, self.spawn_delay).await {
@@ -934,7 +935,19 @@ impl AdaptiveWorker {
                         .send(AdaptiveWorkerEvent::ServerIgnoredRange { idx: self.idx })
                         .await;
                     return;
+                } else if received_200_full_stream {
+                    let err_msg = "Non-resumable server (HTTP 200 OK) interrupted mid-transfer; cannot resume without Range support".to_string();
+                    warn!("Worker {}: {}", self.idx, err_msg);
+                    self.set_status(WorkerStatus::Failed);
+                    let _ = event_tx
+                        .send(AdaptiveWorkerEvent::Failed {
+                            idx: self.idx,
+                            reason: err_msg,
+                        })
+                        .await;
+                    return;
                 } else {
+                    received_200_full_stream = true;
                     warn!(
                         "Worker 0: Server returned 200 OK. Resetting offset to 0 and expanding to full body stream."
                     );

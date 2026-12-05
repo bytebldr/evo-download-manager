@@ -653,6 +653,7 @@ impl AdaptiveEngine {
 
         let mut etag_restarts = 0u32;
         let mut retry_gap_attempts = 0u32;
+        let mut server_ignored_range = false;
         let mut http_429_count = 0u32;
         let mut http_503_count = 0u32;
         let mut reset_count = 0u32;
@@ -753,6 +754,11 @@ impl AdaptiveEngine {
                             controller.record_transient_error();
                         }
                         Some(AdaptiveWorkerEvent::ServerIgnoredRange { idx }) => {
+                            if server_ignored_range && idx != 0 {
+                                // Ignore duplicate notifications from secondary workers already being cancelled
+                                continue;
+                            }
+                            server_ignored_range = true;
                             warn!(
                                 "Task {}: Worker {} reported server ignored Range header. Switching to single-stream fallback.",
                                 task.id, idx
