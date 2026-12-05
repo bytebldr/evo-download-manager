@@ -124,7 +124,7 @@ impl WsManager {
             theme,
             palette,
             lifecycle_state,
-            extension_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            extension_version: None,
             delete_preference,
         }
     }

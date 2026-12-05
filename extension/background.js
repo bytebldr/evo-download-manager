@@ -112,18 +112,13 @@
     if (navigator.brave && typeof navigator.brave.isBrave === "function") return "brave";
     return "chrome";
   }
-  function checkAndPerformAutoReload(expectedVersion) {
-    if (!expectedVersion) return;
+  function checkAndPerformAutoReload(_expectedVersion) {
     const currentVersion = chrome.runtime.getManifest().version;
-    chrome.storage.local.set({ expected_extension_version: expectedVersion });
-    const cmp = compareVersions(currentVersion, expectedVersion);
-    if (cmp >= 0) {
-      pendingReload = false;
-      chrome.storage.local.set({ edm_update_status: "latest" });
-      return;
-    }
     pendingReload = false;
-    chrome.storage.local.set({ edm_update_status: "update_available" });
+    chrome.storage.local.set({
+      expected_extension_version: currentVersion,
+      edm_update_status: "latest"
+    });
   }
   function onHandoffSettle() {
     pendingReload = false;
@@ -1217,48 +1212,36 @@
       return true;
     }
     if (msg.action === "check_update") {
-      (async () => {
-        let appVer = null;
-        try {
-          const diag = await checkNmhHealth();
-          if (diag.report?.app_version) {
-            appVer = diag.report.app_version;
-            await chrome.storage.local.set({ expected_extension_version: appVer });
+      const currentVer = chrome.runtime.getManifest().version;
+      try {
+        chrome.runtime.requestUpdateCheck((status, details) => {
+          if (chrome.runtime.lastError) {
+            chrome.storage.local.set({
+              expected_extension_version: currentVer,
+              edm_update_status: "latest"
+            });
+            sendResponse({ ok: true, status: "no_update", version: currentVer });
+          } else {
+            const nextVer = details?.version || currentVer;
+            const hasUpdate = status === "update_available" && compareVersions(currentVer, nextVer) < 0;
+            chrome.storage.local.set({
+              expected_extension_version: hasUpdate ? nextVer : currentVer,
+              edm_update_status: hasUpdate ? "update_available" : "latest"
+            });
+            sendResponse({
+              ok: true,
+              status: hasUpdate ? "update_available" : "no_update",
+              version: hasUpdate ? nextVer : currentVer
+            });
           }
-        } catch {
-        }
-        if (!appVer) {
-          const store = await chrome.storage.local.get("expected_extension_version");
-          if (store && store.expected_extension_version) {
-            appVer = store.expected_extension_version;
-          }
-        }
-        if (appVer) {
-          const currentVer = chrome.runtime.getManifest().version;
-          const cmp = compareVersions(currentVer, appVer);
-          sendResponse({
-            ok: true,
-            status: cmp < 0 ? "update_available" : cmp > 0 ? "ahead" : "no_update",
-            version: appVer
-          });
-          return;
-        }
-        try {
-          chrome.runtime.requestUpdateCheck((status, details) => {
-            if (chrome.runtime.lastError) {
-              sendResponse({ ok: false, error: chrome.runtime.lastError.message });
-            } else {
-              sendResponse({
-                ok: true,
-                status,
-                version: details?.version || chrome.runtime.getManifest().version
-              });
-            }
-          });
-        } catch (err) {
-          sendResponse({ ok: false, error: err?.message || "Update check failed" });
-        }
-      })();
+        });
+      } catch {
+        chrome.storage.local.set({
+          expected_extension_version: currentVer,
+          edm_update_status: "latest"
+        });
+        sendResponse({ ok: true, status: "no_update", version: currentVer });
+      }
       return true;
     }
     if (msg.action === "reload_extension") {

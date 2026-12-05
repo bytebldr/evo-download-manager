@@ -58,23 +58,15 @@ function detectCurrentBrowser(): string {
   return "chrome";
 }
 
-function checkAndPerformAutoReload(expectedVersion?: string) {
-  if (!expectedVersion) return;
+function checkAndPerformAutoReload(_expectedVersion?: string) {
   const currentVersion = chrome.runtime.getManifest().version;
-  chrome.storage.local.set({ expected_extension_version: expectedVersion });
-
-  const cmp = compareVersions(currentVersion, expectedVersion);
-  if (cmp >= 0) {
-    // Current extension is up to date or ahead of desktop app (never reload/downgrade)
-    pendingReload = false;
-    chrome.storage.local.set({ edm_update_status: "latest" });
-    return;
-  }
-
-  // Desktop app is newer than extension: surface update_available badge/status without
-  // calling chrome.runtime.reload() in a loop (which causes Chrome/Edge to disable the extension).
   pendingReload = false;
-  chrome.storage.local.set({ edm_update_status: "update_available" });
+  // App and extension versions are independent; keep expected_extension_version aligned
+  // with the extension's own manifest unless a real browser store update is discovered.
+  chrome.storage.local.set({
+    expected_extension_version: currentVersion,
+    edm_update_status: "latest",
+  });
 }
 
 function onHandoffSettle() {
@@ -1339,52 +1331,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.action === "check_update") {
-    (async () => {
-      // 1. Check with EDM Native Messaging Host / Desktop for authoritative version
-      let appVer: string | null = null;
-      try {
-        const diag = await checkNmhHealth();
-        if (diag.report?.app_version) {
-          appVer = diag.report.app_version;
-          await chrome.storage.local.set({ expected_extension_version: appVer });
+    const currentVer = chrome.runtime.getManifest().version;
+    try {
+      chrome.runtime.requestUpdateCheck((status, details) => {
+        if (chrome.runtime.lastError) {
+          chrome.storage.local.set({
+            expected_extension_version: currentVer,
+            edm_update_status: "latest",
+          });
+          sendResponse({ ok: true, status: "no_update", version: currentVer });
+        } else {
+          const nextVer = details?.version || currentVer;
+          const hasUpdate = status === "update_available" && compareVersions(currentVer, nextVer) < 0;
+          chrome.storage.local.set({
+            expected_extension_version: hasUpdate ? nextVer : currentVer,
+            edm_update_status: hasUpdate ? "update_available" : "latest",
+          });
+          sendResponse({
+            ok: true,
+            status: hasUpdate ? "update_available" : "no_update",
+            version: hasUpdate ? nextVer : currentVer,
+          });
         }
-      } catch {}
-
-      if (!appVer) {
-        const store = await chrome.storage.local.get("expected_extension_version");
-        if (store && store.expected_extension_version) {
-          appVer = store.expected_extension_version;
-        }
-      }
-
-      if (appVer) {
-        const currentVer = chrome.runtime.getManifest().version;
-        const cmp = compareVersions(currentVer, appVer);
-        sendResponse({
-          ok: true,
-          status: cmp < 0 ? "update_available" : cmp > 0 ? "ahead" : "no_update",
-          version: appVer,
-        });
-        return;
-      }
-
-      // Fallback: standard Chrome Web Store update check
-      try {
-        chrome.runtime.requestUpdateCheck((status, details) => {
-          if (chrome.runtime.lastError) {
-            sendResponse({ ok: false, error: chrome.runtime.lastError.message });
-          } else {
-            sendResponse({
-              ok: true,
-              status,
-              version: details?.version || chrome.runtime.getManifest().version,
-            });
-          }
-        });
-      } catch (err: any) {
-        sendResponse({ ok: false, error: err?.message || "Update check failed" });
-      }
-    })();
+      });
+    } catch {
+      chrome.storage.local.set({
+        expected_extension_version: currentVer,
+        edm_update_status: "latest",
+      });
+      sendResponse({ ok: true, status: "no_update", version: currentVer });
+    }
     return true;
   }
 

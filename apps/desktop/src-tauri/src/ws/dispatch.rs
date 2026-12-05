@@ -143,7 +143,7 @@ pub async fn handle_ws_connection(
 
     // Reply with ready containing current app/extension version
     let ready_json = serde_json::to_string(&OutboundWsMessage::Ready {
-        extension_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        extension_version: None,
     })
     .unwrap();
     if ws_tx.send(Message::Text(ready_json.into())).await.is_err() {

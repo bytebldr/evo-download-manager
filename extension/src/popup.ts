@@ -121,7 +121,7 @@ class PopupController {
   private youtubePillEnabled: boolean = true;
   private auditLogs: string[] = ["Popup initialized"];
   private currentVersion: string = "0.0.14";
-  private expectedVersion: string = "0.0.14";
+  private expectedVersion: string = "";
   private updateStatus: string = "latest";
   private detectedBrowser: string = "browser";
 
@@ -134,16 +134,19 @@ class PopupController {
     try {
       this.currentVersion = chrome.runtime.getManifest().version;
     } catch {
-      this.currentVersion = "0.1.1";
+      this.currentVersion = "0.1.5";
     }
+    this.expectedVersion = this.currentVersion;
     try {
       if (typeof chrome !== "undefined" && chrome.storage?.local) {
         chrome.storage.local.get(["expected_extension_version", "edm_update_status"], (res) => {
-          if (res && res.expected_extension_version) {
-            this.expectedVersion = res.expected_extension_version;
-          }
           if (res && res.edm_update_status) {
             this.updateStatus = res.edm_update_status;
+          }
+          if (res && res.expected_extension_version && res.edm_update_status === "update_available") {
+            this.expectedVersion = res.expected_extension_version;
+          } else {
+            this.expectedVersion = this.currentVersion;
           }
         });
       }
