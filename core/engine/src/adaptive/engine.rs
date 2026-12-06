@@ -1418,7 +1418,7 @@ impl AdaptiveEngine {
                                             TAIL_THRESHOLD_BYTES,
                                         );
                                     }
-                                } else {
+                                } else if scheduler.active_count() < controller.current_connections() {
                                     scheduler.try_steal_work(
                                         worker_client.clone(),
                                         writer_tx.clone(),

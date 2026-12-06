@@ -266,8 +266,10 @@ impl WorkScheduler {
         initial_retries: u32,
         hedged_for: Option<u32>,
     ) -> Arc<AdaptiveWorker> {
-        let idx = self.next_idx;
-        self.next_idx += 1;
+        let idx = (0u32..)
+            .find(|candidate| !self.workers.iter().any(|w| w.idx == *candidate))
+            .unwrap_or(self.next_idx);
+        self.next_idx = self.next_idx.max(idx.saturating_add(1));
 
         let initial_pos = pos.clamp(start, end.saturating_add(1));
         let worker = Arc::new(
@@ -1021,6 +1023,7 @@ impl WorkScheduler {
             let mut snaps = self.snapshots.lock().unwrap_or_else(|p| p.into_inner());
             for idx in &removed_ids {
                 self.runtime.remove(idx);
+                self.worker_mirrors.remove(idx);
                 snaps.remove(idx);
             }
         }
