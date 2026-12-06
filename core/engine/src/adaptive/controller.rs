@@ -1160,8 +1160,7 @@ impl AdaptiveController {
                     Duration::from_secs(self.config.tuning.reprobe_interval_secs);
                 if now.saturating_duration_since(self.last_reprobe_at) >= reprobe_interval {
                     let n = self.current_connections;
-                    let try_up = self.reprobe_dir == ReprobeDirection::Up && n < ceiling;
-                    if try_up {
+                    if n < ceiling {
                         self.reprobe_from = n;
                         self.reprobe_confirm_windows = 0;
                         self.reprobe_window_sum_bps = 0.0;
@@ -1172,7 +1171,6 @@ impl AdaptiveController {
                         self.probe_waiting_warmup = true;
                         self.probe_started_at = now;
                         self.last_reprobe_at = now;
-                        self.reprobe_dir = ReprobeDirection::Down;
                         let reason = format!("Hold reprobe: testing N+1 ({} -> {})", n, to);
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
@@ -1181,26 +1179,7 @@ impl AdaptiveController {
                             to,
                             reason,
                         };
-                    } else if n > min_allowed {
-                        self.reprobe_from = n;
-                        self.reprobe_confirm_windows = 0;
-                        self.reprobe_window_sum_bps = 0.0;
-                        self.phase = ControllerPhase::Reprobe;
-                        self.mode = AccelerationMode::Optimizing;
-                        let to = n.saturating_sub(1).max(min_allowed);
-                        self.current_connections = to;
-                        self.last_reprobe_at = now;
-                        self.reprobe_dir = ReprobeDirection::Up;
-                        let reason = format!("Hold reprobe: testing N-1 ({} -> {})", n, to);
-                        self.status_reason = reason.clone();
-                        self.push_decision_log(now, &sample);
-                        return AdaptiveDecision::ScaleDown {
-                            from: n,
-                            to,
-                            reason,
-                        };
                     } else {
-                        self.reprobe_dir = ReprobeDirection::Up;
                         self.last_reprobe_at = now;
                     }
                 }

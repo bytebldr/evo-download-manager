@@ -20,7 +20,7 @@ use super::types::{TransportProtocol, WorkerStatus};
 use crate::limiter::TokenBucketLimiter;
 
 const WRITE_STAGING_THRESHOLD: usize = 256 * 1024; // 256 KiB coalescing buffer
-const MAX_STAGING_AGE: Duration = Duration::from_millis(500);
+const MAX_STAGING_AGE: Duration = Duration::from_millis(150);
 const SUSTAINED_PROGRESS_RESET_BYTES: u64 = 256 * 1024; // 256 KiB resets retry counter
 const MAX_RETRY_AFTER_SECS: u64 = 120;
 const MAX_REDIRECTS: usize = 10;

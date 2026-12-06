@@ -1743,11 +1743,6 @@ impl AdaptiveEngine {
                         AdaptiveDecision::ScaleDown { to, .. } => {
                             scheduler.set_target_connections(to);
                             scheduler.retire_excess_workers(to);
-                            while scheduler.active_count() > to {
-                                if scheduler.close_slowest_worker_and_requeue().is_none() {
-                                    break;
-                                }
-                            }
                         }
                         AdaptiveDecision::LimitRate { retry_after, .. } => {
                             apply_limit_rate(
@@ -1820,9 +1815,10 @@ impl AdaptiveEngine {
                         }
                     }
 
-                    // Outlier replacement: replace persistently slow warm lanes when N >= 4
+                    // Outlier replacement: replace persistently slow warm lanes when N >= 4 (3s+ sustained)
                     if is_resumable
                         && controller.current_connections() >= 4
+                        && controller.phase() != ControllerPhase::Hold
                         && controller.bottleneck() != BottleneckClass::LinkSaturated
                         && median_conn_bps > 0.0
                         && last_outlier_replace.elapsed()
@@ -1834,7 +1830,7 @@ impl AdaptiveEngine {
                             if rate < threshold {
                                 let strikes = slow_lane_strikes.entry(w_idx).or_insert(0);
                                 *strikes += 1;
-                                if *strikes >= 2 {
+                                if *strikes >= 12 {
                                     slow_candidate = Some(w_idx);
                                 }
                             } else {

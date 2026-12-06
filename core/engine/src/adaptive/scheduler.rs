@@ -14,7 +14,7 @@ use super::worker::{AdaptiveWorker, AdaptiveWorkerEvent};
 use crate::limiter::TokenBucketLimiter;
 
 const MIN_TAIL_CHUNK_BYTES: u64 = 64 * 1024; // 64 KiB micro-chunk
-const STEAL_MIN_VICTIM_ETA_SECS: f64 = 0.75; // Avoid splitting warm sockets finishing in <750ms
+const STEAL_MIN_VICTIM_ETA_SECS: f64 = 3.0; // Avoid splitting warm sockets finishing in <3s
 const HEDGE_MIN_VICTIM_ETA_SECS: f64 = 1.0; // Hedge stragglers with >=1s ETA or stalled
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -499,17 +499,8 @@ impl WorkScheduler {
 
         let standard_min = self.min_chunk_size.saturating_mul(2);
         let candidate = self
-            .find_best_steal_candidate(standard_min, u64::MAX, None)
-            .map(|(idx, rem)| (idx, rem, self.min_chunk_size))
-            .or_else(|| {
-                // Eliminate split deadzone between 2 * MIN_TAIL_CHUNK and 2 * min_chunk_size
-                self.find_best_steal_candidate(
-                    MIN_TAIL_CHUNK_BYTES * 2,
-                    u64::MAX,
-                    Some(STEAL_MIN_VICTIM_ETA_SECS),
-                )
-                .map(|(idx, rem)| (idx, rem, MIN_TAIL_CHUNK_BYTES))
-            });
+            .find_best_steal_candidate(standard_min, u64::MAX, Some(STEAL_MIN_VICTIM_ETA_SECS))
+            .map(|(idx, rem)| (idx, rem, self.min_chunk_size));
 
         let (victim_idx, _, split_min) = candidate?;
         let (new_start, new_end) = self.claim_next_range(victim_idx, split_min)?;
