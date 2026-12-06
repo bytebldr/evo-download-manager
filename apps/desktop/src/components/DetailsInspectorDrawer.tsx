@@ -280,7 +280,7 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                         {spans.map((span, sIdx) => (
                           <div
                             key={sIdx}
-                            className={`absolute top-0 bottom-0 z-10 rounded-full transition-[width] duration-300 ${
+                            className={`absolute top-0 bottom-0 z-10 rounded-full ${
                               isPaused ? "bg-amber-500/85" : isFailed ? "bg-rose-500/85" : "bg-[var(--accent)]"
                             }`}
                             style={{
@@ -448,7 +448,7 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                       <thead className="sticky top-0 bg-[var(--bg-panel)] border-b border-[var(--border-dim)] text-[11px] font-medium text-[var(--text-muted)] z-10">
                         <tr>
                           <th className="py-1.5 px-2">Connection</th>
-                          <th className="py-1.5 px-2">Byte range</th>
+                          <th className="py-1.5 px-2">Segment</th>
                           <th className="py-1.5 px-2">Progress</th>
                           <th className="py-1.5 px-2">Throughput</th>
                           <th className="py-1.5 px-2">Status</th>
@@ -468,7 +468,8 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                                 Worker #{(w.idx ?? idx) + 1}
                               </td>
                               <td className="py-1.5 px-2 text-[var(--text-secondary)]">
-                                {formatBytes(w.start)} – {formatBytes(w.end)}
+                                <span className="font-medium text-[var(--text-primary)]">{formatBytes(range)}</span>{" "}
+                                <span className="text-[10px] text-[var(--text-muted)]">({formatBytes(w.start)} – {formatBytes(w.end)})</span>
                               </td>
                               <td className="py-1.5 px-2 text-[var(--text-primary)]">
                                 {pct}% ({formatBytes(done)})

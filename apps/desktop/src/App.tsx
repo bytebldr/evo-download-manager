@@ -746,6 +746,7 @@ export default function App() {
             createdAt: b.created_at ? new Date(b.created_at).getTime() : (existing?.createdAt || Date.now()),
             dateAdded: b.created_at ? new Date(b.created_at).toLocaleDateString() : (existing?.dateAdded || "Today"),
             workers: finalWorkers,
+            completedRanges: existing?.completedRanges,
             speedHistory: history,
             uploadHistory: baseUploadHist,
             uploadedBytes: baseUploaded,
