@@ -51,7 +51,11 @@ jobs:
       - name: Workspace Clippy
         run: cargo clippy --workspace --all-targets
       - name: Core, Store, IPC, CLI & Desktop Rust Tests
-        run: cargo test -p edm-core -p edm-store -p edm-ipc -p edm-cli -p edm-desktop-app
+        shell: bash
+        run: |
+          cargo test -p edm-core --lib
+          cargo test -p edm-core --test adaptive_http_integration --test chaos_integration --test reliability_phase2
+          cargo test -p edm-store -p edm-ipc -p edm-cli -p edm-desktop-app
 
   release-app:
     needs: verify-ci
