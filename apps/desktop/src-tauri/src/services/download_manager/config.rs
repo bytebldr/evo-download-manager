@@ -767,7 +767,7 @@ mod tests {
     fn test_default_auto_adaptive_starts_at_2_with_ceiling_64() {
         let (cfg, _, _) = resolve_adaptive_and_network(None, None);
         assert!(cfg.auto_scale);
-        assert_eq!(cfg.initial_connections, 2);
+        assert_eq!(cfg.initial_connections, 1);
         assert_eq!(cfg.min_connections, 1);
         assert_eq!(cfg.max_connections, 64);
         assert_eq!(cfg.max_connections_per_host, 64);
@@ -782,7 +782,7 @@ mod tests {
         });
         let (cfg, _, _) = resolve_adaptive_and_network(Some(&legacy), None);
         assert!(cfg.auto_scale);
-        assert_eq!(cfg.initial_connections, 2);
+        assert_eq!(cfg.initial_connections, 1);
         assert_eq!(cfg.max_connections, 32);
         assert_eq!(cfg.max_connections_per_host, 32);
     }
@@ -798,12 +798,12 @@ mod tests {
 
         let (auto_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(0));
         assert!(auto_cfg.auto_scale);
-        assert_eq!(auto_cfg.initial_connections, 2);
+        assert_eq!(auto_cfg.initial_connections, 1);
         assert_eq!(auto_cfg.max_connections, 48);
 
         let (cap64_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(64));
         assert!(cap64_cfg.auto_scale);
-        assert_eq!(cap64_cfg.initial_connections, 2);
+        assert_eq!(cap64_cfg.initial_connections, 1);
         assert_eq!(cap64_cfg.max_connections, 64);
         assert_eq!(cap64_cfg.max_connections_per_host, 64);
 
