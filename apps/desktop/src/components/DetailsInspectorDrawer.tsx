@@ -467,9 +467,8 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                               <td className="py-1.5 px-2 font-medium text-[var(--text-primary)]">
                                 Worker #{(w.idx ?? idx) + 1}
                               </td>
-                              <td className="py-1.5 px-2 text-[var(--text-secondary)]">
-                                <span className="font-medium text-[var(--text-primary)]">{formatBytes(range)}</span>{" "}
-                                <span className="text-[10px] text-[var(--text-muted)]">({formatBytes(w.start)} – {formatBytes(w.end)})</span>
+                              <td className="py-1.5 px-2 font-medium text-[var(--text-primary)]">
+                                {formatBytes(range)}
                               </td>
                               <td className="py-1.5 px-2 text-[var(--text-primary)]">
                                 {pct}% ({formatBytes(done)})
