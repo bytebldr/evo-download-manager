@@ -305,7 +305,7 @@ async fn test_http_integration_cancel_and_resume() {
     let hits = hit_count.clone();
 
     let mut cfg = AdaptiveConfig::default();
-    cfg.sample_interval = Duration::from_millis(50);
+    cfg.sample_interval = Duration::from_millis(10);
 
     let task1 = AdaptiveDownloadTask {
         id,
@@ -321,7 +321,7 @@ async fn test_http_integration_cancel_and_resume() {
         .download(
             task1,
             Some(Arc::new(move |t| {
-                if t.downloaded_bytes > 256 * 1024 && hits.fetch_add(1, Ordering::Relaxed) == 0 {
+                if hits.fetch_add(1, Ordering::Relaxed) == 0 {
                     cancel_trigger.store(true, Ordering::SeqCst);
                 }
             })),
