@@ -89,8 +89,13 @@ impl PipelinedWriterTx {
         Ok(())
     }
 
-    pub async fn write_chunk(&self, chunk: WriteChunk) -> io::Result<()> {
-        self.write_bytes_at(chunk.offset, chunk.data).await
+    pub fn write_chunk(&self, chunk: WriteChunk) -> impl std::future::Future<Output = io::Result<()>> + '_ {
+        self.write_bytes_at(chunk.offset, chunk.data)
+    }
+
+    /// Returns true when the writer byte budget is nearly exhausted, indicating local disk backpressure.
+    pub fn is_backpressured(&self) -> bool {
+        self.byte_budget.available_permits() < 512 * 1024
     }
 
     pub async fn write_bytes_at(&self, offset: u64, data: Bytes) -> io::Result<()> {

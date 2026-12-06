@@ -151,6 +151,8 @@ pub struct HostCircuitState {
     /// 0 = unknown, 1 = Http1, 2 = Http2, 3 = Http3
     preferred_proto: AtomicU8,
     safe_initial_conns: AtomicU32,
+    server_cap: AtomicU32,
+    server_cap_expires_ms: AtomicU64,
 }
 
 impl HostCircuitState {
@@ -161,6 +163,8 @@ impl HostCircuitState {
             last_429_epoch_ms: AtomicU64::new(0),
             preferred_proto: AtomicU8::new(0),
             safe_initial_conns: AtomicU32::new(0),
+            server_cap: AtomicU32::new(0),
+            server_cap_expires_ms: AtomicU64::new(0),
         }
     }
 
@@ -215,6 +219,33 @@ impl HostCircuitState {
             return None;
         }
         Some(v)
+    }
+
+    pub fn set_server_cap(&self, cap: u32, ttl: Duration) {
+        let expires = epoch_ms_now().saturating_add(ttl.as_millis() as u64);
+        self.server_cap.store(cap.max(1), Ordering::Release);
+        self.server_cap_expires_ms.store(expires, Ordering::Release);
+    }
+
+    pub fn server_cap_with_ttl_secs(&self) -> Option<(u32, u64)> {
+        let cap = self.server_cap.load(Ordering::Acquire);
+        if cap == 0 {
+            return None;
+        }
+        let expires = self.server_cap_expires_ms.load(Ordering::Acquire);
+        let now = epoch_ms_now();
+        if expires > 0 && now >= expires {
+            self.server_cap.store(0, Ordering::Release);
+            self.server_cap_expires_ms.store(0, Ordering::Release);
+            return None;
+        }
+        let rem_secs = expires.saturating_sub(now) / 1000;
+        Some((cap, rem_secs))
+    }
+
+    pub fn clear_server_cap(&self) {
+        self.server_cap.store(0, Ordering::Release);
+        self.server_cap_expires_ms.store(0, Ordering::Release);
     }
 }
 

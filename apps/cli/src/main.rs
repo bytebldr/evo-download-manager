@@ -108,11 +108,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_else(|| "--".into());
 
                 print!(
-                    "\rProgress: {:>5.1}% | Speed: {:>5.1} MB/s | Streams: {:>2} [{:<10}] | ETA: {:>4} | {}",
+                    "\rProgress: {:>5.1}% | Speed: {:>5.1} MB/s | Streams: {:>2} [{}/{}] | ETA: {:>4} | {}",
                     telem.progress_pct,
                     speed_mbs,
                     telem.active_connections,
-                    telem.mode.as_str(),
+                    telem.phase.as_deref().unwrap_or(telem.mode.as_str()),
+                    telem.bottleneck.as_str(),
                     eta_str,
                     telem.decision_reason
                 );

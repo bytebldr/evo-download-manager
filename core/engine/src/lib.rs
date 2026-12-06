@@ -23,8 +23,9 @@ pub mod writer;
 
 pub use adaptive::{
     AccelerationMode, AdaptiveConfig, AdaptiveDecision, AdaptiveDownloadTask, AdaptiveEngine,
-    AdaptiveTelemetry, PipelinedWriterHandle, PipelinedWriterTx, TelemetryCallback,
-    TransportProtocol, WorkScheduler, WorkerStatus, WorkerTelemetry, WriteChunk,
+    AdaptiveTelemetry, AdaptiveTuning, BottleneckClass, ControllerPhase, PipelinedWriterHandle,
+    PipelinedWriterTx, TelemetryCallback, TransportProtocol, WorkScheduler, WorkerStatus,
+    WorkerTelemetry, WriteChunk,
 };
 pub use adaptive_wrapper::AdaptiveWrapper;
 pub use batch::expand_batch_pattern;

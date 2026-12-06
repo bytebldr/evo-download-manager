@@ -34,6 +34,7 @@ impl AdaptiveWrapper {
                 let max_conns = (*max_connections as u32).clamp(1, 64);
                 task.config.max_connections = max_conns;
                 task.config.max_connections_per_host = task.config.max_connections;
+                task.config.tuning.max_connections_per_download = max_conns;
                 task.config.initial_connections =
                     task.config.initial_connections.clamp(1, max_conns);
                 task.config.min_connections = task.config.min_connections.clamp(1, max_conns);
@@ -51,6 +52,7 @@ impl AdaptiveWrapper {
                 let max_conns = (*max_connections as u32).clamp(1, 64);
                 task.config.max_connections = max_conns;
                 task.config.max_connections_per_host = task.config.max_connections;
+                task.config.tuning.max_connections_per_download = max_conns;
                 task.config.initial_connections =
                     task.config.initial_connections.clamp(1, max_conns);
                 task.config.min_connections = task.config.min_connections.clamp(1, max_conns);
@@ -125,13 +127,9 @@ impl AdaptiveWrapper {
             PreFlightExecution::DualParallelStream(mut bundle) => {
                 Self::apply_chunk_strategy(&mut bundle.video_task, &chunk_strategy);
                 Self::apply_chunk_strategy(&mut bundle.audio_task, &chunk_strategy);
-                // Partition 32-stream budget across video (24) + audio (8) and use distinct SQLite IDs
+                // Use distinct SQLite IDs for dual streams; GlobalBudgetAllocator arbitrates concurrency
                 bundle.video_task.id = uuid::Uuid::new_v4();
                 bundle.audio_task.id = uuid::Uuid::new_v4();
-                bundle.video_task.config.max_connections =
-                    bundle.video_task.config.max_connections.min(24).max(1);
-                bundle.audio_task.config.max_connections =
-                    bundle.audio_task.config.max_connections.min(8).max(1);
                 bundle.video_task.filename = format!(".tmp_{}_video", task.id);
                 bundle.audio_task.filename = format!(".tmp_{}_audio", task.id);
 

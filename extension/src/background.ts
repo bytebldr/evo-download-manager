@@ -1309,7 +1309,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const tabId = _sender.tab?.id;
     if (tabId && Array.isArray(msg.media)) {
       const videoOnly = msg.media.filter((m: any) => m && m.type !== "audio");
-      detectedMediaByTab.set(tabId, videoOnly);
+      const existing = detectedMediaByTab.get(tabId) || [];
+      const merged = [...videoOnly];
+      for (const item of existing) {
+        if (item?.url && !merged.some((m) => m.url === item.url)) {
+          merged.push(item);
+        }
+      }
+      detectedMediaByTab.set(tabId, merged.slice(0, 50));
       syncActionBadge();
     }
     sendResponse({ ok: true });
@@ -1416,10 +1423,137 @@ chrome.runtime.onInstalled.addListener((details) => {
       title: "Download with EDM",
       contexts: ["link", "video", "audio", "image"],
     });
+    chrome.contextMenus.create({
+      id: "edm_download_all_links",
+      title: "Download all links with EDM",
+      contexts: ["page", "selection"],
+    });
   });
 });
 
+// ── Network-Level Media & Stream Sniffer (webRequest) ─────────────────────
+if (chrome.webRequest?.onHeadersReceived) {
+  chrome.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      if (details.tabId < 0 || details.statusCode >= 400) return;
+      const url = details.url;
+      if (!/^https?:\/\//i.test(url)) return;
+
+      const cleanPath = url.split("?")[0].toLowerCase();
+      // Ignore individual HLS/DASH media segments to avoid flooding the Media tab
+      if (/\.(ts|m4s|aac|vtt|srt)(\?|$)/i.test(cleanPath) || cleanPath.includes("videoplayback")) {
+        return;
+      }
+
+      const headers = details.responseHeaders || [];
+      let contentType = "";
+      let contentLength = 0;
+      let dispFilename = "";
+      for (const h of headers) {
+        const name = h.name.toLowerCase();
+        const val = h.value || "";
+        if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+        else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+        else if (name === "content-disposition") {
+          const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+          if (m && m[1]) dispFilename = decodeURIComponent(m[1]).trim();
+        }
+      }
+
+      const isHls =
+        cleanPath.endsWith(".m3u8") ||
+        contentType === "application/vnd.apple.mpegurl" ||
+        contentType === "application/x-mpegurl";
+      const isDash = cleanPath.endsWith(".mpd") || contentType === "application/dash+xml";
+      const isVideoStream =
+        (contentType.startsWith("video/") && contentType !== "video/mp2t") ||
+        /\.(mp4|mkv|webm|mov)(\?|$)/i.test(cleanPath);
+
+      if (!isHls && !isDash && !isVideoStream) return;
+      if (!isHls && !isDash && contentLength > 0 && contentLength < 64 * 1024) return;
+
+      const format = isHls
+        ? "HLS (m3u8)"
+        : isDash
+        ? "DASH (mpd)"
+        : contentType.split("/")[1]?.toUpperCase() || "VIDEO";
+      const title =
+        dispFilename ||
+        cleanPath.split("/").pop() ||
+        `Stream (${format})`;
+
+      const list = detectedMediaByTab.get(details.tabId) || [];
+      const existingIdx = list.findIndex((m) => m.url === url);
+      const entry = {
+        url,
+        title,
+        type: "video",
+        format,
+        size: contentLength > 0 ? contentLength : undefined,
+        source: "webRequest",
+      };
+      if (existingIdx >= 0) {
+        list[existingIdx] = { ...list[existingIdx], ...entry };
+      } else {
+        list.unshift(entry);
+      }
+      detectedMediaByTab.set(details.tabId, list.slice(0, 50));
+      syncActionBadge();
+    },
+    { urls: ["<all_urls>"] },
+    ["responseHeaders"]
+  );
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "edm_download_all_links") {
+    if (!tab?.id) return;
+    try {
+      const links = await new Promise<any[]>((resolve) => {
+        chrome.tabs.sendMessage(tab.id!, { action: "collect_page_links" }, (resp) => {
+          if (chrome.runtime.lastError || !Array.isArray(resp)) {
+            resolve([]);
+          } else {
+            resolve(resp);
+          }
+        });
+      });
+      if (links.length === 0) {
+        chrome.notifications.create({
+          type: "basic",
+          iconUrl: "logo.png",
+          title: "EDM — No Links Found",
+          message: "No downloadable links were found on this page.",
+        });
+        return;
+      }
+      await chrome.storage.local.set({
+        pending_batch_links: {
+          links,
+          referrer: tab.url || "",
+          createdAt: Date.now(),
+        },
+      });
+      if (chrome.action && typeof (chrome.action as any).openPopup === "function") {
+        try {
+          await (chrome.action as any).openPopup();
+          return;
+        } catch {
+          // Fallback notification if openPopup is blocked
+        }
+      }
+      chrome.notifications.create({
+        type: "basic",
+        iconUrl: "logo.png",
+        title: "EDM — Links Captured",
+        message: `Found ${links.length} links. Click the EDM extension icon to review and download.`,
+      });
+    } catch (err) {
+      console.warn("[EDM Extension] collect_page_links failed:", err);
+    }
+    return;
+  }
+
   const targetUrl = info.linkUrl || info.srcUrl;
   if (!targetUrl) return;
 

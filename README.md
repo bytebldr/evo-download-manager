@@ -22,7 +22,7 @@
   <a href="#core-architecture">Architecture</a> &bull;
   <a href="#visual-showcase">Showcase</a> &bull;
   <a href="#comparison">Comparison</a> &bull;
-  <a href="#downloads-v015">Downloads</a> &bull;
+  <a href="#downloads-v017">Downloads</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
   <a href="#security--license">Security</a>
 </p>
@@ -33,7 +33,7 @@
 
 ## Core Architecture
 
-- **Auto-Adaptive Acceleration** &mdash; Dynamically scales between **`1` and `64` parallel byte-range streams** with autonomous *tail-sniping* and token-bucket bandwidth regulation.
+- **Auto-Adaptive Acceleration** &mdash; Linearly ramps **`1` to `64` parallel byte-range streams** using 4-step throughput slope & knee detection, multi-mirror lanes, outlier replacement, and *tail-sniping*.
 - **Crash-Resilient Persistence** &mdash; Atomic `.part` writes backed by **SQLite WAL** checkpointing, `ETag` / `If-Range` / `Repr-Digest` verification, and zero-loss resume.
 - **Unified Swarm & Media Engine** &mdash; Native in-process BitTorrent/Magnet via `librqbit`, dual-stream **4K/8K** extraction via `yt-dlp` and `FFmpeg`, plus parallel **HLS / MPEG-DASH** capture.
 - **Near-Zero Idle Footprint** &mdash; Suspends inactive `WebView2` processes and trims working-set memory when minimized to the system tray.
@@ -144,17 +144,17 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
-## Downloads (`v0.1.5`)
+## Downloads (`v0.1.7`)
 
 Pre-built binaries for **Windows 10 / 11 (x64)** and companion browser extensions:
 
 | Distribution | Format | Download |
 | :--- | :--- | :--- |
-| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.1.5_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.5/EDM_0.1.5_x64-setup.exe) |
-| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.5/edm-extension-chromium.zip) |
-| **Firefox Add-on** | Mozilla Firefox (`.xpi`) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.5/edm-firefox.xpi) |
-| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.5/edm-extension.tar.gz) |
-| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.5/SHA256SUMS.txt) |
+| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.1.7_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.7/EDM_0.1.7_x64-setup.exe) |
+| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.7/edm-extension-chromium.zip) |
+| **Firefox Add-on** | Mozilla Firefox (`.xpi`) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.7/edm-firefox.xpi) |
+| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.7/edm-extension.tar.gz) |
+| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.1.7/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Browser Extension Installation:** Extract `edm-extension-chromium.zip`, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.

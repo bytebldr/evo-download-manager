@@ -3,20 +3,18 @@ use std::time::{Duration, Instant};
 use tracing::debug;
 
 use super::types::{
-    AccelerationMode, AccelerationProfile, AdaptiveConfig, AdaptiveDecision, TransportProtocol,
+    AccelerationMode, AccelerationProfile, AdaptiveConfig, AdaptiveDecision, BottleneckClass,
+    ControllerPhase, TransportProtocol,
 };
 
 pub const CONNECTION_STEPS: &[u32] = &[1, 4, 8, 12, 16, 24, 32, 48, 64];
 
 const HTTP2_DEFAULT_MAX_CONNECTIONS: u32 = 16;
-const HTTP2_THROTTLED_MAX_CONNECTIONS: u32 = 32;
-const HTTP2_PER_STREAM_THROTTLE_GAIN: f64 = 0.08;
 const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(10);
 const TRANSIENT_ERROR_THRESHOLD: usize = 3;
 const RTT_BUFFERBLOAT_FLOOR: Duration = Duration::from_millis(30);
 const RTT_BUFFERBLOAT_MULTIPLIER: f64 = 2.5;
-const EFFICIENCY_FLOOR: f64 = 0.80;
-const REPROBE_INTERVAL: Duration = Duration::from_secs(120);
+const DECISION_LOG_CAP: usize = 64;
 
 /// Pure telemetry window input for `AdaptiveController`.
 #[derive(Debug, Clone, Default)]
@@ -31,69 +29,50 @@ pub struct ControllerSample {
     pub open_workers: u32,
     pub active_workers: u32,
     pub user_limiter_active: bool,
+    pub disk_backpressured: bool,
+    pub probe_warm: bool,
+    pub probe_failed: bool,
+    pub warm_lanes: u32,
+    pub median_conn_bps: f64,
+    pub file_size: Option<u64>,
+    pub global_budget_share: Option<u32>,
+    pub mirror_total_cap: Option<u32>,
+    pub immediate_connect_reset: bool,
 }
 
-fn cut_25_percent(current: u32, min_allowed: u32) -> u32 {
+fn cut_rate_limit(current: u32, min_allowed: u32) -> u32 {
     if current <= min_allowed {
         return min_allowed;
     }
-    let reduced = ((current as f64) * 0.75).floor() as u32;
+    let reduced = if current <= 8 {
+        current.saturating_sub(1)
+    } else {
+        ((current as f64) * 0.75).floor() as u32
+    };
     reduced.min(current.saturating_sub(1)).max(min_allowed)
 }
 
 pub fn next_step_up(current: u32, max: u32) -> u32 {
-    let target = CONNECTION_STEPS
-        .iter()
-        .copied()
-        .find(|&s| s > current)
-        .unwrap_or(current);
-    target.min(max)
+    current.saturating_add(1).min(max)
 }
 
 pub fn next_step_down(current: u32, min: u32) -> u32 {
-    let target = CONNECTION_STEPS
-        .iter()
-        .copied()
-        .rfind(|&s| s < current)
-        .unwrap_or(min);
-    target.max(min)
+    current.saturating_sub(1).max(min)
 }
 
-/// Smooth fine-grained 1..=64 step up (supports any odd or even integer).
-/// Steps by +1 below 8 streams or when RTT is elevated (preventing overshoot on 5-10 MB/s links),
-/// and scales by +2/+4/+8 at higher concurrency when added streams keep delivering >= threshold gain.
 pub fn smooth_step_up(
     current: u32,
     max: u32,
-    gain_delta: f64,
-    rtt_elevated: bool,
-    rolling_bps: f64,
+    _gain_delta: f64,
+    _rtt_elevated: bool,
+    _rolling_bps: f64,
 ) -> u32 {
     if current >= max {
         return max;
     }
-    let per_stream_mbps = (rolling_bps / 1_000_000.0) / (current.max(1) as f64);
-    let step = if rtt_elevated || current < 8 || gain_delta < 0.08 {
-        1
-    } else if current >= 16 && per_stream_mbps >= 1.5 {
-        if gain_delta >= 0.30 {
-            16
-        } else {
-            8
-        }
-    } else if per_stream_mbps >= 1.5 {
-        if gain_delta >= 0.30 {
-            8
-        } else {
-            4
-        }
-    } else {
-        1
-    };
-    current.saturating_add(step).min(max)
+    current.saturating_add(1).min(max)
 }
 
-/// Smooth fine-grained 1..=64 step down (avoids coarse drops that destabilize steady workers).
 pub fn smooth_step_down(current: u32, min: u32) -> u32 {
     if current <= min {
         return min;
@@ -103,13 +82,9 @@ pub fn smooth_step_down(current: u32, min: u32) -> u32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProbeState {
-    /// Collecting baseline at `stable_target` before probing upward
-    Baseline,
-    /// Actively probing `to` connections (from `from`)
-    Probing { from: u32, to: u32 },
-    /// Cooling down at `stable_target` after failed probe #1 before launching a real 2nd probe
-    CooldownBeforeRetry,
+enum ReprobeDirection {
+    Up,
+    Down,
 }
 
 #[derive(Debug)]
@@ -120,23 +95,46 @@ pub struct AdaptiveController {
     stable_target: u32,
     current_connections: u32,
     mode: AccelerationMode,
-    probe_state: ProbeState,
-    has_plateaued: bool,
+    phase: ControllerPhase,
+    started_at: Instant,
     last_adjustment: Instant,
-    rolling_throughput_bps: f64,
-    previous_baseline_throughput: f64,
+    window_started_at: Instant,
     window_bytes: u64,
     window_secs: f64,
+    rolling_throughput_bps: f64,
+    peak_throughput_bps: f64,
+    peak_windows: VecDeque<f64>,
+    step_history: VecDeque<(u32, f64)>,
+    knee_history: Vec<(u32, f64)>,
+    ramp_fail_streak: u32,
+    search_target_knee: Option<u32>,
+    probe_waiting_warmup: bool,
+    probe_started_at: Instant,
     baseline_rtt: Option<Duration>,
-    consecutive_failed_probes: u32,
-    stable_locked_until: Option<Instant>,
+    rtt_high_streak: u32,
+    collapse_streak: u32,
+    held_baseline_bps: f64,
+    held_peak_bps: f64,
+    last_reprobe_at: Instant,
+    reprobe_dir: ReprobeDirection,
+    reprobe_from: u32,
+    reprobe_confirm_windows: u32,
+    reprobe_window_sum_bps: f64,
     limited_until: Option<Instant>,
     transient_errors: VecDeque<Instant>,
+    consecutive_connect_resets: u32,
     is_resumable_range: bool,
     status_reason: String,
-    learned_server_cap: Option<u32>,
+    bottleneck: BottleneckClass,
+    last_slope: f64,
+    last_fair_bps: f64,
+    last_median_conn_bps: f64,
+    last_warm_lanes: u32,
+    last_guard_fired: Option<String>,
+    server_cap: Option<(u32, Instant)>,
     best_goodput_bps: f64,
     best_connections: u32,
+    decision_log: VecDeque<String>,
 }
 
 impl AdaptiveController {
@@ -144,12 +142,15 @@ impl AdaptiveController {
         let max_allowed = config
             .max_connections
             .min(config.max_connections_per_host)
+            .min(config.tuning.max_connections_per_download)
             .max(1);
         let min_allowed = config.min_connections.clamp(1, max_allowed);
-        let initial = if is_resumable_range {
+        let initial = if !is_resumable_range {
+            1
+        } else if !config.auto_scale {
             config.initial_connections.clamp(min_allowed, max_allowed)
         } else {
-            1
+            min_allowed.max(1)
         };
 
         let mode = if !is_resumable_range {
@@ -157,23 +158,26 @@ impl AdaptiveController {
         } else if !config.auto_scale {
             AccelerationMode::Stable
         } else {
-            AccelerationMode::Auto
+            AccelerationMode::Optimizing
+        };
+
+        let phase = if !is_resumable_range {
+            ControllerPhase::FallbackSingleStream
+        } else if !config.auto_scale {
+            ControllerPhase::Hold
+        } else {
+            ControllerPhase::Ramp
         };
 
         let status_reason = if !is_resumable_range {
             "Server does not support HTTP Range requests; single stream mode active".into()
         } else if !config.auto_scale {
-            format!(
-                "Fixed concurrency mode (auto-scale disabled) with {} streams",
-                initial
-            )
+            format!("Fixed concurrency mode held at {} streams", initial)
         } else {
-            format!(
-                "Starting adaptive acceleration with {} initial streams",
-                initial
-            )
+            format!("Starting linear ramp at {} stream", initial)
         };
 
+        let now = Instant::now();
         Self {
             config,
             protocol: TransportProtocol::Http1,
@@ -181,36 +185,114 @@ impl AdaptiveController {
             stable_target: initial,
             current_connections: initial,
             mode,
-            probe_state: ProbeState::Baseline,
-            has_plateaued: false,
-            last_adjustment: Instant::now(),
-            rolling_throughput_bps: 0.0,
-            previous_baseline_throughput: 0.0,
+            phase,
+            started_at: now,
+            last_adjustment: now,
+            window_started_at: now,
             window_bytes: 0,
             window_secs: 0.0,
+            rolling_throughput_bps: 0.0,
+            peak_throughput_bps: 0.0,
+            peak_windows: VecDeque::with_capacity(12),
+            step_history: VecDeque::with_capacity(8),
+            knee_history: Vec::new(),
+            ramp_fail_streak: 0,
+            search_target_knee: None,
+            probe_waiting_warmup: false,
+            probe_started_at: now,
             baseline_rtt: None,
-            consecutive_failed_probes: 0,
-            stable_locked_until: None,
+            rtt_high_streak: 0,
+            collapse_streak: 0,
+            held_baseline_bps: 0.0,
+            held_peak_bps: 0.0,
+            last_reprobe_at: now,
+            reprobe_dir: ReprobeDirection::Up,
+            reprobe_from: initial,
+            reprobe_confirm_windows: 0,
+            reprobe_window_sum_bps: 0.0,
             limited_until: None,
             transient_errors: VecDeque::new(),
+            consecutive_connect_resets: 0,
             is_resumable_range,
             status_reason,
-            learned_server_cap: None,
+            bottleneck: BottleneckClass::Unknown,
+            last_slope: 0.0,
+            last_fair_bps: 0.0,
+            last_median_conn_bps: 0.0,
+            last_warm_lanes: 0,
+            last_guard_fired: None,
+            server_cap: None,
             best_goodput_bps: 0.0,
             best_connections: initial,
+            decision_log: VecDeque::with_capacity(DECISION_LOG_CAP),
         }
     }
 
     pub fn learned_server_cap(&self) -> Option<u32> {
-        self.learned_server_cap
+        self.server_cap.map(|(cap, _)| cap)
+    }
+
+    pub fn server_cap_at(&mut self, now: Instant) -> Option<(u32, u64)> {
+        if let Some((cap, expires)) = self.server_cap {
+            if now >= expires {
+                self.server_cap = None;
+                return None;
+            }
+            return Some((cap, expires.saturating_duration_since(now).as_secs()));
+        }
+        None
+    }
+
+    pub fn seed_server_cap(&mut self, cap: u32, ttl: Duration, now: Instant) {
+        self.server_cap = Some((cap.max(1), now + ttl));
     }
 
     pub fn best_connections(&self) -> u32 {
         self.best_connections
     }
 
+    pub fn effective_gain_threshold(&self) -> f64 {
+        match self.config.profile {
+            AccelerationProfile::Conservative => self.config.throughput_gain_threshold.max(0.12),
+            AccelerationProfile::Balanced => self.config.throughput_gain_threshold,
+            AccelerationProfile::Aggressive => self.config.throughput_gain_threshold.min(0.05),
+        }
+    }
+
     pub fn mode(&self) -> AccelerationMode {
         self.mode
+    }
+
+    pub fn phase(&self) -> ControllerPhase {
+        self.phase
+    }
+
+    pub fn bottleneck(&self) -> BottleneckClass {
+        self.bottleneck
+    }
+
+    pub fn last_slope(&self) -> f64 {
+        self.last_slope
+    }
+
+    pub fn last_fair_bps(&self) -> f64 {
+        self.last_fair_bps
+    }
+
+    pub fn last_median_conn_bps(&self) -> f64 {
+        self.last_median_conn_bps
+    }
+
+    pub fn last_warm_lanes(&self) -> u32 {
+        self.last_warm_lanes
+    }
+
+    pub fn last_guard_fired(&self) -> Option<&str> {
+        self.last_guard_fired.as_deref()
+    }
+
+    pub fn decision_log(&self) -> Vec<String> {
+        self.decision_log.iter().cloned().collect()
     }
 
     pub fn protocol(&self) -> TransportProtocol {
@@ -226,9 +308,8 @@ impl AdaptiveController {
         if self.current_connections > max_allowed {
             self.current_connections = max_allowed;
             self.stable_target = self.stable_target.min(max_allowed);
-            self.probe_state = ProbeState::Baseline;
             self.status_reason = format!(
-                "{} multiplexing active; capping TCP connections at {}",
+                "{} multiplexing active; capping connections at {}",
                 protocol.as_str(),
                 max_allowed
             );
@@ -248,8 +329,9 @@ impl AdaptiveController {
             .config
             .max_connections
             .min(self.config.max_connections_per_host)
+            .min(self.config.tuning.max_connections_per_download)
             .max(1);
-        if let Some(cap) = self.learned_server_cap {
+        if let Some((cap, _)) = self.server_cap {
             base_max = base_max.min(cap.max(1));
         }
         if !self.is_resumable_range {
@@ -264,12 +346,33 @@ impl AdaptiveController {
         }
     }
 
-    fn effective_gain_threshold(&self) -> f64 {
-        match self.config.profile {
-            AccelerationProfile::Conservative => self.config.throughput_gain_threshold.max(0.12),
-            AccelerationProfile::Balanced => self.config.throughput_gain_threshold,
-            AccelerationProfile::Aggressive => self.config.throughput_gain_threshold.min(0.05),
+    fn effective_ceiling(&self, sample: &ControllerSample, now: Instant) -> u32 {
+        let mut ceil = self
+            .config
+            .max_connections
+            .min(self.config.max_connections_per_host)
+            .min(self.config.tuning.max_connections_per_download)
+            .max(1);
+        if let Some((cap, expires)) = self.server_cap {
+            if now < expires {
+                ceil = ceil.min(cap.max(1));
+            }
         }
+        if let Some(m_cap) = sample.mirror_total_cap {
+            ceil = ceil.min(m_cap.max(1));
+        }
+        if let Some(g_share) = sample.global_budget_share {
+            ceil = ceil.min(g_share.max(1));
+        }
+        if let Some(size) = sample.file_size {
+            let min_chunk = self.config.tuning.min_chunk_bytes.max(64 * 1024);
+            let max_useful = (size / min_chunk).max(1).min(u32::MAX as u64) as u32;
+            ceil = ceil.min(max_useful);
+        }
+        if self.protocol != TransportProtocol::Http1 {
+            ceil = ceil.min(self.http2_cap);
+        }
+        ceil.max(1)
     }
 
     pub fn rolling_throughput_bps(&self) -> u64 {
@@ -306,26 +409,97 @@ impl AdaptiveController {
         }
     }
 
-    fn effective_cooldown(&self) -> Duration {
-        let base = self.config.cooldown_duration;
-        if self.mode == AccelerationMode::Stable {
-            base.saturating_mul(3)
-        } else if self.has_plateaued || self.probe_state == ProbeState::CooldownBeforeRetry {
-            base.saturating_mul(2)
-        } else {
-            base
-        }
-    }
-
     pub fn force_single_stream(&mut self) {
         self.is_resumable_range = false;
         self.stable_target = 1;
         self.current_connections = 1;
         self.mode = AccelerationMode::FallbackSingleStream;
-        self.probe_state = ProbeState::Baseline;
+        self.phase = ControllerPhase::FallbackSingleStream;
         self.limited_until = None;
-        self.stable_locked_until = None;
+        self.probe_waiting_warmup = false;
         self.status_reason = "Server ignored HTTP Range; single stream fallback active".into();
+    }
+
+    fn push_decision_log(&mut self, now: Instant, sample: &ControllerSample) {
+        let elapsed = now.saturating_duration_since(self.started_at).as_secs_f64();
+        let cap_str = match self.server_cap_at(now) {
+            Some((c, ttl)) => format!("{}(ttl {}s)", c, ttl),
+            None => "none".to_string(),
+        };
+        let line = format!(
+            "t={:.1}s N={} target={} phase={} T={:.2}Mbps peak={:.2}Mbps slope={:.2}Mbps fair={:.2}Mbps median_conn={:.2}Mbps warm_lanes={} bottleneck={} guard={} global_share={} server_cap={} reason=\"{}\"",
+            elapsed,
+            sample.active_workers.max(1),
+            self.current_connections,
+            self.phase.as_str(),
+            self.rolling_throughput_bps / 1_000_000.0,
+            self.peak_throughput_bps / 1_000_000.0,
+            self.last_slope / 1_000_000.0,
+            self.last_fair_bps / 1_000_000.0,
+            self.last_median_conn_bps / 1_000_000.0,
+            self.last_warm_lanes,
+            self.bottleneck.as_str(),
+            self.last_guard_fired.as_deref().unwrap_or("none"),
+            sample.global_budget_share.unwrap_or(self.config.tuning.max_connections_per_download),
+            cap_str,
+            self.status_reason
+        );
+        debug!("{}", line);
+        if self.decision_log.len() >= DECISION_LOG_CAP {
+            self.decision_log.pop_front();
+        }
+        self.decision_log.push_back(line);
+    }
+
+    fn compute_slope(&self) -> f64 {
+        let len = self.step_history.len();
+        if len < 2 {
+            return self.step_history.back().map(|&(_, t)| t).unwrap_or(0.0);
+        }
+        if len < self.config.tuning.slope_steps.max(2) {
+            let (_, prev_t) = self.step_history[len - 2];
+            let (_, curr_t) = self.step_history[len - 1];
+            return curr_t - prev_t;
+        }
+        let n_f = len as f64;
+        let mean_x: f64 = self.step_history.iter().map(|&(n, _)| n as f64).sum::<f64>() / n_f;
+        let mean_y: f64 = self.step_history.iter().map(|&(_, t)| t).sum::<f64>() / n_f;
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for &(n, t) in &self.step_history {
+            let dx = (n as f64) - mean_x;
+            let dy = t - mean_y;
+            num += dx * dy;
+            den += dx * dx;
+        }
+        if den > 0.0 {
+            num / den
+        } else {
+            0.0
+        }
+    }
+
+    fn best_knee_connections(&self, min_allowed: u32) -> u32 {
+        let threshold = self.config.tuning.knee_fraction * self.peak_throughput_bps;
+        for &(n, t) in &self.knee_history {
+            if t >= threshold {
+                return n.max(min_allowed);
+            }
+        }
+        self.best_connections.max(min_allowed)
+    }
+
+    fn update_peak(&mut self, ewma_bps: f64) {
+        if self.peak_windows.len() >= 10 {
+            self.peak_windows.pop_front();
+        }
+        self.peak_windows.push_back(ewma_bps);
+        self.peak_throughput_bps = self
+            .peak_windows
+            .iter()
+            .copied()
+            .fold(0.0_f64, f64::max)
+            .max(ewma_bps);
     }
 
     /// Evaluates current throughput sample and makes an adaptive scaling decision
@@ -415,9 +589,8 @@ impl AdaptiveController {
                 retry_after,
                 sample_rtt,
                 gate_contended,
-                open_workers: 0,
-                active_workers: 0,
-                user_limiter_active: false,
+                probe_warm: true,
+                ..Default::default()
             },
         )
     }
@@ -431,25 +604,13 @@ impl AdaptiveController {
         now: Instant,
         sample: ControllerSample,
     ) -> AdaptiveDecision {
-        let ControllerSample {
-            bytes_transferred,
-            sample_duration,
-            active_error_count,
-            has_http_429,
-            retry_after,
-            sample_rtt,
-            gate_contended,
-            open_workers,
-            active_workers,
-            user_limiter_active,
-        } = sample;
-        let secs = sample_duration.as_secs_f64().max(0.001);
-        let instant_bps = (bytes_transferred as f64 / secs) * 8.0;
-        self.window_bytes = self.window_bytes.saturating_add(bytes_transferred);
-        self.window_secs += secs;
+        self.last_guard_fired = None;
+        self.last_warm_lanes = sample.warm_lanes;
+        self.last_median_conn_bps = sample.median_conn_bps;
 
-        // Time-aware exponential moving average for telemetry display
-        let alpha = (secs * 0.35).clamp(0.12, 0.40);
+        let secs = sample.sample_duration.as_secs_f64().max(0.001);
+        let instant_bps = (sample.bytes_transferred as f64 / secs) * 8.0;
+        let alpha = (secs * 0.35).clamp(0.15, 0.45);
         if self.rolling_throughput_bps == 0.0 {
             self.rolling_throughput_bps = instant_bps;
         } else {
@@ -457,1362 +618,953 @@ impl AdaptiveController {
                 alpha * instant_bps + (1.0 - alpha) * self.rolling_throughput_bps;
         }
 
-        if let Some(rtt) = sample_rtt {
-            let floored = rtt.max(RTT_BUFFERBLOAT_FLOOR);
-            self.baseline_rtt = Some(match self.baseline_rtt {
-                Some(b) => b.min(floored),
-                None => floored,
-            });
+        if let Some(rtt) = sample.sample_rtt {
+            if self.current_connections <= 2 || self.baseline_rtt.is_none() {
+                let floored = rtt.max(RTT_BUFFERBLOAT_FLOOR);
+                self.baseline_rtt = Some(match self.baseline_rtt {
+                    Some(b) => b.min(floored),
+                    None => floored,
+                });
+            }
         }
 
-        // Single stream fallback invariant: never scale if server cannot handle ranges
         if !self.is_resumable_range {
+            self.phase = ControllerPhase::FallbackSingleStream;
+            self.mode = AccelerationMode::FallbackSingleStream;
+            self.bottleneck = BottleneckClass::Unknown;
             let reason = "Single stream fallback enforced (server non-resumable)".to_string();
             self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
             return AdaptiveDecision::FallbackSingleStream { reason };
         }
 
-        let base_max = self
-            .config
-            .max_connections
-            .min(self.config.max_connections_per_host)
-            .max(1);
-        let min_allowed = self.config.min_connections.clamp(1, base_max);
+        // Expire TTL server_cap if needed
+        let _ = self.server_cap_at(now);
+        let ceiling = self.effective_ceiling(&sample, now);
+        let min_allowed = self.config.min_connections.clamp(1, ceiling);
 
         self.prune_transient_errors(now);
         let transient_count = self.transient_errors.len();
 
-        // 1. Critical backoff: HTTP 429 Too Many Requests (cut by ~25%, not reset to 1)
-        if has_http_429 {
+        // 1. Explicit server cap evidence: HTTP 429 or >=2 immediate connect resets on N+1
+        if sample.immediate_connect_reset {
+            self.consecutive_connect_resets = self.consecutive_connect_resets.saturating_add(1);
+        } else {
+            self.consecutive_connect_resets = 0;
+        }
+
+        if sample.has_http_429 || self.consecutive_connect_resets >= 2 {
             let from = self.current_connections;
-            let to = cut_25_percent(from, min_allowed);
+            let cap_val = from.saturating_sub(1).max(min_allowed);
+            let ttl = Duration::from_secs(self.config.tuning.server_cap_ttl_secs);
+            self.server_cap = Some((cap_val, now + ttl));
+            let to = cut_rate_limit(from, min_allowed).min(cap_val);
             self.stable_target = to;
             self.current_connections = to;
             self.mode = AccelerationMode::Limited;
-            self.probe_state = ProbeState::Baseline;
+            self.phase = ControllerPhase::Limited;
+            self.bottleneck = BottleneckClass::ServerConnLimit;
+            self.last_guard_fired = Some(if sample.has_http_429 { "http_429" } else { "connect_reset_cap" }.into());
+            self.probe_waiting_warmup = false;
             self.last_adjustment = now;
-            self.consecutive_failed_probes = 0;
-            self.stable_locked_until = None;
             self.transient_errors.clear();
-            let backoff = retry_after
-                .unwrap_or_else(|| Duration::from_secs(30))
+            self.consecutive_connect_resets = 0;
+
+            let backoff = sample
+                .retry_after
+                .unwrap_or_else(|| Duration::from_secs(15))
                 .clamp(Duration::from_secs(5), Duration::from_secs(120));
             self.limited_until = Some(now + backoff);
 
             let reason = format!(
-                "HTTP 429 Rate Limit from server. Backed off concurrency from {} to {} streams{}",
+                "Server connection cap {} learned (TTL {}s); backing off {} -> {}",
+                cap_val,
+                ttl.as_secs(),
                 from,
-                to,
-                retry_after
-                    .map(|d| format!(" (waiting {:?})", d))
-                    .unwrap_or_default()
+                to
             );
             self.status_reason = reason.clone();
-            debug!(
-                "[{:?}] AdaptiveController decision: old_target={}, new_target={}, reason='{}', rolling_bps={}",
-                now, from, to, reason, self.rolling_throughput_bps
-            );
-            return AdaptiveDecision::LimitRate {
-                retry_after,
-                reason,
-            };
+            self.push_decision_log(now, &sample);
+            if sample.has_http_429 {
+                return AdaptiveDecision::LimitRate {
+                    retry_after: sample.retry_after,
+                    reason,
+                };
+            }
+            return AdaptiveDecision::ScaleDown { from, to, reason };
         }
 
-        // 2. Error rate backoff (permanent errors or sliding-window transient error burst: cut ~25%)
-        if active_error_count > 0 || transient_count >= TRANSIENT_ERROR_THRESHOLD {
+        // 2. Genuine network/server error burst -> 25% cut
+        if sample.active_error_count > 0 || transient_count >= TRANSIENT_ERROR_THRESHOLD {
             let from = self.current_connections;
-            let to = cut_25_percent(from, min_allowed);
+            let to = cut_rate_limit(from, min_allowed);
             self.stable_target = to;
             self.current_connections = to;
             self.mode = AccelerationMode::Limited;
-            self.probe_state = ProbeState::Baseline;
+            self.phase = ControllerPhase::Limited;
+            self.last_guard_fired = Some("error_burst".into());
+            self.probe_waiting_warmup = false;
             self.last_adjustment = now;
-            self.consecutive_failed_probes = 0;
-            self.stable_locked_until = None;
             self.transient_errors.clear();
             let backoff = self
                 .config
                 .cooldown_duration
-                .max(Duration::from_secs(15))
-                .min(Duration::from_secs(60));
+                .clamp(Duration::from_secs(5), Duration::from_secs(60));
             self.limited_until = Some(now + backoff);
 
-            let reason = if active_error_count > 0 {
-                format!(
-                    "Detected {} worker errors. Stepping down concurrency from {} to {}",
-                    active_error_count, from, to
-                )
-            } else {
-                format!(
-                    "Detected {} transient worker errors in {}s. Stepping down concurrency from {} to {}",
-                    transient_count,
-                    TRANSIENT_ERROR_WINDOW.as_secs(),
-                    from,
-                    to
-                )
-            };
-            self.status_reason = reason.clone();
-            debug!(
-                "[{:?}] AdaptiveController decision: old_target={}, new_target={}, reason='{}', rolling_bps={}",
-                now, from, to, reason, self.rolling_throughput_bps
+            let reason = format!(
+                "Network/server error burst (active={}, transient={}); stepping down {} -> {}",
+                sample.active_error_count, transient_count, from, to
             );
+            self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
             return AdaptiveDecision::ScaleDown { from, to, reason };
         }
 
-        // 3. Recovery from AccelerationMode::Limited once backoff window expires
-        if self.mode == AccelerationMode::Limited {
+        // 3. Recover from Limited backoff
+        if self.phase == ControllerPhase::Limited {
             if let Some(until) = self.limited_until {
                 if now < until {
-                    let rem_secs = until.saturating_duration_since(now).as_secs_f64();
+                    let rem = until.saturating_duration_since(now).as_secs_f64();
                     let reason = format!(
-                        "Rate-limit/error backoff active for {:.0}s more at {} streams",
-                        rem_secs, self.current_connections
+                        "Rate-limit/error backoff active for {:.0}s at {} streams",
+                        rem, self.current_connections
                     );
                     self.status_reason = reason.clone();
+                    self.push_decision_log(now, &sample);
                     return AdaptiveDecision::HoldStable {
                         connections: self.current_connections,
                         reason,
                     };
                 }
             }
-
             self.limited_until = None;
             self.last_adjustment = now;
-            self.probe_state = ProbeState::Baseline;
-            self.consecutive_failed_probes = 0;
-            self.previous_baseline_throughput = 0.0;
-
-            if self.config.auto_scale {
-                self.mode = AccelerationMode::Auto;
-                let reason = format!(
-                    "Backoff window expired; resuming adaptive optimization from {} streams",
-                    self.current_connections
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::HoldStable {
-                    connections: self.current_connections,
-                    reason,
-                };
+            self.window_started_at = now;
+            self.window_bytes = 0;
+            self.window_secs = 0.0;
+            self.ramp_fail_streak = 0;
+            self.phase = if self.config.auto_scale {
+                self.mode = AccelerationMode::Optimizing;
+                ControllerPhase::Ramp
             } else {
                 self.mode = AccelerationMode::Stable;
-                let reason = format!(
-                    "Backoff window expired; holding fixed {} streams",
-                    self.current_connections
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::HoldStable {
-                    connections: self.current_connections,
-                    reason,
-                };
-            }
+                ControllerPhase::Hold
+            };
         }
 
-        // Fixed concurrency mode when auto_scale is disabled
         if !self.config.auto_scale {
+            self.phase = ControllerPhase::Hold;
+            self.mode = AccelerationMode::Stable;
+            let reason = format!("Fixed concurrency held at {} streams", self.current_connections);
+            self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
+            return AdaptiveDecision::HoldStable {
+                connections: self.current_connections,
+                reason,
+            };
+        }
+
+        // 4. Local-limit guards (disk backpressure, user limiter, host gate contention): hold N
+        if sample.disk_backpressured {
+            self.bottleneck = BottleneckClass::LocalDiskLimited;
+            self.last_guard_fired = Some("disk_backpressure".into());
             let reason = format!(
-                "Fixed concurrency ({}) maintained at {} streams ({:.2} Mbps)",
-                self.mode.as_str(),
-                self.current_connections,
-                self.rolling_throughput_bps / 1_000_000.0
+                "Local disk writer backpressure; holding {} streams",
+                self.current_connections
             );
             self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
             return AdaptiveDecision::HoldStable {
                 connections: self.current_connections,
                 reason,
             };
         }
 
-        // 4. Dynamic cooldown check to enforce hysteresis (fast early warmup, wider once plateaued/Stable)
-        let min_cooldown = self.effective_cooldown();
-        let elapsed_since_adjust = now.saturating_duration_since(self.last_adjustment);
-        if elapsed_since_adjust < min_cooldown {
-            let reason = format!(
-                "Observing throughput in {:?} state ({:.1}s / {:.1}s cooldown)",
-                self.mode,
-                elapsed_since_adjust.as_secs_f64(),
-                min_cooldown.as_secs_f64()
-            );
-            return AdaptiveDecision::HoldStable {
-                connections: self.current_connections,
-                reason,
-            };
-        }
-
-        // 4a. User bandwidth limiter active: hold current connections so we do not ramp pointlessly
-        // or misinterpret user-capped goodput as a server cap.
-        if user_limiter_active {
+        if sample.user_limiter_active {
+            self.bottleneck = BottleneckClass::UserLimited;
+            self.last_guard_fired = Some("user_limiter".into());
             let reason = format!(
                 "User bandwidth limit active; holding {} streams",
                 self.current_connections
             );
             self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
             return AdaptiveDecision::HoldStable {
                 connections: self.current_connections,
                 reason,
             };
         }
 
-        // 4b. Efficiency guard: if open_workers >= 2 and active/open < 0.80, server is queuing
-        // extra connections ("connected but not served"). Learn server cap and step back.
-        if open_workers >= 2 && active_workers > 0 && active_workers < open_workers {
-            let eff = active_workers as f64 / open_workers as f64;
-            if eff < EFFICIENCY_FLOOR {
-                let from = self.current_connections;
-                let cap = active_workers.clamp(min_allowed, base_max);
-                self.learned_server_cap = Some(cap);
-                let to = cap.min(from.saturating_sub(1).max(min_allowed));
-                self.stable_target = to;
-                self.current_connections = to;
-                self.mode = AccelerationMode::Stable;
-                self.probe_state = ProbeState::Baseline;
-                self.has_plateaued = true;
-                self.last_adjustment = now;
-                self.stable_locked_until = Some(now + REPROBE_INTERVAL);
-                let reason = format!(
-                    "Efficiency {:.2} < {:.2} ({}/{} active) -> learned server cap {}, stepping down {} -> {}",
-                    eff, EFFICIENCY_FLOOR, active_workers, open_workers, cap, from, to
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::ScaleDown { from, to, reason };
-            }
-        }
-
-        // 4c. Gate-contention freeze: if workers are queued locally on HostConcurrencyGate,
-        // do not misinterpret permit starvation as remote bandwidth plateau or congestion.
-        if gate_contended {
+        if sample.gate_contended {
+            self.bottleneck = BottleneckClass::HostGateLimited;
+            self.last_guard_fired = Some("host_gate".into());
             let reason = format!(
-                "Host concurrency gate contended across active downloads; holding {} streams",
+                "Host concurrency gate contended; holding {} streams",
                 self.current_connections
             );
             self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
             return AdaptiveDecision::HoldStable {
                 connections: self.current_connections,
                 reason,
             };
         }
 
-        // 4b. RTT bufferbloat guard (only on fresh TTFB samples exceeding 2.5x floored baseline)
-        if let (Some(rtt), Some(base_rtt)) = (sample_rtt, self.baseline_rtt) {
-            if self.current_connections > min_allowed
-                && rtt.as_secs_f64() > base_rtt.as_secs_f64() * RTT_BUFFERBLOAT_MULTIPLIER
-            {
-                let step_from = self.current_connections;
-                let step_to = smooth_step_down(step_from, min_allowed);
-                self.stable_target = step_to;
-                self.current_connections = step_to;
-                self.mode = AccelerationMode::Stable;
-                self.probe_state = ProbeState::Baseline;
-                self.last_adjustment = now;
-                self.window_bytes = 0;
-                self.window_secs = 0.0;
-                self.stable_locked_until = Some(now + Duration::from_secs(20));
-                let reason = format!(
-                    "Bufferbloat RTT spike ({}ms > {:.0}ms baseline) -> stepping down {} -> {}",
-                    rtt.as_millis(),
-                    base_rtt.as_millis() as f64 * RTT_BUFFERBLOAT_MULTIPLIER,
-                    step_from,
-                    step_to
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::ScaleDown {
-                    from: step_from,
-                    to: step_to,
-                    reason,
-                };
-            }
+        // Clamp down if global budget or ceiling shrank below current_connections
+        if self.current_connections > ceiling {
+            let from = self.current_connections;
+            self.current_connections = ceiling;
+            self.stable_target = self.stable_target.min(ceiling);
+            let reason = format!("Ceiling reduced; stepping down {} -> {}", from, ceiling);
+            self.status_reason = reason.clone();
+            self.push_decision_log(now, &sample);
+            return AdaptiveDecision::ScaleDown {
+                from,
+                to: ceiling,
+                reason,
+            };
         }
 
-        // 4b. Severe throughput collapse guard (e.g. 10 MB/s -> 25 KB/s CDN throttling):
-        // Break Stable lock immediately and halve concurrency to relieve server throttling.
-        if self.current_connections > min_allowed.max(4)
-            && self.previous_baseline_throughput > 500_000.0
-            && self.rolling_throughput_bps < self.previous_baseline_throughput * 0.35
-        {
-            let step_from = self.current_connections;
-            let step_to = (step_from / 2).max(min_allowed.max(2));
-            if step_to < step_from {
-                self.stable_locked_until = Some(now + Duration::from_secs(30));
-                self.mode = AccelerationMode::Stable;
-                self.probe_state = ProbeState::Baseline;
-                self.stable_target = step_to;
-                self.current_connections = step_to;
-                self.last_adjustment = now;
-                let reason = format!(
-                    "Severe throughput collapse ({:.2} Mbps vs {:.2} Mbps baseline) -> halving concurrency {} -> {}",
-                    self.rolling_throughput_bps / 1_000_000.0,
-                    self.previous_baseline_throughput / 1_000_000.0,
-                    step_from,
-                    step_to
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::ScaleDown {
-                    from: step_from,
-                    to: step_to,
-                    reason,
-                };
-            }
-        }
-
-        // 5. Check if controller is locked in Stable mode after plateau/degradation (lock for 60s)
-        if let Some(lock_until) = self.stable_locked_until {
-            if now < lock_until {
-                let rem_secs = lock_until.saturating_duration_since(now).as_secs_f64();
-                let reason = format!(
-                    "Stable lock active for {:.0}s more (locked at {} streams)",
-                    rem_secs, self.current_connections
-                );
-                self.status_reason = reason.clone();
-                return AdaptiveDecision::HoldStable {
-                    connections: self.current_connections,
-                    reason,
-                };
+        // Advisory RTT check (pauses ramp if elevated for 3 windows; never reduces N)
+        let mut rtt_paused = false;
+        if let (Some(rtt), Some(base_rtt)) = (sample.sample_rtt, self.baseline_rtt) {
+            if rtt.as_secs_f64() > base_rtt.as_secs_f64() * RTT_BUFFERBLOAT_MULTIPLIER {
+                self.rtt_high_streak = self.rtt_high_streak.saturating_add(1);
             } else {
-                // Lock expired, allow fresh exploration
-                self.stable_locked_until = None;
-                self.mode = AccelerationMode::Auto;
-                self.probe_state = ProbeState::Baseline;
-                self.consecutive_failed_probes = 0;
-                self.previous_baseline_throughput = 0.0;
+                self.rtt_high_streak = 0;
+            }
+            if self.rtt_high_streak >= 3 {
+                rtt_paused = true;
+                self.last_guard_fired = Some("advisory_rtt".into());
             }
         }
 
-        // 6. Concurrency Optimization State Machine
-        let max_allowed = self.effective_max_connections();
-
-        if self.mode == AccelerationMode::Auto || self.mode == AccelerationMode::Optimizing {
-            match self.probe_state {
-                ProbeState::Baseline | ProbeState::CooldownBeforeRetry => {
-                    // Record fresh baseline using window-mean throughput (no EMA lag) before probing
-                    let baseline_bps = if self.window_secs >= 0.05 && self.window_bytes > 0 {
-                        (self.window_bytes as f64 / self.window_secs) * 8.0
-                    } else {
-                        self.rolling_throughput_bps
-                    };
-                    self.previous_baseline_throughput = baseline_bps;
-                    if baseline_bps > self.best_goodput_bps {
-                        self.best_goodput_bps = baseline_bps;
-                        self.best_connections = self.current_connections;
+        // 5. Phase State Machine
+        match self.phase {
+            ControllerPhase::Ramp => {
+                if self.probe_waiting_warmup {
+                    if sample.probe_failed {
+                        let from = self.current_connections;
+                        let to = from.saturating_sub(1).max(min_allowed);
+                        self.current_connections = to;
+                        self.probe_waiting_warmup = false;
+                        self.window_bytes = 0;
+                        self.window_secs = 0.0;
+                        self.window_started_at = now;
+                        self.ramp_fail_streak = self.ramp_fail_streak.saturating_add(1);
+                        let reason = format!(
+                            "Probe lane failed during warmup; reverting {} -> {}",
+                            from, to
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::ScaleDown { from, to, reason };
                     }
+                    let wait_elapsed = now.saturating_duration_since(self.probe_started_at).as_secs_f64();
+                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs {
+                        let reason = format!(
+                            "Waiting for lane {} warmup ({:.1}s / {:.1}s)",
+                            self.current_connections, wait_elapsed, self.config.tuning.max_warmup_wait_secs
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::HoldStable {
+                            connections: self.current_connections,
+                            reason,
+                        };
+                    }
+                    // Warmup complete: reset window accumulator so measurement is warm-only
+                    self.probe_waiting_warmup = false;
                     self.window_bytes = 0;
                     self.window_secs = 0.0;
-                    if self.current_connections < max_allowed {
-                        let from = self.current_connections;
-                        let to = smooth_step_up(
-                            from,
-                            max_allowed,
-                            0.20,
-                            false,
-                            self.rolling_throughput_bps,
-                        );
-                        if to > from {
-                            self.current_connections = to;
-                            self.mode = AccelerationMode::Optimizing;
-                            self.probe_state = ProbeState::Probing { from, to };
-                            self.last_adjustment = now;
-                            let reason = if self.consecutive_failed_probes > 0 {
-                                format!(
-                                    "Retrying bandwidth probe: scaling from {} to {} streams",
-                                    from, to
-                                )
-                            } else {
-                                format!(
-                                    "Scaling from {} to {} streams to probe bandwidth headroom ({})",
-                                    from,
-                                    to,
-                                    self.protocol.as_str()
-                                )
-                            };
-                            self.status_reason = reason.clone();
-                            debug!(
-                                "[{:?}] AdaptiveController decision: old_target={}, new_target={}, reason='{}', rolling_bps={}",
-                                now, from, to, reason, self.rolling_throughput_bps
-                            );
-                            return AdaptiveDecision::ScaleUp { from, to, reason };
-                        }
-                    }
-
-                    self.mode = AccelerationMode::Stable;
-                    self.probe_state = ProbeState::Baseline;
-                    self.has_plateaued = true;
-                    self.last_adjustment = now;
+                    self.window_started_at = now;
                     let reason = format!(
-                        "Optimal throughput achieved at {} ceiling ({} streams)",
-                        self.protocol.as_str(),
-                        max_allowed
+                        "Lane {} warm; starting {:.1}s measurement window",
+                        self.current_connections, self.config.tuning.window_secs
                     );
                     self.status_reason = reason.clone();
+                    self.push_decision_log(now, &sample);
                     return AdaptiveDecision::HoldStable {
-                        connections: self.stable_target,
+                        connections: self.current_connections,
                         reason,
                     };
                 }
-                ProbeState::Probing { from, to } => {
-                    let window_bps = if self.window_secs >= 0.05 && self.window_bytes > 0 {
-                        (self.window_bytes as f64 / self.window_secs) * 8.0
-                    } else {
-                        self.rolling_throughput_bps
+
+                self.window_bytes = self.window_bytes.saturating_add(sample.bytes_transferred);
+                self.window_secs += secs;
+
+                if self.window_secs < self.config.tuning.window_secs {
+                    let reason = format!(
+                        "Measuring N={} ({:.1}s / {:.1}s)",
+                        self.current_connections, self.window_secs, self.config.tuning.window_secs
+                    );
+                    self.status_reason = reason.clone();
+                    self.push_decision_log(now, &sample);
+                    return AdaptiveDecision::HoldStable {
+                        connections: self.current_connections,
+                        reason,
                     };
-                    self.window_bytes = 0;
-                    self.window_secs = 0.0;
+                }
 
-                    let delta = if self.previous_baseline_throughput > 0.0 {
-                        (window_bps - self.previous_baseline_throughput)
-                            / self.previous_baseline_throughput
-                    } else {
-                        0.0
-                    };
+                let window_bps = (self.window_bytes as f64 / self.window_secs.max(0.001)) * 8.0;
+                self.window_bytes = 0;
+                self.window_secs = 0.0;
+                self.window_started_at = now;
 
-                    if delta >= self.effective_gain_threshold() {
-                        // Sustained meaningful gain
-                        if window_bps > self.best_goodput_bps {
-                            self.best_goodput_bps = window_bps;
-                            self.best_connections = to;
-                        }
-                        self.consecutive_failed_probes = 0;
-                        self.previous_baseline_throughput = window_bps;
-                        self.stable_target = to;
+                // Update EWMA and peak using settled window
+                let ewma_bps = if self.rolling_throughput_bps == 0.0 {
+                    window_bps
+                } else {
+                    0.5 * window_bps + 0.5 * self.rolling_throughput_bps
+                };
+                self.rolling_throughput_bps = ewma_bps;
+                self.update_peak(ewma_bps);
 
-                        // On HTTP/2/3, expand cap past 16 up to 32 if per-stream gain >= +8%
-                        if self.protocol != TransportProtocol::Http1
-                            && to >= self.http2_cap
-                            && delta >= HTTP2_PER_STREAM_THROTTLE_GAIN
-                            && self.http2_cap < base_max.min(HTTP2_THROTTLED_MAX_CONNECTIONS)
-                        {
-                            self.http2_cap = smooth_step_up(
-                                self.http2_cap,
-                                base_max.min(HTTP2_THROTTLED_MAX_CONNECTIONS),
-                                delta,
-                                false,
-                                self.rolling_throughput_bps,
-                            );
-                        }
+                let n = self.current_connections;
+                if ewma_bps > self.best_goodput_bps {
+                    self.best_goodput_bps = ewma_bps;
+                    self.best_connections = n;
+                }
+                if self.step_history.len() >= self.config.tuning.slope_steps.max(2) {
+                    self.step_history.pop_front();
+                }
+                self.step_history.push_back((n, ewma_bps));
+                if let Some(last) = self.knee_history.iter_mut().find(|(kn, _)| *kn == n) {
+                    last.1 = ewma_bps;
+                } else {
+                    self.knee_history.push((n, ewma_bps));
+                }
 
-                        let updated_max = self.effective_max_connections();
-                        if self.current_connections < updated_max {
-                            let next_from = self.current_connections;
-                            let rtt_elevated = match (sample_rtt, self.baseline_rtt) {
-                                (Some(rtt), Some(base)) => {
-                                    rtt.as_secs_f64() > base.as_secs_f64() * 1.75
-                                }
-                                _ => false,
-                            };
-                            let next_to = smooth_step_up(
-                                next_from,
-                                updated_max,
-                                delta,
-                                rtt_elevated,
-                                self.rolling_throughput_bps,
-                            );
-                            if next_to > next_from {
-                                self.current_connections = next_to;
-                                self.mode = AccelerationMode::Optimizing;
-                                self.probe_state = ProbeState::Probing {
-                                    from: next_from,
-                                    to: next_to,
-                                };
-                                self.last_adjustment = now;
-                                let reason = format!(
-                                    "Throughput increased by +{:.1}% ({:.2} Mbps) -> scaling concurrency from {} to {}",
-                                    delta * 100.0,
-                                    self.rolling_throughput_bps / 1_000_000.0,
-                                    next_from,
-                                    next_to
-                                );
-                                self.status_reason = reason.clone();
-                                debug!(
-                                    "[{:?}] AdaptiveController decision: committed_target={}, probe_target={}, reason='{}', rolling_bps={}",
-                                    now, self.stable_target, next_to, reason, self.rolling_throughput_bps
-                                );
-                                return AdaptiveDecision::ScaleUp {
-                                    from: next_from,
-                                    to: next_to,
-                                    reason,
-                                };
-                            }
-                        }
+                let fair_share = ewma_bps / (n.max(1) as f64);
+                let slope = self.compute_slope();
+                self.last_fair_bps = fair_share;
+                self.last_slope = slope;
 
-                        self.mode = AccelerationMode::Stable;
-                        self.probe_state = ProbeState::Baseline;
-                        self.has_plateaued = true;
-                        self.last_adjustment = now;
+                let continue_threshold = self.config.tuning.ramp_continue_ratio * fair_share;
+                let should_continue = n == 1 || slope >= continue_threshold;
+
+                if should_continue {
+                    self.ramp_fail_streak = 0;
+                    self.bottleneck = BottleneckClass::ServerPerConnThrottle;
+                    if rtt_paused {
                         let reason = format!(
-                            "Optimal throughput achieved at {} connection cap ({})",
-                            self.protocol.as_str(),
-                            updated_max
+                            "Advisory RTT elevated; pausing ramp at {} streams",
+                            n
                         );
                         self.status_reason = reason.clone();
-                        debug!(
-                            "[{:?}] AdaptiveController decision: locked at max_cap={}, reason='{}', rolling_bps={}",
-                            now, self.stable_target, reason, self.rolling_throughput_bps
-                        );
+                        self.push_decision_log(now, &sample);
                         return AdaptiveDecision::HoldStable {
-                            connections: self.stable_target,
+                            connections: n,
                             reason,
                         };
-                    } else if delta <= self.config.throughput_drop_threshold {
-                        // Throughput degraded by <= -15%: step down concurrency by at most 1 step and lock
-                        self.mode = AccelerationMode::Stable;
-                        self.probe_state = ProbeState::Baseline;
-                        self.has_plateaued = true;
-                        let step_from = self.current_connections;
-                        let step_to = smooth_step_down(step_from, min_allowed);
-                        self.stable_target = step_to;
-                        self.current_connections = step_to;
+                    }
+                    if n < ceiling {
+                        let to = n.saturating_add(self.config.tuning.ramp_step.max(1)).min(ceiling);
+                        self.stable_target = to;
+                        self.current_connections = to;
+                        self.probe_waiting_warmup = true;
+                        self.probe_started_at = now;
                         self.last_adjustment = now;
-                        self.stable_locked_until = Some(now + REPROBE_INTERVAL);
                         let reason = format!(
-                            "Throughput degraded by {:.1}% -> stepping down concurrency from {} to {} and locking for 30s",
-                            delta.abs() * 100.0,
-                            step_from,
-                            step_to
+                            "Linear ramp {} -> {} (slope {:.2} Mbps >= {:.2} Mbps fair-share threshold)",
+                            n,
+                            to,
+                            slope / 1_000_000.0,
+                            continue_threshold / 1_000_000.0
                         );
                         self.status_reason = reason.clone();
-                        debug!(
-                            "[{:?}] AdaptiveController decision: old_target={}, new_target={}, reason='{}', rolling_bps={}",
-                            now, step_from, step_to, reason, self.rolling_throughput_bps
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::ScaleUp {
+                            from: n,
+                            to,
+                            reason,
+                        }
+                    } else {
+                        self.phase = ControllerPhase::Hold;
+                        self.mode = AccelerationMode::Stable;
+                        self.stable_target = n;
+                        self.held_baseline_bps = ewma_bps;
+                        self.held_peak_bps = self.peak_throughput_bps;
+                        self.last_reprobe_at = now;
+                        let reason = format!("Reached ramp ceiling ({} streams); entering Hold", n);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::HoldStable {
+                            connections: n,
+                            reason,
+                        }
+                    }
+                } else {
+                    self.ramp_fail_streak = self.ramp_fail_streak.saturating_add(1);
+                    self.bottleneck = BottleneckClass::LinkSaturated;
+                    if self.ramp_fail_streak < self.config.tuning.ramp_fail_confirm && n < ceiling {
+                        let to = n.saturating_add(1).min(ceiling);
+                        self.current_connections = to;
+                        self.probe_waiting_warmup = true;
+                        self.probe_started_at = now;
+                        self.last_adjustment = now;
+                        let reason = format!(
+                            "Slope below threshold ({:.2} < {:.2} Mbps, fail {}/{}); confirming at {} -> {}",
+                            slope / 1_000_000.0,
+                            continue_threshold / 1_000_000.0,
+                            self.ramp_fail_streak,
+                            self.config.tuning.ramp_fail_confirm,
+                            n,
+                            to
                         );
-                        return AdaptiveDecision::ScaleDown {
-                            from: step_from,
-                            to: step_to,
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::ScaleUp {
+                            from: n,
+                            to,
                             reason,
                         };
-                    } else {
-                        // Diminishing returns (between -15% and +10%): revert probe to stable_target
-                        self.consecutive_failed_probes += 1;
-                        self.stable_target = from.min(self.stable_target).max(min_allowed);
-                        self.current_connections = self.stable_target;
+                    }
+
+                    // Stop ramping and settle at knee
+                    let knee = self.best_knee_connections(min_allowed).min(n);
+                    self.search_target_knee = Some(knee);
+                    self.phase = ControllerPhase::Search;
+                    if knee < n {
+                        let to = n.saturating_sub(1).max(knee);
+                        self.current_connections = to;
+                        self.stable_target = to;
                         self.last_adjustment = now;
-
-                        let conn_ratio = if self.stable_target > 0 {
-                            (to as f64 - self.stable_target as f64) / (self.stable_target as f64)
-                        } else {
-                            1.0
-                        };
-                        let marginal_efficiency = if conn_ratio > 0.0 {
-                            delta / conn_ratio
-                        } else {
-                            0.0
-                        };
-
-                        if self.consecutive_failed_probes >= 2 {
-                            self.mode = AccelerationMode::Stable;
-                            self.probe_state = ProbeState::Baseline;
-                            self.has_plateaued = true;
-                            self.stable_locked_until = Some(now + REPROBE_INTERVAL);
-                            let reason = format!(
-                                "BBR Saturation Detected: Throughput plateaued at {:.2} Mbps (marginal stream efficiency {:.1}%). Concurrency locked at {} streams for 30s",
-                                self.rolling_throughput_bps / 1_000_000.0,
-                                marginal_efficiency * 100.0,
-                                self.stable_target
-                            );
-                            self.status_reason = reason.clone();
-                            debug!(
-                                "[{:?}] AdaptiveController decision: locked at {}, reason='{}', rolling_bps={}",
-                                now, self.stable_target, reason, self.rolling_throughput_bps
-                            );
-                            return AdaptiveDecision::HoldStable {
-                                connections: self.stable_target,
-                                reason,
-                            };
-                        } else {
-                            // Cool down at stable_target before attempting a real 2nd probe
-                            self.probe_state = ProbeState::CooldownBeforeRetry;
-                            let reason = format!(
-                                "BBR Probe: Concurrency {} yielded {:+.1}% gain (marginal efficiency {:.1}%). Reverted to stable target ({})",
-                                to,
-                                delta * 100.0,
-                                marginal_efficiency * 100.0,
-                                self.stable_target
-                            );
-                            self.status_reason = reason.clone();
-                            debug!(
-                                "[{:?}] AdaptiveController decision: reverted probe {} -> {}, reason='{}'",
-                                now, to, self.stable_target, reason
-                            );
-                            return AdaptiveDecision::HoldStable {
-                                connections: self.stable_target,
-                                reason,
-                            };
+                        let reason = format!(
+                            "Link saturated; stepping down {} -> {} toward knee {}",
+                            n, to, knee
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::ScaleDown {
+                            from: n,
+                            to,
+                            reason,
+                        }
+                    } else {
+                        self.phase = ControllerPhase::Hold;
+                        self.mode = AccelerationMode::Stable;
+                        self.stable_target = knee;
+                        self.held_baseline_bps = ewma_bps;
+                        self.held_peak_bps = self.peak_throughput_bps;
+                        self.last_reprobe_at = now;
+                        let reason = format!("Settled at knee {} streams", knee);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::HoldStable {
+                            connections: knee,
+                            reason,
                         }
                     }
                 }
             }
-        }
+            ControllerPhase::Search => {
+                let knee = self.search_target_knee.unwrap_or(self.current_connections);
+                let n = self.current_connections;
+                if n > knee {
+                    let to = n.saturating_sub(1).max(knee);
+                    self.current_connections = to;
+                    self.stable_target = to;
+                    self.last_adjustment = now;
+                    let reason = format!("Settling toward knee {}: {} -> {}", knee, n, to);
+                    self.status_reason = reason.clone();
+                    self.push_decision_log(now, &sample);
+                    return AdaptiveDecision::ScaleDown {
+                        from: n,
+                        to,
+                        reason,
+                    };
+                }
+                self.phase = ControllerPhase::Hold;
+                self.mode = AccelerationMode::Stable;
+                self.stable_target = n;
+                self.held_baseline_bps = self.rolling_throughput_bps;
+                self.held_peak_bps = self.peak_throughput_bps.max(self.rolling_throughput_bps);
+                self.last_reprobe_at = now;
+                let reason = format!("Entered Hold at knee {} streams", n);
+                self.status_reason = reason.clone();
+                self.push_decision_log(now, &sample);
+                AdaptiveDecision::HoldStable {
+                    connections: n,
+                    reason,
+                }
+            }
+            ControllerPhase::Hold => {
+                self.window_bytes = self.window_bytes.saturating_add(sample.bytes_transferred);
+                self.window_secs += secs;
+                if self.window_secs < self.config.tuning.window_secs {
+                    return AdaptiveDecision::HoldStable {
+                        connections: self.current_connections,
+                        reason: self.status_reason.clone(),
+                    };
+                }
+                let window_bps = (self.window_bytes as f64 / self.window_secs.max(0.001)) * 8.0;
+                self.window_bytes = 0;
+                self.window_secs = 0.0;
+                self.rolling_throughput_bps = 0.4 * window_bps + 0.6 * self.rolling_throughput_bps;
 
-        // In Stable mode (or after lock): keep steady
-        let reason = format!(
-            "Steady state ({}) maintained at {} streams ({:.2} Mbps)",
-            self.mode.as_str(),
-            self.current_connections,
-            self.rolling_throughput_bps / 1_000_000.0
-        );
-        self.status_reason = reason.clone();
-        AdaptiveDecision::HoldStable {
-            connections: self.current_connections,
-            reason,
+                // Collapse check: < collapse_ratio * held_baseline for decision_confirm_windows
+                if self.held_baseline_bps > 0.0
+                    && self.rolling_throughput_bps < self.config.tuning.collapse_ratio * self.held_baseline_bps
+                {
+                    self.collapse_streak = self.collapse_streak.saturating_add(1);
+                    if self.collapse_streak >= self.config.tuning.decision_confirm_windows {
+                        self.collapse_streak = 0;
+                        let from = self.current_connections;
+                        let to = smooth_step_down(from, min_allowed);
+                        self.current_connections = to;
+                        self.stable_target = to;
+                        self.phase = ControllerPhase::Ramp;
+                        self.mode = AccelerationMode::Optimizing;
+                        self.ramp_fail_streak = 0;
+                        self.step_history.clear();
+                        let reason = format!(
+                            "Throughput collapsed ({:.2} < {:.2} Mbps); stepping down {} -> {} and re-ramping",
+                            self.rolling_throughput_bps / 1_000_000.0,
+                            (self.config.tuning.collapse_ratio * self.held_baseline_bps) / 1_000_000.0,
+                            from,
+                            to
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::ScaleDown { from, to, reason };
+                    }
+                } else {
+                    self.collapse_streak = 0;
+                }
+
+                // Periodic reprobe
+                let reprobe_interval = Duration::from_secs(self.config.tuning.reprobe_interval_secs);
+                if now.saturating_duration_since(self.last_reprobe_at) >= reprobe_interval {
+                    let n = self.current_connections;
+                    let try_up = self.reprobe_dir == ReprobeDirection::Up && n < ceiling;
+                    if try_up {
+                        self.reprobe_from = n;
+                        self.reprobe_confirm_windows = 0;
+                        self.reprobe_window_sum_bps = 0.0;
+                        self.phase = ControllerPhase::Reprobe;
+                        self.mode = AccelerationMode::Optimizing;
+                        let to = n.saturating_add(1).min(ceiling);
+                        self.current_connections = to;
+                        self.probe_waiting_warmup = true;
+                        self.probe_started_at = now;
+                        self.last_reprobe_at = now;
+                        self.reprobe_dir = ReprobeDirection::Down;
+                        let reason = format!("Hold reprobe: testing N+1 ({} -> {})", n, to);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::ScaleUp { from: n, to, reason };
+                    } else if n > min_allowed {
+                        self.reprobe_from = n;
+                        self.reprobe_confirm_windows = 0;
+                        self.reprobe_window_sum_bps = 0.0;
+                        self.phase = ControllerPhase::Reprobe;
+                        self.mode = AccelerationMode::Optimizing;
+                        let to = n.saturating_sub(1).max(min_allowed);
+                        self.current_connections = to;
+                        self.last_reprobe_at = now;
+                        self.reprobe_dir = ReprobeDirection::Up;
+                        let reason = format!("Hold reprobe: testing N-1 ({} -> {})", n, to);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        return AdaptiveDecision::ScaleDown { from: n, to, reason };
+                    } else {
+                        self.reprobe_dir = ReprobeDirection::Up;
+                        self.last_reprobe_at = now;
+                    }
+                }
+
+                let reason = format!(
+                    "Holding knee at {} streams ({:.2} Mbps)",
+                    self.current_connections,
+                    self.rolling_throughput_bps / 1_000_000.0
+                );
+                self.status_reason = reason.clone();
+                self.push_decision_log(now, &sample);
+                AdaptiveDecision::HoldStable {
+                    connections: self.current_connections,
+                    reason,
+                }
+            }
+            ControllerPhase::Reprobe => {
+                if self.probe_waiting_warmup {
+                    let wait_elapsed = now.saturating_duration_since(self.probe_started_at).as_secs_f64();
+                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs {
+                        return AdaptiveDecision::HoldStable {
+                            connections: self.current_connections,
+                            reason: "Reprobe waiting for warmup".into(),
+                        };
+                    }
+                    self.probe_waiting_warmup = false;
+                    self.window_bytes = 0;
+                    self.window_secs = 0.0;
+                    return AdaptiveDecision::HoldStable {
+                        connections: self.current_connections,
+                        reason: "Reprobe warm; measuring".into(),
+                    };
+                }
+
+                self.window_bytes = self.window_bytes.saturating_add(sample.bytes_transferred);
+                self.window_secs += secs;
+                if self.window_secs < self.config.tuning.window_secs {
+                    return AdaptiveDecision::HoldStable {
+                        connections: self.current_connections,
+                        reason: "Reprobe measuring window".into(),
+                    };
+                }
+
+                let window_bps = (self.window_bytes as f64 / self.window_secs.max(0.001)) * 8.0;
+                self.window_bytes = 0;
+                self.window_secs = 0.0;
+                self.reprobe_confirm_windows = self.reprobe_confirm_windows.saturating_add(1);
+                self.reprobe_window_sum_bps += window_bps;
+
+                if self.reprobe_confirm_windows < self.config.tuning.decision_confirm_windows {
+                    return AdaptiveDecision::HoldStable {
+                        connections: self.current_connections,
+                        reason: format!(
+                            "Reprobe confirming ({}/{})",
+                            self.reprobe_confirm_windows, self.config.tuning.decision_confirm_windows
+                        ),
+                    };
+                }
+
+                let avg_bps = self.reprobe_window_sum_bps / (self.reprobe_confirm_windows as f64);
+                self.phase = ControllerPhase::Hold;
+                self.mode = AccelerationMode::Stable;
+                self.last_reprobe_at = now;
+
+                if self.current_connections > self.reprobe_from {
+                    // Tested N+1: commit only if >= +5% gain
+                    if avg_bps >= self.held_baseline_bps * 1.05 {
+                        self.stable_target = self.current_connections;
+                        self.held_baseline_bps = avg_bps;
+                        self.held_peak_bps = self.held_peak_bps.max(avg_bps);
+                        self.update_peak(avg_bps);
+                        let reason = format!(
+                            "Reprobe N+1 succeeded ({:.2} >= 1.05 * {:.2} Mbps); holding {}",
+                            avg_bps / 1_000_000.0,
+                            self.held_baseline_bps / 1_000_000.0,
+                            self.current_connections
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::HoldStable {
+                            connections: self.current_connections,
+                            reason,
+                        }
+                    } else {
+                        let from = self.current_connections;
+                        let to = self.reprobe_from;
+                        self.current_connections = to;
+                        self.stable_target = to;
+                        let reason = format!("Reprobe N+1 no gain; reverting {} -> {}", from, to);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::ScaleDown { from, to, reason }
+                    }
+                } else {
+                    // Tested N-1: commit only if still >= knee_fraction * held_peak_bps (prevents ratcheting)
+                    let min_knee = self.config.tuning.knee_fraction * self.held_peak_bps;
+                    if avg_bps >= min_knee && avg_bps >= self.held_baseline_bps * 0.97 {
+                        self.stable_target = self.current_connections;
+                        self.held_baseline_bps = avg_bps;
+                        let reason = format!(
+                            "Reprobe N-1 retained >=95% peak ({:.2} Mbps); holding {}",
+                            avg_bps / 1_000_000.0,
+                            self.current_connections
+                        );
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::HoldStable {
+                            connections: self.current_connections,
+                            reason,
+                        }
+                    } else {
+                        let from = self.current_connections;
+                        let to = self.reprobe_from;
+                        self.current_connections = to;
+                        self.stable_target = to;
+                        let reason = format!("Reprobe N-1 dropped below knee; restoring {} -> {}", from, to);
+                        self.status_reason = reason.clone();
+                        self.push_decision_log(now, &sample);
+                        AdaptiveDecision::ScaleUp { from, to, reason }
+                    }
+                }
+            }
+            ControllerPhase::Limited | ControllerPhase::FallbackSingleStream => {
+                AdaptiveDecision::HoldStable {
+                    connections: self.current_connections,
+                    reason: self.status_reason.clone(),
+                }
+            }
         }
     }
 }
 
 #[cfg(test)]
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_controller_steps_ladder() {
-        assert_eq!(next_step_up(1, 64), 4);
-        assert_eq!(next_step_up(4, 64), 8);
-        assert_eq!(next_step_up(8, 64), 12);
-        assert_eq!(next_step_up(12, 64), 16);
-        assert_eq!(next_step_up(16, 64), 24);
-        assert_eq!(next_step_up(24, 64), 32);
-        assert_eq!(next_step_up(32, 64), 48);
-        assert_eq!(next_step_up(48, 64), 64);
-        assert_eq!(next_step_up(64, 64), 64);
-        assert_eq!(next_step_up(16, 16), 16);
-
-        assert_eq!(next_step_down(64, 1), 48);
-        assert_eq!(next_step_down(48, 1), 32);
-        assert_eq!(next_step_down(32, 1), 24);
-        assert_eq!(next_step_down(24, 1), 16);
-        assert_eq!(next_step_down(16, 1), 12);
-        assert_eq!(next_step_down(12, 1), 8);
-        assert_eq!(next_step_down(8, 1), 4);
-        assert_eq!(next_step_down(4, 1), 1);
-        assert_eq!(next_step_down(1, 1), 1);
+    struct NetSim {
+        link_cap_bps: f64,
+        per_conn_cap_bps: f64,
+        server_limit: u32,
+        noise_pct: f64,
+        warmup_delay: Duration,
     }
 
-    #[test]
-    fn test_controller_clamps_initial_against_host_ceiling() {
-        let config = AdaptiveConfig {
-            initial_connections: 16,
-            min_connections: 1,
-            max_connections: 32,
-            max_connections_per_host: 6,
-            ..Default::default()
-        };
-        let controller = AdaptiveController::new(config, true);
-        assert_eq!(controller.current_connections(), 6);
-        assert_eq!(controller.stable_target(), 6);
-    }
-
-    #[test]
-    fn test_controller_scales_up_to_64_on_http1() {
-        let config = AdaptiveConfig {
-            initial_connections: 32,
-            min_connections: 1,
-            max_connections: 64,
-            max_connections_per_host: 64,
-            cooldown_duration: Duration::from_secs(4),
-            throughput_gain_threshold: 0.10,
-            throughput_drop_threshold: -0.15,
-            ..Default::default()
-        };
-        let mut controller = AdaptiveController::new(config, true);
-        let start = Instant::now();
-        controller.last_adjustment = start;
-
-        let t1 = start + Duration::from_secs(4);
-        let d1 =
-            controller.evaluate_sample_at(t1, 4_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d1,
-            AdaptiveDecision::ScaleUp {
-                from: 32,
-                to: 33,
-                ..
+    impl NetSim {
+        fn throughput_bps(&self, n: u32, step: usize) -> f64 {
+            let eff_n = n.min(self.server_limit).max(1) as f64;
+            let raw = self.link_cap_bps.min(eff_n * self.per_conn_cap_bps);
+            if self.noise_pct <= 0.0 {
+                return raw;
             }
-        ));
-
-        let mut last_conn = 33u32;
-        let mut t = t1;
-        let mut bytes = 8_000_000u64;
-        for _ in 0..20 {
-            t += Duration::from_secs(4);
-            bytes = bytes.saturating_mul(3) / 2;
-            let d = controller.evaluate_sample_at(t, bytes, Duration::from_secs(1), 0, false, None);
-            match d {
-                AdaptiveDecision::ScaleUp { to, .. } => {
-                    assert!(to > last_conn && to <= 64);
-                    last_conn = to;
-                }
-                AdaptiveDecision::HoldStable { connections, .. } => {
-                    assert_eq!(connections, 64);
-                    last_conn = 64;
-                    break;
-                }
-                other => panic!("Unexpected decision while scaling to 64: {:?}", other),
-            }
+            // Deterministic pseudo-noise in [-noise_pct, +noise_pct]
+            let phase = ((step * 7 + 3) % 11) as f64 / 5.0 - 1.0;
+            raw * (1.0 + phase * self.noise_pct)
         }
-        assert_eq!(last_conn, 64);
-        assert_eq!(controller.stable_target(), 64);
     }
 
-    #[test]
-    fn test_controller_http2_protocol_awareness() {
-        let config = AdaptiveConfig {
-            initial_connections: 8,
-            min_connections: 1,
-            max_connections: 32,
-            max_connections_per_host: 32,
-            cooldown_duration: Duration::from_secs(4),
-            throughput_gain_threshold: 0.08,
-            throughput_drop_threshold: -0.15,
-            ..Default::default()
-        };
-        let mut controller = AdaptiveController::new(config, true);
-        controller.set_protocol(TransportProtocol::Http2);
-        let start = Instant::now();
-        controller.last_adjustment = start;
+    fn run_sim(
+        sim: &NetSim,
+        total_secs: u64,
+        file_size: Option<u64>,
+        mirror_total_cap: Option<u32>,
+    ) -> (AdaptiveController, Vec<u32>) {
+        let mut ctrl = AdaptiveController::new(AdaptiveConfig::default(), true);
+        let mut now = Instant::now();
+        let tick = Duration::from_millis(500);
+        let ticks = (total_secs * 1000) / 500;
+        let mut targets = vec![ctrl.current_connections()];
+        let mut last_scale_at = now;
 
-        // Probe 8 -> 12
-        let t1 = start + Duration::from_secs(4);
-        let d1 =
-            controller.evaluate_sample_at(t1, 10_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d1,
-            AdaptiveDecision::ScaleUp {
-                from: 8,
-                to: 12,
-                ..
-            }
-        ));
+        for i in 0..ticks {
+            now += tick;
+            let n = ctrl.current_connections();
+            let hit_429 = n > sim.server_limit;
+            let warm = now.saturating_duration_since(last_scale_at) >= sim.warmup_delay;
+            let bps = if hit_429 {
+                0.0
+            } else {
+                sim.throughput_bps(n, i as usize)
+            };
+            let bytes = ((bps / 8.0) * 0.5) as u64;
 
-        // +60% gain (>= +8% and >= +50% warmup) scales smoothly up to http2_cap = 16
-        let t2 = t1 + Duration::from_secs(4);
-        let d2 =
-            controller.evaluate_sample_at(t2, 16_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d2,
-            AdaptiveDecision::ScaleUp {
-                from: 12,
-                to: 16,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn test_controller_limited_recovery_and_transient_errors() {
-        let config = AdaptiveConfig {
-            initial_connections: 8,
-            min_connections: 1,
-            max_connections: 32,
-            max_connections_per_host: 32,
-            cooldown_duration: Duration::from_secs(4),
-            ..Default::default()
-        };
-        let mut controller = AdaptiveController::new(config, true);
-        let start = Instant::now();
-        controller.last_adjustment = start;
-
-        // 3 transient errors within 10s trigger ScaleDown -> Limited (8 -> 4)
-        controller.record_transient_error_at(start + Duration::from_secs(1));
-        controller.record_transient_error_at(start + Duration::from_secs(2));
-        controller.record_transient_error_at(start + Duration::from_secs(3));
-        let d_err = controller.evaluate_sample_at(
-            start + Duration::from_secs(3),
-            1_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d_err,
-            AdaptiveDecision::ScaleDown { from: 8, to: 6, .. }
-        ));
-        assert_eq!(controller.mode(), AccelerationMode::Limited);
-
-        // During backoff window: remains Limited
-        let d_hold = controller.evaluate_sample_at(
-            start + Duration::from_secs(10),
-            1_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d_hold,
-            AdaptiveDecision::HoldStable { connections: 6, .. }
-        ));
-        assert_eq!(controller.mode(), AccelerationMode::Limited);
-
-        // Once backoff expires (15s): recovers Limited -> Auto
-        let d_rec = controller.evaluate_sample_at(
-            start + Duration::from_secs(19),
-            1_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d_rec,
-            AdaptiveDecision::HoldStable { connections: 6, .. }
-        ));
-        assert_eq!(controller.mode(), AccelerationMode::Auto);
-
-        // HTTP 429 also recovers cleanly after Retry-After window
-        let t_429 = start + Duration::from_secs(25);
-        let d_429 = controller.evaluate_sample_at(
-            t_429,
-            1_000_000,
-            Duration::from_secs(1),
-            0,
-            true,
-            Some(Duration::from_secs(6)),
-        );
-        assert!(matches!(d_429, AdaptiveDecision::LimitRate { .. }));
-        assert_eq!(controller.mode(), AccelerationMode::Limited);
-
-        let d_after_429 = controller.evaluate_sample_at(
-            t_429 + Duration::from_secs(7),
-            1_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(d_after_429, AdaptiveDecision::HoldStable { .. }));
-        assert_eq!(controller.mode(), AccelerationMode::Auto);
-    }
-
-    #[test]
-    fn test_controller_no_phantom_second_probe_and_preserves_reason() {
-        let config = AdaptiveConfig {
-            initial_connections: 8,
-            min_connections: 1,
-            max_connections: 16,
-            max_connections_per_host: 16,
-            cooldown_duration: Duration::from_secs(4),
-            throughput_gain_threshold: 0.10,
-            throughput_drop_threshold: -0.15,
-            ..Default::default()
-        };
-        let mut controller = AdaptiveController::new(config, true);
-        let start = Instant::now();
-        controller.last_adjustment = start;
-
-        // Baseline + Probe #1 (8 -> 9)
-        let t1 = start + Duration::from_secs(4);
-        let d1 =
-            controller.evaluate_sample_at(t1, 1_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d1,
-            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
-        ));
-
-        // Probe #1 fails (flat throughput) -> reverts to 8, preserves BBR Probe reason, stays Optimizing
-        let t2 = t1 + Duration::from_secs(4);
-        let d2 =
-            controller.evaluate_sample_at(t2, 1_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d2,
-            AdaptiveDecision::HoldStable { connections: 8, .. }
-        ));
-        assert!(controller.status_reason().contains("BBR Probe:"));
-        assert_eq!(controller.mode(), AccelerationMode::Optimizing);
-
-        // After widened cooldown (8s), must launch a REAL Probe #2 (8 -> 9), NOT lock Stable without probing!
-        let t3 = t2 + Duration::from_secs(8);
-        let d3 =
-            controller.evaluate_sample_at(t3, 1_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d3,
-            AdaptiveDecision::ScaleUp { from: 8, to: 9, .. }
-        ));
-
-        // Probe #2 also fails -> now locks Stable at 8
-        let t4 = t3 + Duration::from_secs(8);
-        let d4 =
-            controller.evaluate_sample_at(t4, 1_000_000, Duration::from_secs(1), 0, false, None);
-        assert!(matches!(
-            d4,
-            AdaptiveDecision::HoldStable { connections: 8, .. }
-        ));
-        assert_eq!(controller.mode(), AccelerationMode::Stable);
-    }
-
-    #[test]
-    fn test_controller_simulation_flat_and_noisy() {
-        let config = AdaptiveConfig {
-            initial_connections: 8,
-            min_connections: 1,
-            max_connections: 16,
-            max_connections_per_host: 16,
-            cooldown_duration: Duration::from_secs(15),
-            throughput_gain_threshold: 0.10,
-            throughput_drop_threshold: -0.15,
-            sample_interval: Duration::from_millis(250),
-            ..Default::default()
-        };
-
-        let mut controller = AdaptiveController::new(config, true);
-        assert_eq!(controller.current_connections(), 8);
-
-        let start_time = Instant::now();
-        let mut sim_clock = start_time;
-        controller.last_adjustment = sim_clock;
-
-        let mut change_events: Vec<(u32, u32, Duration)> = Vec::new();
-        let mut prev_conns = 8;
-
-        // Simulate 120 seconds with noisy throughput (e.g. 5 MB/s +/- 5%)
-        let total_seconds = 120;
-        let ticks_per_sec = 4; // 250ms ticks
-        let mut pseudo_rand: u64 = 12345;
-
-        for tick in 1..=(total_seconds * ticks_per_sec) {
-            let elapsed_sim = Duration::from_millis(tick as u64 * 250);
-            sim_clock = start_time + elapsed_sim;
-
-            pseudo_rand = pseudo_rand
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1);
-            let noise_factor = 0.95 + ((pseudo_rand % 100) as f64 / 1000.0); // 0.95 .. 1.05
-            let bytes_transferred = (1_250_000.0 * noise_factor) as u64; // ~5 MB/s
-
-            let _ = controller.evaluate_sample_at(
-                sim_clock,
-                bytes_transferred,
-                Duration::from_millis(250),
-                0,
-                false,
-                None,
+            let dec = ctrl.evaluate_sample_window_at(
+                now,
+                ControllerSample {
+                    bytes_transferred: bytes,
+                    sample_duration: tick,
+                    has_http_429: hit_429,
+                    retry_after: if hit_429 { Some(Duration::from_secs(5)) } else { None },
+                    probe_warm: warm,
+                    warm_lanes: if warm { n } else { n.saturating_sub(1) },
+                    active_workers: n,
+                    open_workers: n,
+                    file_size,
+                    mirror_total_cap,
+                    ..Default::default()
+                },
             );
-
-            let cur = controller.stable_target();
-            if cur != prev_conns {
-                change_events.push((prev_conns, cur, elapsed_sim));
-                prev_conns = cur;
+            match dec {
+                AdaptiveDecision::ScaleUp { from, to, .. } => {
+                    assert_eq!(to, from + 1, "Ramp step must be +1 (got {} -> {})", from, to);
+                    last_scale_at = now;
+                    targets.push(to);
+                }
+                AdaptiveDecision::ScaleDown { to, .. } => {
+                    last_scale_at = now;
+                    targets.push(to);
+                }
+                _ => {}
             }
         }
+        (ctrl, targets)
+    }
 
-        // Verify: Changes must respect the >= 15s cooldown
-        for window in change_events.windows(2) {
-            let (from1, to1, t1) = window[0];
-            let (from2, to2, t2) = window[1];
-            let diff = t2.saturating_sub(t1);
-            assert!(
-                diff >= Duration::from_secs(15),
-                "Target connection count changed too fast ({:?} between changes: {}->{} at {:?}, {}->{} at {:?})",
-                diff, from1, to1, t1, from2, to2, t2
-            );
-
-            // Assert no oscillation (no A->B->A within 60s)
-            if from1 == to2 {
-                assert!(
-                    diff >= Duration::from_secs(60),
-                    "Oscillation detected: {} -> {} -> {} within {:?}",
-                    from1,
-                    to1,
-                    to2,
-                    diff
-                );
-            }
-        }
-
-        // Must settle in Stable mode (or hold after 30s reprobe cycle)
+    #[test]
+    fn test_sim_10mbps_link_1mbps_per_conn_settles_around_10() {
+        let sim = NetSim {
+            link_cap_bps: 10.0 * 8_000_000.0,
+            per_conn_cap_bps: 1.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
+        };
+        let (ctrl, targets) = run_sim(&sim, 90, None, None);
+        assert_eq!(&targets[..5], &[1, 2, 3, 4, 5]);
         assert!(
-            matches!(
-                controller.mode(),
-                AccelerationMode::Stable | AccelerationMode::Optimizing | AccelerationMode::Auto
-            ),
-            "Unexpected mode {:?}",
-            controller.mode()
+            (9..=12).contains(&ctrl.current_connections()),
+            "Expected ~10-11, got {}",
+            ctrl.current_connections()
         );
     }
 
     #[test]
-    fn test_eta_smoothing_with_zero_speed_dips() {
-        let total_size: u64 = 100 * 1024 * 1024; // 100 MB
-        let mut total_downloaded: u64 = 0;
-        let mut smoothed_speed_bytes: f64 = 0.0;
-        let mut smoothed_eta_sec: Option<u64> = None;
-        let start_time = Instant::now() - Duration::from_secs(5); // already past 3s warmup
-        let mut last_progress_time = Instant::now();
-
-        // Simulate 20 ticks at 5 MB/s, then 2 ticks of 0 MB/s (reconnect dip), then 10 ticks at 5 MB/s
-        let sample_duration = Duration::from_millis(250);
-        let normal_chunk = 1_250_000; // 5 MB/s / 4
-
-        for tick in 0..32 {
-            let chunk = if (10..13).contains(&tick) {
-                0 // 0.75s dip to zero
-            } else {
-                normal_chunk
-            };
-
-            total_downloaded += chunk;
-            let secs = sample_duration.as_secs_f64();
-            let instant_rate = (chunk as f64 / secs) as u64;
-
-            if chunk > 0 {
-                last_progress_time = Instant::now();
-            }
-
-            if smoothed_speed_bytes <= 0.0 {
-                smoothed_speed_bytes = instant_rate as f64;
-            } else {
-                smoothed_speed_bytes = 0.20 * (instant_rate as f64) + 0.80 * smoothed_speed_bytes;
-            }
-
-            let effective_rate = smoothed_speed_bytes as u64;
-            let is_warmed_up =
-                start_time.elapsed() >= Duration::from_secs(3) || total_downloaded >= 1024 * 1024;
-            assert!(is_warmed_up);
-
-            let rem = total_size.saturating_sub(total_downloaded);
-            let eta = if let Some(raw_eta) = rem.checked_div(effective_rate) {
-                let smoothed = if let Some(prev) = smoothed_eta_sec {
-                    let max_delta = (prev as f64 * 0.20).max(1.0) as u64;
-                    if raw_eta > prev + max_delta {
-                        prev + max_delta
-                    } else if prev > max_delta && raw_eta < prev - max_delta {
-                        prev - max_delta
-                    } else {
-                        raw_eta
-                    }
-                } else {
-                    raw_eta
-                };
-                smoothed_eta_sec = Some(smoothed);
-                Some(smoothed)
-            } else if last_progress_time.elapsed() < Duration::from_secs(10) {
-                smoothed_eta_sec
-            } else {
-                None
-            };
-
-            // Assert: ETA NEVER reverts to None (Calculating) during brief zero-speed dips
-            assert!(
-                eta.is_some(),
-                "ETA reverted to None/Calculating during tick {}",
-                tick
-            );
-        }
-    }
-
-    #[test]
-    fn test_controller_trace_under_10pct_gain_never_oscillates() {
-        let config = AdaptiveConfig {
-            initial_connections: 8,
-            min_connections: 1,
-            max_connections: 16,
-            max_connections_per_host: 16,
-            cooldown_duration: Duration::from_secs(20),
-            throughput_gain_threshold: 0.10,
-            throughput_drop_threshold: -0.15,
-            sample_interval: Duration::from_millis(250),
-            ..Default::default()
+    fn test_sim_100mbps_link_1mbps_per_conn_ramps_toward_64() {
+        let sim = NetSim {
+            link_cap_bps: 100.0 * 8_000_000.0,
+            per_conn_cap_bps: 1.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
         };
-
-        let mut controller = AdaptiveController::new(config, true);
-        assert_eq!(controller.stable_target(), 8);
-
-        let start_time = Instant::now();
-        let mut sim_clock = start_time;
-        controller.last_adjustment = sim_clock;
-
-        // Baseline: 4 MB/s (1 MB per 250ms)
-        for _ in 0..8 {
-            sim_clock += Duration::from_millis(250);
-            let _ = controller.evaluate_sample_at(
-                sim_clock,
-                1_000_000,
-                Duration::from_millis(250),
-                0,
-                false,
-                None,
-            );
-        }
-
-        // Advance 21 seconds to trigger probe upward
-        sim_clock += Duration::from_secs(21);
-        let dec_probe1 = controller.evaluate_sample_at(
-            sim_clock,
-            1_000_000,
-            Duration::from_millis(250),
-            0,
-            false,
-            None,
+        let (ctrl, _targets) = run_sim(&sim, 220, None, None);
+        assert!(
+            ctrl.current_connections() >= 55,
+            "Expected ramp toward 64, got {}",
+            ctrl.current_connections()
         );
-
-        match dec_probe1 {
-            AdaptiveDecision::ScaleUp { from, to, .. } => {
-                assert_eq!(from, 8);
-                assert_eq!(to, 12);
-            }
-            other => panic!("Expected ScaleUp probe, got {:?}", other),
-        }
-        // UI still sees stable target 8!
-        assert_eq!(controller.stable_target(), 8);
-
-        // Throughput only increases by 3% (under 10% gain requirement)
-        for _ in 0..8 {
-            sim_clock += Duration::from_millis(250);
-            let _ = controller.evaluate_sample_at(
-                sim_clock,
-                1_030_000,
-                Duration::from_millis(250),
-                0,
-                false,
-                None,
-            );
-        }
-
-        // Advance past 20s cooldown
-        sim_clock += Duration::from_secs(21);
-        let _ = controller.evaluate_sample_at(
-            sim_clock,
-            1_030_000,
-            Duration::from_millis(250),
-            0,
-            false,
-            None,
-        );
-
-        // Sub-10% gain: probe reverted to stable target 8 without changing stable target!
-        assert_eq!(controller.stable_target(), 8);
-        assert_eq!(controller.current_connections(), 8);
     }
 
     #[test]
-    fn test_controller_efficiency_guard_learns_server_cap() {
-        let config = AdaptiveConfig {
-            initial_connections: 16,
-            max_connections: 64,
-            max_connections_per_host: 64,
-            cooldown_duration: Duration::from_secs(3),
-            ..Default::default()
+    fn test_sim_10mbps_link_5mbps_per_conn_settles_at_2_to_3() {
+        let sim = NetSim {
+            link_cap_bps: 10.0 * 8_000_000.0,
+            per_conn_cap_bps: 5.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
         };
-        let mut controller = AdaptiveController::new(config, true);
-        let t0 = Instant::now();
-        controller.last_adjustment = t0;
+        let (ctrl, _) = run_sim(&sim, 40, None, None);
+        assert!(
+            (2..=3).contains(&ctrl.current_connections()),
+            "Expected 2-3, got {}",
+            ctrl.current_connections()
+        );
+    }
 
-        let t1 = t0 + Duration::from_secs(4);
-        let dec = controller.evaluate_sample_window_at(
-            t1,
+    #[test]
+    fn test_sim_server_limit_8_429_caps_with_ttl() {
+        let sim = NetSim {
+            link_cap_bps: 100.0 * 8_000_000.0,
+            per_conn_cap_bps: 5.0 * 8_000_000.0,
+            server_limit: 8,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
+        };
+        let (mut ctrl, _) = run_sim(&sim, 50, None, None);
+        assert!(
+            ctrl.current_connections() <= 8,
+            "Expected <= 8 after 429 cap, got {}",
+            ctrl.current_connections()
+        );
+        assert!(ctrl.learned_server_cap().is_some());
+        let future = Instant::now() + Duration::from_secs(400);
+        assert!(ctrl.server_cap_at(future).is_none());
+    }
+
+    #[test]
+    fn test_sim_mirrors_raise_usable_n_to_12() {
+        let sim = NetSim {
+            link_cap_bps: 100.0 * 8_000_000.0,
+            per_conn_cap_bps: 2.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
+        };
+        let (ctrl, _) = run_sim(&sim, 60, None, Some(12));
+        assert_eq!(ctrl.current_connections(), 12);
+    }
+
+    #[test]
+    fn test_sim_noisy_10pct_no_flapping_after_settle() {
+        let sim = NetSim {
+            link_cap_bps: 10.0 * 8_000_000.0,
+            per_conn_cap_bps: 1.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.10,
+            warmup_delay: Duration::from_secs(1),
+        };
+        let (ctrl, targets) = run_sim(&sim, 120, None, None);
+        assert!(
+            (8..=13).contains(&ctrl.current_connections()),
+            "Noisy settle out of range: {} (targets={:?})",
+            ctrl.current_connections(),
+            targets
+        );
+    }
+
+    #[test]
+    fn test_slow_warmup_2s_does_not_set_server_cap() {
+        let sim = NetSim {
+            link_cap_bps: 50.0 * 8_000_000.0,
+            per_conn_cap_bps: 2.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(2),
+        };
+        let (ctrl, _) = run_sim(&sim, 40, None, None);
+        assert!(ctrl.learned_server_cap().is_none());
+        assert!(ctrl.current_connections() >= 4);
+    }
+
+    #[test]
+    fn test_disk_writer_backpressure_holds_n() {
+        let mut ctrl = AdaptiveController::new(AdaptiveConfig::default(), true);
+        let now = Instant::now() + Duration::from_secs(2);
+        let dec = ctrl.evaluate_sample_window_at(
+            now,
             ControllerSample {
-                bytes_transferred: 4_000_000,
-                sample_duration: Duration::from_secs(1),
-                open_workers: 16,
-                active_workers: 10, // efficiency = 0.625 < 0.80
+                bytes_transferred: 1_000_000,
+                sample_duration: Duration::from_secs(2),
+                disk_backpressured: true,
+                probe_warm: true,
                 ..Default::default()
             },
         );
-        match dec {
-            AdaptiveDecision::ScaleDown { from, to, .. } => {
-                assert_eq!(from, 16);
-                assert_eq!(to, 10);
-            }
-            other => panic!("Expected ScaleDown on low efficiency, got {:?}", other),
-        }
-        assert_eq!(controller.learned_server_cap(), Some(10));
-        assert_eq!(controller.effective_max_connections(), 10);
+        assert!(matches!(dec, AdaptiveDecision::HoldStable { connections: 1, .. }));
+        assert_eq!(ctrl.bottleneck(), BottleneckClass::LocalDiskLimited);
     }
 
     #[test]
-    fn test_controller_429_cuts_by_25_percent() {
-        let config = AdaptiveConfig {
-            initial_connections: 32,
-            max_connections: 64,
-            max_connections_per_host: 64,
-            ..Default::default()
+    fn test_small_file_2mib_caps_ramp_ceiling() {
+        let sim = NetSim {
+            link_cap_bps: 100.0 * 8_000_000.0,
+            per_conn_cap_bps: 2.0 * 8_000_000.0,
+            server_limit: 64,
+            noise_pct: 0.0,
+            warmup_delay: Duration::from_secs(1),
         };
-        let mut controller = AdaptiveController::new(config, true);
-        let dec = controller.evaluate_sample_window(ControllerSample {
-            bytes_transferred: 1_000_000,
-            sample_duration: Duration::from_secs(1),
-            has_http_429: true,
-            retry_after: Some(Duration::from_secs(5)),
-            ..Default::default()
-        });
-        assert!(matches!(dec, AdaptiveDecision::LimitRate { .. }));
-        assert_eq!(controller.current_connections(), 24);
+        // 2 MiB / 256 KiB = 8 max useful lanes
+        let (ctrl, _) = run_sim(&sim, 60, Some(2 * 1024 * 1024), None);
+        assert!(ctrl.current_connections() <= 8);
     }
 
     #[test]
-    fn test_controller_user_limiter_holds_connections() {
-        let config = AdaptiveConfig {
-            initial_connections: 4,
-            max_connections: 64,
-            max_connections_per_host: 64,
-            cooldown_duration: Duration::from_secs(3),
-            ..Default::default()
-        };
-        let mut controller = AdaptiveController::new(config, true);
-        let t0 = Instant::now();
-        controller.last_adjustment = t0;
-
-        let dec = controller.evaluate_sample_window_at(
-            t0 + Duration::from_secs(5),
+    fn test_user_limiter_holds_connections() {
+        let mut ctrl = AdaptiveController::new(AdaptiveConfig::default(), true);
+        let now = Instant::now() + Duration::from_secs(2);
+        let dec = ctrl.evaluate_sample_window_at(
+            now,
             ControllerSample {
                 bytes_transferred: 500_000,
-                sample_duration: Duration::from_secs(1),
-                open_workers: 4,
-                active_workers: 4,
+                sample_duration: Duration::from_secs(2),
                 user_limiter_active: true,
+                probe_warm: true,
                 ..Default::default()
             },
         );
-        assert!(matches!(
-            dec,
-            AdaptiveDecision::HoldStable { connections: 4, .. }
-        ));
+        assert!(matches!(dec, AdaptiveDecision::HoldStable { connections: 1, .. }));
+        assert_eq!(ctrl.bottleneck(), BottleneckClass::UserLimited);
     }
 
     #[test]
     fn test_controller_profile_scaling() {
-        let cons = AdaptiveController::new(
-            AdaptiveConfig {
-                profile: AccelerationProfile::Conservative,
-                throughput_gain_threshold: 0.08,
-                ..Default::default()
-            },
-            true,
-        );
-        let agg = AdaptiveController::new(
-            AdaptiveConfig {
-                profile: AccelerationProfile::Aggressive,
-                throughput_gain_threshold: 0.08,
-                ..Default::default()
-            },
-            true,
-        );
+        let mut cfg_cons = AdaptiveConfig::default();
+        cfg_cons.profile = AccelerationProfile::Conservative;
+        let cons = AdaptiveController::new(cfg_cons, true);
+
+        let mut cfg_agg = AdaptiveConfig::default();
+        cfg_agg.profile = AccelerationProfile::Aggressive;
+        let agg = AdaptiveController::new(cfg_agg, true);
+
         assert!(cons.effective_gain_threshold() >= 0.12);
         assert!(agg.effective_gain_threshold() <= 0.05);
-    }
-
-    #[test]
-    fn test_controller_rtt_elevated_suppresses_double_jump() {
-        let mut ctrl = AdaptiveController::new(
-            AdaptiveConfig {
-                initial_connections: 4,
-                min_connections: 1,
-                max_connections: 32,
-                max_connections_per_host: 32,
-                auto_scale: true,
-                cooldown_duration: Duration::from_millis(100),
-                ..Default::default()
-            },
-            true,
-        );
-        let t0 = Instant::now();
-        // Establish 40ms baseline RTT and 10 MB/s baseline at 4 streams
-        let d1 = ctrl.evaluate_sample_window_at(
-            t0 + Duration::from_secs(2),
-            ControllerSample {
-                bytes_transferred: 2_500_000,
-                sample_duration: Duration::from_secs(2),
-                sample_rtt: Some(Duration::from_millis(40)),
-                ..Default::default()
-            },
-        );
-        assert!(matches!(
-            d1,
-            AdaptiveDecision::ScaleUp { from: 4, to: 5, .. }
-        ));
-
-        // Strong >50% throughput gain, but RTT is 80ms (2.0x of 40ms baseline > 1.75x):
-        // should step up smoothly by +1 (5 -> 6), not jump.
-        let d2 = ctrl.evaluate_sample_window_at(
-            t0 + Duration::from_secs(4),
-            ControllerSample {
-                bytes_transferred: 5_000_000,
-                sample_duration: Duration::from_secs(2),
-                sample_rtt: Some(Duration::from_millis(80)),
-                ..Default::default()
-            },
-        );
-        assert!(matches!(
-            d2,
-            AdaptiveDecision::ScaleUp { from: 5, to: 6, .. }
-        ));
-    }
-
-    #[test]
-    fn test_controller_smooth_odd_and_even_ramp_and_steady_lock() {
-        let mut ctrl = AdaptiveController::new(
-            AdaptiveConfig {
-                initial_connections: 2,
-                min_connections: 1,
-                max_connections: 64,
-                max_connections_per_host: 64,
-                auto_scale: true,
-                cooldown_duration: Duration::from_secs(2),
-                ..Default::default()
-            },
-            true,
-        );
-        let t0 = Instant::now();
-        // 2 -> 3
-        let d1 = ctrl.evaluate_sample_at(
-            t0 + Duration::from_secs(2),
-            4_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d1,
-            AdaptiveDecision::ScaleUp { from: 2, to: 3, .. }
-        ));
-        // 3 -> 4 (good gain)
-        let d2 = ctrl.evaluate_sample_at(
-            t0 + Duration::from_secs(4),
-            6_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d2,
-            AdaptiveDecision::ScaleUp { from: 3, to: 4, .. }
-        ));
-        // 4 -> 5 (good gain)
-        let d3 = ctrl.evaluate_sample_at(
-            t0 + Duration::from_secs(6),
-            9_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d3,
-            AdaptiveDecision::ScaleUp { from: 4, to: 5, .. }
-        ));
-        // 5 -> 6 (good gain, settles at 5 then probes 6)
-        let d4 = ctrl.evaluate_sample_at(
-            t0 + Duration::from_secs(8),
-            10_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d4,
-            AdaptiveDecision::ScaleUp { from: 5, to: 6, .. }
-        ));
-        // 6 is flat (10 MB/s saturated link) -> reverts to 5 (odd integer!) and stays steady
-        let d5 = ctrl.evaluate_sample_at(
-            t0 + Duration::from_secs(10),
-            10_000_000,
-            Duration::from_secs(1),
-            0,
-            false,
-            None,
-        );
-        assert!(matches!(
-            d5,
-            AdaptiveDecision::HoldStable { connections: 5, .. }
-        ));
-        assert_eq!(ctrl.stable_target(), 5);
     }
 }

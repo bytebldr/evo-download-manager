@@ -2,6 +2,25 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.1.7] - 2026-12-06
+
+### ⚡ Linear 1→64 Adaptive Engine, Multi-Mirror Lanes, Status Persistence & Extension Parity
+- **Linear `1 → 64` Knee-Based Adaptive Engine (`core/engine/src/adaptive/`)**:
+  - Replaced multi-jump probing, cold-socket efficiency false-positives, and 120s saturation locks with a deterministic `+1` linear ramp (`1 → 2 → 3 → … → 64`), warmup gating (`warmup_secs = 1.0s`, `max_warmup_wait_secs = 4.0s`), 4-step least-squares throughput slope, and `0.95 * peak_T` knee settling + `Hold`/`Reprobe` (`25s`).
+  - Added evidence-only `server_cap` with `300s` TTL (HTTP `429` or `>= 2` immediate connect resets) in `AdaptiveController` and `HostCircuitState`, advisory-only RTT guard, and `PipelinedWriterTx::is_backpressured()` (`LocalDiskLimited` detection).
+  - Added `PendingRangeQueue` in `WorkScheduler` with 64 KiB-aligned rate-proportional chunks (`256 KiB..16 MiB`), `close_slowest_worker_and_requeue` for knee step-down and slow-lane outlier replacement, and `host_gate` capacity checks on `try_hedge_tail`.
+  - Wired `task.mirror_urls` as live simultaneous lanes with `Content-Length`/`repr_digest`/`206` validation, per-mirror caps & quarantine, and scoped `ServerIgnoredRange`/`RateLimited` handling.
+  - Added `GlobalBudgetAllocator` with `Ramping`/`Holding`/`Limited` states and fair minimum floor, removed legacy `host_semaphores`, switched `ClientRegistry` from total-body `.timeout()` to `.read_timeout()`, and added `AdaptiveTuning`, `BottleneckClass`, `ControllerPhase`, and `decision_log` telemetry.
+  - Added 11 deterministic simulator unit tests (`controller.rs`) and `core/engine/tests/adaptive_http_integration.rs`.
+- **Desktop Status UI, Live Timer & Graph Persistence (`apps/desktop`)**:
+  - Fixed `Elapsed` timer in `App.tsx` to use real wall-clock delta instead of fixed `0.25s` increments.
+  - Persisted `speedHistory`, `uploadHistory`, `peakSpeedBps`, `elapsedSeconds`, and `uploadedBytes` in `localStorage` (`edm_telemetry_snapshots_v1`) so charts and elapsed time survive app close and PC restarts.
+  - Added an independent Upload Y-axis (`yAxisId="ul"`) in `SpeedChartInteractive.tsx` so torrent upload curves stay visible alongside high-speed downloads, and refined the status card/legend and Downloads empty state (`App.tsx`).
+- **Browser Extension UI Redesign & Core Parity (`extension/`)**:
+  - Redesigned the extension popup shell (`popup.css`, `popup.ts`)—header, segmented tabs, toolbar, filters, modals, settings, and SVG empty states—to match the desktop app's flat-hairline dark UI while preserving the download list.
+  - Added non-blocking `chrome.webRequest.onHeadersReceived` stream & header sniffing (`manifest*.json`, `background.ts`) for `.m3u8`, `.mpd`, and `video/*` streams with `Content-Length` / `Content-Disposition` extraction.
+  - Added `"Download all links with EDM"` context menu and Batch Link Grabber modal (`popup.ts`) wired to `collect_page_links`.
+
 ## [v0.1.6] - 2026-12-05
 
 ### 🚀 Low-Memory UI/Tray Optimization, `EDM` Fixed Folder Routing, Torrent Folder Preservation & Core/Pack Upgrades

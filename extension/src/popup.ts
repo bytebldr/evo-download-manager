@@ -106,6 +106,7 @@ class PopupController {
     format?: string;
     duration?: number;
     quality?: string;
+    size?: number;
   }> = [];
   private connectionState: string = "connecting";
   private lifecycleState: string = "active";
@@ -129,6 +130,11 @@ class PopupController {
   private refreshRateMs: number = 500;
   private port: chrome.runtime.Port | null = null;
   private deletePreference: "always_ask" | "list_only" | "delete_file" = "always_ask";
+  private pendingBatchLinks: Array<{ url: string; text: string; ext: string }> = [];
+  private selectedBatchUrls: Set<string> = new Set();
+  private batchFilterText: string = "";
+  private batchCategory: string = "all";
+  private batchReferrer: string = "";
 
   constructor() {
     try {
@@ -170,6 +176,23 @@ class PopupController {
 
     this.connectPort();
     await this.loadSettings();
+    try {
+      const res: any = await new Promise((resolve) =>
+        chrome.storage.local.get(["pending_batch_links"], resolve)
+      );
+      if (res?.pending_batch_links?.links?.length) {
+        this.pendingBatchLinks = res.pending_batch_links.links;
+        this.batchReferrer = res.pending_batch_links.referrer || "";
+        this.selectedBatchUrls = new Set(
+          this.pendingBatchLinks
+            .filter((l) => l.ext && l.ext !== ".html" && l.ext !== ".htm")
+            .map((l) => l.url)
+        );
+        if (this.selectedBatchUrls.size === 0) {
+          this.selectedBatchUrls = new Set(this.pendingBatchLinks.map((l) => l.url));
+        }
+      }
+    } catch {}
     this.render();
   }
 
@@ -501,8 +524,9 @@ class PopupController {
     const savedScrollTop = app.scrollTop;
 
     if (this.activeTab === "tasks") {
-      app.innerHTML = this.renderTasksTab();
+      app.innerHTML = this.renderTasksTab() + this.renderBatchModal();
       this.attachTasksEvents();
+      this.attachBatchModalEvents();
     } else if (this.activeTab === "media") {
       app.innerHTML = this.renderMediaTab();
       this.attachMediaEvents();
@@ -523,18 +547,18 @@ class PopupController {
   private renderMediaTab(): string {
     if (!this.detectedMedia || this.detectedMedia.length === 0) {
       return `
-        <div class="empty-state" style="padding: 40px 20px; text-align: center;">
-          <div class="empty-icon" style="margin-bottom: 12px; opacity: 0.6; display: flex; justify-content: center;">
-            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <div class="empty-state">
+          <div class="empty-icon-box">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect>
               <line x1="7" y1="2" x2="7" y2="22"></line>
               <line x1="17" y1="2" x2="17" y2="22"></line>
               <line x1="2" y1="12" x2="22" y2="12"></line>
             </svg>
           </div>
-          <div class="empty-title" style="font-weight: 600; font-size: 13px; color: var(--text-primary); margin-bottom: 4px;">No Video Streams Detected</div>
-          <div class="empty-desc" style="font-size: 11px; color: var(--text-muted); max-width: 280px; margin: 0 auto; line-height: 1.4;">Play any video on the active tab to sniff and accelerate via EDM.</div>
-          <button id="btnRescanMedia" class="btn-3d" style="margin-top: 16px; font-size: 11px; padding: 6px 14px;">Rescan Current Tab</button>
+          <div style="font-weight: 500; font-size: 13px; color: var(--text-primary);">No video streams detected</div>
+          <div style="font-size: 11px; color: var(--text-muted); max-width: 260px; line-height: 1.4;">Play any video on the active tab to capture and accelerate via EDM.</div>
+          <button id="btnRescanMedia" class="btn-3d" style="margin-top: 4px; padding: 6px 14px;">Rescan Current Tab</button>
         </div>
       `;
     }
@@ -543,7 +567,7 @@ class PopupController {
       const isAudio = m.type === "audio";
       const icon = isAudio ? CATEGORY_SVGS.music : CATEGORY_SVGS.video;
       return `
-        <div class="card-3d" style="padding: 10px 12px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px;">
+        <div class="card-3d" style="padding: 10px 12px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
           <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
             <div style="width: 28px; height: 28px; border-radius: 6px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.25); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: #60a5fa;">
               ${icon}
@@ -554,6 +578,7 @@ class PopupController {
               </div>
               <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px;">
                 <span style="font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: var(--text-secondary);">${escapeHtml(m.format || m.type.toUpperCase())}</span>
+                ${m.size ? `<span style="font-size: 9.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums;">${formatBytes(m.size)}</span>` : ""}
                 ${m.quality ? `<span style="font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: rgba(16, 185, 129, 0.15); color: #34d399; font-weight: 600;">${escapeHtml(m.quality)}</span>` : ""}
                 ${m.duration ? `<span style="font-size: 9.5px; color: var(--text-muted);">${Math.floor(m.duration / 60)}m ${m.duration % 60}s</span>` : ""}
               </div>
@@ -688,6 +713,126 @@ class PopupController {
         ${this.renderTasksListHtml()}
       </div>
     `;
+  }
+
+  private getFilteredBatchLinks() {
+    const q = this.batchFilterText.trim().toLowerCase();
+    return this.pendingBatchLinks.filter((l) => {
+      if (q && !l.url.toLowerCase().includes(q) && !l.text.toLowerCase().includes(q)) return false;
+      if (this.batchCategory === "archives") return /^\.(zip|rar|7z|tar|gz|xz|iso)$/.test(l.ext);
+      if (this.batchCategory === "media") return /^\.(mp4|mkv|webm|mov|mp3|flac|wav|m3u8|mpd)$/.test(l.ext);
+      if (this.batchCategory === "docs") return /^\.(pdf|epub|docx?|xlsx?|csv)$/.test(l.ext);
+      if (this.batchCategory === "torrents") return l.ext === ".torrent" || l.ext === "magnet";
+      return true;
+    });
+  }
+
+  private renderBatchModal(): string {
+    if (!this.pendingBatchLinks || this.pendingBatchLinks.length === 0) return "";
+    const filtered = this.getFilteredBatchLinks();
+    const rows = filtered
+      .slice(0, 100)
+      .map((l) => {
+        const checked = this.selectedBatchUrls.has(l.url) ? "checked" : "";
+        const label = l.text || l.url.split("/").pop()?.split("?")[0] || l.url;
+        return `
+          <label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--border-dim);cursor:pointer;font-size:11px;">
+            <input type="checkbox" class="batch-link-cb" data-url="${escapeHtml(l.url)}" ${checked}>
+            <div style="min-width:0;flex:1;">
+              <div style="color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(label)}</div>
+              <div style="color:var(--text-muted);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(l.url)}</div>
+            </div>
+            ${l.ext ? `<span style="font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.06);color:var(--text-secondary);">${escapeHtml(l.ext)}</span>` : ""}
+          </label>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="modal-overlay" id="batchModalOverlay">
+        <div class="modal-dialog" style="max-width:390px;max-height:500px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div class="modal-title">Download All Links (${this.selectedBatchUrls.size} selected)</div>
+            <button id="batchCloseBtn" class="btn-3d" style="padding:3px 7px;">Close</button>
+          </div>
+          <input type="text" id="batchSearchInput" placeholder="Filter links by name or URL..." value="${escapeHtml(this.batchFilterText)}" style="width:100%;">
+          <div class="filter-pills" style="flex-wrap:wrap;">
+            ${["all", "archives", "media", "docs", "torrents"]
+              .map(
+                (cat) =>
+                  `<button class="filter-pill batch-cat-pill ${this.batchCategory === cat ? "active" : ""}" data-cat="${cat}">${cat.charAt(0).toUpperCase() + cat.slice(1)}</button>`
+              )
+              .join("")}
+          </div>
+          <div style="overflow-y:auto;max-height:240px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--bg-chassis);">
+            ${rows || `<div style="padding:16px;text-align:center;color:var(--text-muted);font-size:11px;">No matching links</div>`}
+          </div>
+          <div class="modal-buttons" style="justify-content:space-between;">
+            <div style="display:flex;gap:6px;">
+              <button id="batchSelectAllBtn" class="btn-3d">Select All</button>
+              <button id="batchSelectNoneBtn" class="btn-3d">None</button>
+            </div>
+            <button id="batchStartBtn" class="btn-3d btn-primary">Download (${this.selectedBatchUrls.size})</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private attachBatchModalEvents() {
+    if (this.pendingBatchLinks.length === 0) return;
+    document.getElementById("batchCloseBtn")?.addEventListener("click", () => {
+      this.pendingBatchLinks = [];
+      chrome.storage.local.remove("pending_batch_links");
+      this.render();
+    });
+    document.getElementById("batchSearchInput")?.addEventListener("input", (e) => {
+      this.batchFilterText = (e.target as HTMLInputElement).value;
+      this.render();
+      const inp = document.getElementById("batchSearchInput") as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+    document.querySelectorAll(".batch-cat-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.batchCategory = btn.getAttribute("data-cat") || "all";
+        this.render();
+      });
+    });
+    document.querySelectorAll(".batch-link-cb").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const url = cb.getAttribute("data-url") || "";
+        if ((cb as HTMLInputElement).checked) this.selectedBatchUrls.add(url);
+        else this.selectedBatchUrls.delete(url);
+        const startBtn = document.getElementById("batchStartBtn");
+        if (startBtn) startBtn.textContent = `Download (${this.selectedBatchUrls.size})`;
+      });
+    });
+    document.getElementById("batchSelectAllBtn")?.addEventListener("click", () => {
+      for (const l of this.getFilteredBatchLinks()) this.selectedBatchUrls.add(l.url);
+      this.render();
+    });
+    document.getElementById("batchSelectNoneBtn")?.addEventListener("click", () => {
+      for (const l of this.getFilteredBatchLinks()) this.selectedBatchUrls.delete(l.url);
+      this.render();
+    });
+    document.getElementById("batchStartBtn")?.addEventListener("click", () => {
+      const urls = Array.from(this.selectedBatchUrls);
+      for (const url of urls) {
+        chrome.runtime.sendMessage({
+          action: "create_task",
+          url,
+          referrer: this.batchReferrer,
+          created_at: Date.now(),
+        });
+      }
+      this.pendingBatchLinks = [];
+      this.selectedBatchUrls.clear();
+      chrome.storage.local.remove("pending_batch_links");
+      this.render();
+    });
   }
 
   private getFilteredDownloads(): DownloadItem[] {
@@ -971,19 +1116,29 @@ class PopupController {
       ) {
         return `
           <div class="empty-state">
-            <div class="empty-icon">🔌</div>
-            <div style="font-weight: 600; color: #F87171;">EDM Desktop App Not Reachable</div>
-            <div style="font-size: 11px; max-width: 300px;">Please ensure the EDM Desktop application or Native Host is running on your system.</div>
-            <button id="retryConnectBtn" class="btn-3d btn-primary" style="margin-top: 8px;">Retry Connection</button>
+            <div class="empty-icon-box" style="color: #F87171;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22v-5"></path><path d="M9 8V2"></path><path d="M15 8V2"></path><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"></path>
+              </svg>
+            </div>
+            <div style="font-weight: 500; font-size: 13px; color: var(--text-primary);">EDM Desktop App Not Reachable</div>
+            <div style="font-size: 11px; color: var(--text-muted); max-width: 280px; line-height: 1.4;">Ensure the EDM Desktop application or Native Host is running on your system.</div>
+            <button id="retryConnectBtn" class="btn-3d btn-primary" style="margin-top: 6px; padding: 6px 14px;">Retry Connection</button>
           </div>
         `;
       }
 
       return `
         <div class="empty-state">
-          <div class="empty-icon">📥</div>
-          <div style="font-weight: 600;">No downloads found</div>
-          <div style="font-size: 11px;">Downloads added in browser or EDM desktop will show here live.</div>
+          <div class="empty-icon-box">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+          </div>
+          <div style="font-weight: 500; font-size: 13px; color: var(--text-primary);">No downloads found</div>
+          <div style="font-size: 11px; color: var(--text-muted); max-width: 260px; line-height: 1.4;">Downloads added in the browser or EDM desktop will appear here.</div>
         </div>
       `;
     }
@@ -991,8 +1146,8 @@ class PopupController {
     const staleBanner =
       this.connectionState !== "connected"
         ? `
-        <div class="stale-notice" style="display: flex; align-items: center; gap: 6px; padding: 6px 10px; margin-bottom: 8px; border-radius: 6px; font-size: 10.5px; font-weight: 500; background: rgba(139, 92, 246, 0.12); border: 1px solid rgba(139, 92, 246, 0.25); color: #C4B5FD;">
-          <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #A78BFA;"></span>
+        <div class="stale-notice" style="display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-bottom: 1px solid var(--border-dim); font-size: 10.5px; font-weight: 500; background: var(--bg-card); color: var(--text-secondary);">
+          <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0;"></span>
           <span>EDM is asleep. Showing last known state (actions disabled until connected).</span>
         </div>
       `

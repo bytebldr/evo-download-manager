@@ -140,7 +140,7 @@ pub(super) fn resolve_adaptive_and_network(
                 adaptive.max_connections = 1;
             } else {
                 adaptive.auto_scale = true;
-                adaptive.initial_connections = 2.min(ceiling);
+                adaptive.initial_connections = 1;
                 adaptive.min_connections = 1;
                 adaptive.max_connections = ceiling;
             }
@@ -150,11 +150,7 @@ pub(super) fn resolve_adaptive_and_network(
             let ceiling = conns.clamp(1, 64);
             adaptive.auto_scale = auto_adaptive_streams && !single_stream_setting;
             adaptive.min_connections = if adaptive.auto_scale { 1 } else { ceiling };
-            adaptive.initial_connections = if adaptive.auto_scale {
-                2.min(ceiling)
-            } else {
-                ceiling
-            };
+            adaptive.initial_connections = if adaptive.auto_scale { 1 } else { ceiling };
             adaptive.max_connections = ceiling;
         }
         // Default / background tasks: inherit global settings
@@ -166,7 +162,7 @@ pub(super) fn resolve_adaptive_and_network(
                 adaptive.max_connections = 1;
             } else if auto_adaptive_streams {
                 adaptive.auto_scale = true;
-                adaptive.initial_connections = 2.min(settings_ceiling);
+                adaptive.initial_connections = 1;
                 adaptive.min_connections = 1;
                 adaptive.max_connections = settings_ceiling;
             } else {
@@ -179,6 +175,7 @@ pub(super) fn resolve_adaptive_and_network(
     }
 
     adaptive.max_connections_per_host = adaptive.max_connections;
+    adaptive.tuning.max_connections_per_download = adaptive.max_connections;
     adaptive.request_timeout = std::time::Duration::from_secs(req_timeout_secs.max(5));
     (adaptive, proxy, req_timeout_secs)
 }

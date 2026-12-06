@@ -10,7 +10,8 @@
     "storage",
     "notifications",
     "nativeMessaging",
-    "activeTab"
+    "activeTab",
+    "webRequest"
   ],
   "host_permissions": [
     "http://*/*",

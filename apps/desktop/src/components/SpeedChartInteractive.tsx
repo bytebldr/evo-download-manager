@@ -114,20 +114,24 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
   const currentDl = isDownloading
     ? (chartData.length > 0 ? chartData[chartData.length - 1].download : 0)
     : 0;
-  const currentUl = isDownloading
-    ? (uploadHistory && uploadHistory.length > 0 ? uploadHistory[uploadHistory.length - 1] : (chartData.length > 0 ? chartData[chartData.length - 1].upload : 0))
-    : 0;
+  const rawLastUl =
+    uploadHistory && uploadHistory.length > 0
+      ? uploadHistory[uploadHistory.length - 1]
+      : chartData.length > 0
+      ? chartData[chartData.length - 1].upload
+      : 0;
+  const currentUl = isDownloading || rawLastUl > 0 ? rawLastUl : 0;
 
   const peakDl = Math.max(peakSpeedBps, ...chartData.map((d) => d.download));
   const peakUl = Math.max(...chartData.map((d) => d.upload), 0);
   const yDomainMax = Math.max(peakDl * 1.15, 1_048_576);
+  const yUploadDomainMax = Math.max(peakUl * 1.25, 65_536);
 
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-chassis)] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] overflow-hidden transition-all p-2.5 sm:p-3">
-      {/* ── Compact Short Chart Canvas with Vertical "MB/s" on the left ── */}
-      <div className="flex items-center h-[105px] sm:h-[115px] w-full">
-        {/* Vertical Text MB/s */}
-        <div className="text-[10px] font-mono font-bold tracking-widest text-[var(--text-muted)] -rotate-90 select-none shrink-0 w-6 text-center">
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] overflow-hidden p-3">
+      {/* ── Chart Canvas with Vertical "MB/s" label ── */}
+      <div className="flex items-center h-[112px] sm:h-[120px] w-full">
+        <div className="text-[9.5px] font-mono font-semibold tracking-widest text-[var(--text-muted)] -rotate-90 select-none shrink-0 w-5 text-center">
           MB/s
         </div>
 
@@ -194,15 +198,23 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
               />
 
               <YAxis
+                yAxisId="dl"
                 tick={false}
                 axisLine={false}
                 domain={[0, yDomainMax]}
                 width={0}
               />
 
+              <YAxis
+                yAxisId="ul"
+                hide
+                domain={[0, yUploadDomainMax]}
+                width={0}
+              />
+
               <Tooltip
                 cursor={{
-                  stroke: "rgba(255, 255, 255, 0.18)",
+                  stroke: "rgba(255, 255, 255, 0.16)",
                   strokeWidth: 1,
                   strokeDasharray: "2 2",
                 }}
@@ -210,15 +222,15 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
                   if (active && payload && payload.length) {
                     const data = payload[0].payload as NetworkDataPoint;
                     return (
-                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[#070d19]/95 backdrop-blur-md px-2.5 py-1.5 shadow-2xl text-xs space-y-1">
-                        <div className="font-mono text-[9.5px] text-[var(--text-muted)] border-b border-white/10 pb-0.5 flex justify-between gap-4">
-                          <span>Elapsed: {data.second}s</span>
-                          {eta && <span>Total / ETA: {eta}</span>}
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]/95 backdrop-blur-md px-2.5 py-1.5 shadow-xl text-xs space-y-1">
+                        <div className="font-mono text-[9.5px] text-[var(--text-muted)] border-b border-[var(--border-dim)] pb-0.5 flex justify-between gap-4">
+                          <span>Elapsed: {formatElapsed(data.second)}</span>
+                          {eta && <span>ETA: {eta}</span>}
                         </div>
                         <div className="flex items-center justify-between gap-3 text-[11px]">
                           <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                             <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]" />
-                            Download:
+                            Download
                           </span>
                           <span className="font-mono font-semibold text-emerald-400 tabular-nums">
                             {formatSpeed(data.download)}
@@ -227,7 +239,7 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
                         <div className="flex items-center justify-between gap-3 text-[11px]">
                           <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                             <span className="w-2 h-2 rounded-[2px] bg-[#818CF8]" />
-                            Upload:
+                            Upload
                           </span>
                           <span className="font-mono font-semibold text-[#818CF8] tabular-nums">
                             {formatSpeed(data.upload)}
@@ -240,24 +252,26 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
                 }}
               />
 
-              {/* Upload Area (Layer 1) */}
+              {/* Upload Area (Independent Y-axis so torrent upload stays visible) */}
               <Area
+                yAxisId="ul"
                 type="natural"
                 dataKey="upload"
                 name="Upload"
                 stroke="#818CF8"
-                strokeWidth={1.8}
+                strokeWidth={1.75}
                 fill="url(#fillUpload)"
                 isAnimationActive={false}
               />
 
-              {/* Download Area (Layer 2, on top) */}
+              {/* Download Area (Primary Y-axis) */}
               <Area
+                yAxisId="dl"
                 type="natural"
                 dataKey="download"
                 name="Download"
                 stroke="var(--accent)"
-                strokeWidth={2.2}
+                strokeWidth={2}
                 fill="url(#fillDownload)"
                 isAnimationActive={false}
               />
@@ -266,32 +280,32 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
         </div>
       </div>
 
-      {/* ── Legend & Live Telemetry Bar with Total Time Indicator ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 mt-1.5 pt-2 border-t border-[var(--border-subtle)] text-xs">
-        <div className="flex flex-wrap items-center gap-4 sm:gap-5">
-          <div className="flex items-center gap-2">
-            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[var(--accent)] text-white shadow-sm">
-              <ArrowDown className="w-2.5 h-2.5 stroke-[3]" />
+      {/* ── Legend & Live Telemetry Bar ── */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mt-2 pt-2.5 border-t border-[var(--border-dim)] text-xs">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/[0.03] border border-[var(--border-dim)]">
+            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[var(--accent)] text-[var(--accent-on)]">
+              <ArrowDown className="w-2.5 h-2.5 stroke-[2.5]" />
             </span>
-            <span className="text-[var(--text-secondary)] font-medium">Download</span>
-            <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+            <span className="text-[var(--text-secondary)] font-medium text-[11px]">Download</span>
+            <span className="font-mono font-semibold text-emerald-400 tabular-nums text-[11px]">
               {formatSpeed(currentDl)}
             </span>
-            <span className="text-[10px] text-[var(--text-muted)] font-mono">
-              ({formatSpeed(peakDl)} Peak)
+            <span className="text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
+              · {formatSpeed(peakDl)} peak
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[#818CF8] text-white shadow-sm">
-              <ArrowUp className="w-2.5 h-2.5 stroke-[3]" />
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/[0.03] border border-[var(--border-dim)]">
+            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[#818CF8] text-white">
+              <ArrowUp className="w-2.5 h-2.5 stroke-[2.5]" />
             </span>
-            <span className="text-[var(--text-secondary)] font-medium">Upload</span>
-            <span className="font-mono font-semibold text-[#818CF8] tabular-nums">
+            <span className="text-[var(--text-secondary)] font-medium text-[11px]">Upload</span>
+            <span className="font-mono font-semibold text-[#818CF8] tabular-nums text-[11px]">
               {formatSpeed(currentUl)}
             </span>
-            <span className="text-[10px] text-[var(--text-muted)] font-mono">
-              ({formatSpeed(peakUl)} Peak)
+            <span className="text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
+              · {formatSpeed(peakUl)} peak
             </span>
           </div>
         </div>
@@ -299,16 +313,18 @@ export const SpeedChartInteractive: React.FC<SpeedChartInteractiveProps> = ({
         {/* Elapsed and Time left Telemetry */}
         <div className="flex items-center gap-3 text-[var(--text-secondary)] text-[11px]">
           <div className="flex items-center gap-1.5">
-            <span className="text-[var(--text-muted)]">Elapsed:</span>
-            <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums min-w-[36px] inline-block text-right">
+            <span className="text-[var(--text-muted)]">Elapsed</span>
+            <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
               {formatElapsed(elapsedSeconds)}
             </span>
           </div>
 
+          <span className="text-[var(--border-strong)]">•</span>
+
           <div className="flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-sky-400" />
-            <span className="text-[var(--text-muted)]">Time left:</span>
-            <span className="font-mono font-semibold text-sky-400 tabular-nums min-w-[70px] inline-block text-right">
+            <span className="text-[var(--text-muted)]">Time left</span>
+            <span className="font-mono font-semibold text-sky-400 tabular-nums">
               {eta && eta !== "Calculating..." && eta !== "Connecting..." && eta !== "—" && eta !== "-"
                 ? eta
                 : (!isDownloading ? "Finished" : "Calculating...")}

@@ -54,6 +54,8 @@ pub struct WorkScheduler {
     runtime: HashMap<u32, WorkerRuntime>,
     snapshots: Mutex<HashMap<u32, SnapshotState>>,
     archived_workers: BTreeMap<u32, WorkerTelemetry>,
+    pending_ranges: BTreeMap<u64, u64>,
+    worker_mirrors: HashMap<u32, usize>,
 }
 
 impl WorkScheduler {
@@ -78,7 +80,73 @@ impl WorkScheduler {
             runtime: HashMap::new(),
             snapshots: Mutex::new(HashMap::new()),
             archived_workers: BTreeMap::new(),
+            pending_ranges: BTreeMap::new(),
+            worker_mirrors: HashMap::new(),
         }
+    }
+
+    /// Inserts `[start, end]` into the pending range queue, coalescing adjacent/overlapping ranges.
+    pub fn return_range(&mut self, start: u64, end: u64) {
+        if start > end {
+            return;
+        }
+        let mut new_start = start;
+        let mut new_end = end;
+        let keys: Vec<u64> = self.pending_ranges.keys().copied().collect();
+        for k in keys {
+            if let Some(&v) = self.pending_ranges.get(&k) {
+                if v.saturating_add(1) >= new_start && k <= new_end.saturating_add(1) {
+                    self.pending_ranges.remove(&k);
+                    new_start = new_start.min(k);
+                    new_end = new_end.max(v);
+                }
+            }
+        }
+        self.pending_ranges.insert(new_start, new_end);
+    }
+
+    /// Pops up to `chunk_bytes` from the front of the pending range queue.
+    pub fn pop_pending_chunk(&mut self, chunk_bytes: u64) -> Option<(u64, u64)> {
+        let (&start, &end) = self.pending_ranges.iter().next()?;
+        self.pending_ranges.remove(&start);
+        let len = end.saturating_sub(start).saturating_add(1);
+        let take = chunk_bytes.max(1);
+        if len > take {
+            let chunk_end = start.saturating_add(take).saturating_sub(1);
+            self.pending_ranges.insert(chunk_end.saturating_add(1), end);
+            Some((start, chunk_end))
+        } else {
+            Some((start, end))
+        }
+    }
+
+    pub fn pending_ranges_snapshot(&self) -> Vec<(u64, u64)> {
+        self.pending_ranges.iter().map(|(&s, &e)| (s, e)).collect()
+    }
+
+    pub fn has_pending_ranges(&self) -> bool {
+        !self.pending_ranges.is_empty()
+    }
+
+    pub fn clear_pending_ranges(&mut self) {
+        self.pending_ranges.clear();
+    }
+
+    pub fn dynamic_chunk_bytes(
+        lane_rate_bps: f64,
+        chunk_target_secs: u64,
+        min_chunk: u64,
+        max_chunk: u64,
+    ) -> u64 {
+        let lo = min_chunk.max(64 * 1024);
+        let hi = max_chunk.max(lo);
+        if lane_rate_bps <= 0.0 {
+            return (1024 * 1024).clamp(lo, hi);
+        }
+        let bytes_per_sec = (lane_rate_bps / 8.0).max(1.0) as u64;
+        let raw = bytes_per_sec.saturating_mul(chunk_target_secs.max(1));
+        let aligned = raw.div_ceil(65536) * 65536;
+        aligned.clamp(lo, hi)
     }
 
     /// Configures download-wide validators, host concurrency semaphore, pause clock, and request timeout
@@ -474,6 +542,11 @@ impl WorkScheduler {
             return None;
         }
 
+        if let Some(ref gate) = self.host_gate {
+            if gate.active_permits() >= gate.max_permits() {
+                return None;
+            }
+        }
         let effective_threshold = tail_threshold_bytes.max(self.min_chunk_size.saturating_mul(2));
         let (victim_idx, rem) = self.find_best_steal_candidate(
             MIN_TAIL_CHUNK_BYTES * 2,
@@ -551,6 +624,11 @@ impl WorkScheduler {
             return None;
         }
 
+        if let Some(ref gate) = self.host_gate {
+            if gate.active_permits() >= gate.max_permits() {
+                return None;
+            }
+        }
         let effective_threshold = tail_threshold_bytes.max(self.min_chunk_size.saturating_mul(2));
         let mut best: Option<(u32, u64)> = None;
 
@@ -1004,6 +1082,152 @@ impl WorkScheduler {
             .iter()
             .filter(|w| w.get_status() == WorkerStatus::Failed)
             .count() as u32
+    }
+
+    pub fn disk_blocked_count(&self) -> u32 {
+        self.workers
+            .iter()
+            .filter(|w| {
+                !w.cancelled.load(Ordering::Relaxed) && w.is_writing_disk.load(Ordering::Relaxed)
+            })
+            .count() as u32
+    }
+
+    /// Returns `(idx, speed_bps, mirror_id)` for active workers that have received their first byte
+    /// and been delivering for at least `warmup_ms`.
+    pub fn warm_lane_rates(&self, now_ms: u64, warmup_ms: u64) -> Vec<(u32, f64, usize)> {
+        self.workers
+            .iter()
+            .filter_map(|w| {
+                if w.cancelled.load(Ordering::Relaxed) || w.is_hedged {
+                    return None;
+                }
+                let s = w.get_status();
+                if s != WorkerStatus::Downloading && s != WorkerStatus::Connecting {
+                    return None;
+                }
+                let fb = w.first_byte_at_ms.load(Ordering::Relaxed);
+                if fb == 0 || now_ms.saturating_sub(fb) < warmup_ms {
+                    return None;
+                }
+                let bps = w.speed_bps.load(Ordering::Relaxed) as f64;
+                let mirror_id = self.worker_mirror(w.idx);
+                Some((w.idx, bps, mirror_id))
+            })
+            .collect()
+    }
+
+    /// Checks whether a probe worker has warmed up (received first byte and delivered for >= `warmup_ms`,
+    /// or completed >= 64 KiB).
+    pub fn is_worker_warm_or_done(&self, idx: u32, now_ms: u64, warmup_ms: u64) -> Option<bool> {
+        let w = self.workers.iter().find(|w| w.idx == idx)?;
+        let s = w.get_status();
+        if s == WorkerStatus::Failed || w.cancelled.load(Ordering::Relaxed) {
+            return Some(false);
+        }
+        if s == WorkerStatus::Completed {
+            return Some(w.bytes_downloaded.load(Ordering::Relaxed) >= 64 * 1024);
+        }
+        let fb = w.first_byte_at_ms.load(Ordering::Relaxed);
+        if fb > 0 && now_ms.saturating_sub(fb) >= warmup_ms {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Closes a specific worker cleanly, returning any uncompleted `[pos..=end]` range
+    /// to `pending_ranges` before cancelling it.
+    pub fn close_worker_and_requeue(&mut self, idx: u32) -> bool {
+        let Some(w) = self.workers.iter().find(|w| w.idx == idx).cloned() else {
+            return false;
+        };
+        let pos = w.pos.load(Ordering::SeqCst);
+        let end = w.end.load(Ordering::SeqCst);
+        w.end.store(pos.saturating_sub(1), Ordering::SeqCst);
+        w.cancelled.store(true, Ordering::SeqCst);
+        if pos <= end {
+            self.return_range(pos, end);
+        }
+        true
+    }
+
+    /// Closes the slowest active non-hedged worker (preferring warm workers) and returns its
+    /// remaining range to `pending_ranges`.
+    pub fn close_slowest_worker_and_requeue(&mut self) -> Option<u32> {
+        let mut slowest: Option<(u64, u32)> = None;
+        for w in &self.workers {
+            if w.cancelled.load(Ordering::Relaxed) || w.is_hedged {
+                continue;
+            }
+            let s = w.get_status();
+            if s == WorkerStatus::Completed || s == WorkerStatus::Failed {
+                continue;
+            }
+            let spd = w.speed_bps.load(Ordering::Relaxed);
+            match slowest {
+                None => slowest = Some((spd, w.idx)),
+                Some((best_spd, _)) if spd < best_spd => slowest = Some((spd, w.idx)),
+                _ => {}
+            }
+        }
+        let (_, idx) = slowest?;
+        if self.close_worker_and_requeue(idx) {
+            Some(idx)
+        } else {
+            None
+        }
+    }
+
+    pub fn worker_mirror(&self, idx: u32) -> usize {
+        self.worker_mirrors.get(&idx).copied().unwrap_or(0)
+    }
+
+    pub fn active_lanes_for_mirror(&self, mirror_id: usize) -> u32 {
+        self.workers
+            .iter()
+            .filter(|w| {
+                !w.cancelled.load(Ordering::Relaxed)
+                    && self.worker_mirror(w.idx) == mirror_id
+                    && matches!(
+                        w.get_status(),
+                        WorkerStatus::Connecting | WorkerStatus::Downloading | WorkerStatus::Stalled
+                    )
+            })
+            .count() as u32
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_worker_on_mirror(
+        &mut self,
+        url: String,
+        mirror_id: usize,
+        start: u64,
+        end: u64,
+        etag: Option<String>,
+        cookies: Option<String>,
+        referer: Option<String>,
+        user_agent: Option<String>,
+        client: Client,
+        writer: PipelinedWriterTx,
+        limiter: Option<TokenBucketLimiter>,
+        event_tx: mpsc::Sender<AdaptiveWorkerEvent>,
+    ) -> Arc<AdaptiveWorker> {
+        let w = self.spawn_worker(
+            url,
+            start,
+            end,
+            etag,
+            cookies,
+            referer,
+            user_agent,
+            client,
+            writer,
+            limiter,
+            event_tx,
+        );
+        self.worker_mirrors.insert(w.idx, mirror_id);
+        w
     }
 
     pub fn cancel_all(&self) {

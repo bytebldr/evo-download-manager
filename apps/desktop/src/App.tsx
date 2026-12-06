@@ -125,6 +125,50 @@ export interface DownloadItem {
 
 export type DownloadTask = DownloadItem;
 
+interface PersistedTelemetrySnapshot {
+  speedHistory: number[];
+  uploadHistory: number[];
+  peakSpeedBps: number;
+  elapsedSeconds: number;
+  uploadedBytes: number;
+  updatedAt: number;
+}
+
+const TELEMETRY_CACHE_KEY = "edm_telemetry_snapshots_v1";
+
+function loadTelemetryCacheMap(): Record<string, PersistedTelemetrySnapshot> {
+  try {
+    const raw = localStorage.getItem(TELEMETRY_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function getPersistedTelemetryEntry(id: string): PersistedTelemetrySnapshot | undefined {
+  return loadTelemetryCacheMap()[id];
+}
+
+function savePersistedTelemetryEntry(
+  id: string,
+  entry: Omit<PersistedTelemetrySnapshot, "updatedAt">
+) {
+  try {
+    const map = loadTelemetryCacheMap();
+    map[id] = { ...entry, updatedAt: Date.now() };
+    const keys = Object.keys(map);
+    if (keys.length > 100) {
+      keys
+        .sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0))
+        .slice(0, keys.length - 100)
+        .forEach((k) => delete map[k]);
+    }
+    localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0) => {
   const VIEW_WIDTH = 100;
   const VIEW_HEIGHT = 44;
@@ -642,15 +686,21 @@ export default function App() {
           const itemState = isCompleted ? ("completed" as const) : rawState;
           const finalTotal = isCompleted && total === 0 && done > 0 ? done : total;
           const finalDone = isCompleted && finalTotal > 0 ? finalTotal : done;
+          const cached = !existing ? getPersistedTelemetryEntry(b.id) : undefined;
           const isDownloading = itemState === "downloading";
           const currentBps = isDownloading ? speedVal : 0;
+          const baseSpeedHist = existing?.speedHistory ?? cached?.speedHistory;
           const history = isDownloading
-            ? existing?.speedHistory
-              ? [...existing.speedHistory.slice(-59), currentBps]
+            ? baseSpeedHist
+              ? [...baseSpeedHist.slice(-59), currentBps]
               : [currentBps]
-            : existing?.speedHistory && existing.speedHistory.length > 0
-              ? existing.speedHistory
+            : baseSpeedHist && baseSpeedHist.length > 0
+              ? baseSpeedHist
               : [0];
+          const baseUploadHist = existing?.uploadHistory ?? cached?.uploadHistory ?? [];
+          const basePeak = Math.max(existing?.peakSpeedBps ?? cached?.peakSpeedBps ?? 0, speedVal);
+          const baseElapsed = existing?.elapsedSeconds ?? cached?.elapsedSeconds ?? 0;
+          const baseUploaded = (b as any).uploaded_bytes || existing?.uploadedBytes || cached?.uploadedBytes || 0;
 
           // Single source of truth: preserve live smoothed ETA and connections from telemetry
           const eta = isCompleted
@@ -696,10 +746,10 @@ export default function App() {
             dateAdded: b.created_at ? new Date(b.created_at).toLocaleDateString() : (existing?.dateAdded || "Today"),
             workers: finalWorkers,
             speedHistory: history,
-            uploadHistory: existing?.uploadHistory || [],
-            uploadedBytes: (b as any).uploaded_bytes || existing?.uploadedBytes || 0,
-            peakSpeedBps: Math.max(existing?.peakSpeedBps || 0, speedVal),
-            elapsedSeconds: existing?.elapsedSeconds || 0,
+            uploadHistory: baseUploadHist,
+            uploadedBytes: baseUploaded,
+            peakSpeedBps: basePeak,
+            elapsedSeconds: baseElapsed,
           };
         });
 
@@ -915,6 +965,7 @@ export default function App() {
   interface TelemetrySmoothingState {
     lastValidEta: string;
     lastProgressTime: number;
+    lastTickTime: number;
     speedSamples: number[];
     elapsedSeconds: number;
     lastUiUpdate: number;
@@ -943,6 +994,7 @@ export default function App() {
             smooth = {
               lastValidEta: task.eta || "Calculating...",
               lastProgressTime: Date.now(),
+              lastTickTime: Date.now(),
               speedSamples: [],
               elapsedSeconds: task.elapsedSeconds || 0,
               lastUiUpdate: 0,
@@ -981,9 +1033,11 @@ export default function App() {
             const sizeDone = isFinished && sizeTotal > 0 ? sizeTotal : rawDone;
             const progress = isFinished ? 100 : (phase === "Merging" ? 95 : (phase === "Resolving" ? 0 : rawProgress));
             const now = Date.now();
+            const dtSecs = Math.min(2.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
+            smooth.lastTickTime = now;
 
             if (!isFinished) {
-              smooth.elapsedSeconds += 0.25;
+              smooth.elapsedSeconds += dtSecs;
             } else if (smooth.elapsedSeconds === 0 && (task.elapsedSeconds || 0) > 0) {
               smooth.elapsedSeconds = task.elapsedSeconds || 0;
             }
@@ -1152,6 +1206,16 @@ export default function App() {
               ? (task.elapsedSeconds && task.elapsedSeconds > 0 ? task.elapsedSeconds : Math.floor(smooth.elapsedSeconds))
               : Math.floor(smooth.elapsedSeconds);
 
+            if (isFinished || now - smooth.lastUiUpdate >= 1500) {
+              savePersistedTelemetryEntry(task.id, {
+                speedHistory: history,
+                uploadHistory: ulHistory,
+                peakSpeedBps: peak,
+                elapsedSeconds: finalElapsedSeconds || task.elapsedSeconds || 0,
+                uploadedBytes,
+              });
+            }
+
             return {
               id: task.id,
               sizeDone,
@@ -1170,8 +1234,11 @@ export default function App() {
               uploadedBytes,
             };
           } else {
+            const now = Date.now();
+            const dtSecs = Math.min(2.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
+            smooth.lastTickTime = now;
             if (task.state === "downloading") {
-              smooth.elapsedSeconds += 0.25;
+              smooth.elapsedSeconds += dtSecs;
             }
             return {
               id: task.id,
@@ -1994,21 +2061,21 @@ export default function App() {
                   {filteredDownloads.length === 0 && (
                     <tr>
                       <td colSpan={7} className="py-24 text-center">
-                        <div className="flex flex-col items-center justify-center space-y-3">
-                          <div className="w-12 h-12 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)] shadow-sm">
-                            <Download className="w-6 h-6 stroke-[1.75]" />
+                        <div className="flex flex-col items-center justify-center gap-3">
+                          <div className="w-11 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+                            <Download className="w-5 h-5 stroke-[1.75]" />
                           </div>
                           <div className="space-y-1">
-                            <p className="text-sm font-semibold text-[var(--text-primary)]">No active downloads</p>
-                            <p className="text-xs text-[var(--text-muted)] max-w-sm">
-                              Click "+ Add URL" or paste a download link to begin accelerated transfer.
+                            <p className="text-sm font-medium text-[var(--text-primary)]">No active downloads</p>
+                            <p className="text-xs text-[var(--text-muted)] max-w-xs">
+                              Press Ctrl+N or paste a link to start a download.
                             </p>
                           </div>
                           <button
                             onClick={() => setIsAddModalOpen(true)}
-                            className="mt-2 btn-primary-3d px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            className="mt-1 h-8 px-3.5 rounded-lg text-xs font-medium bg-[var(--btn-contrast-bg)] text-[var(--btn-contrast-text)] hover:bg-[var(--btn-contrast-hover)] active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                           >
-                            <Plus className="w-4 h-4" />
+                            <Plus className="w-3.5 h-3.5 stroke-[2]" />
                             <span>Add Download URL</span>
                           </button>
                         </div>
@@ -2220,21 +2287,21 @@ export default function App() {
                   </div>
                 ))}
                 {filteredDownloads.length === 0 && (
-                  <div className="col-span-full py-24 text-center flex flex-col items-center justify-center space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)] shadow-sm">
-                      <Download className="w-6 h-6 stroke-[1.75]" />
+                  <div className="col-span-full py-24 text-center flex flex-col items-center justify-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+                      <Download className="w-5 h-5 stroke-[1.75]" />
                     </div>
                     <div className="space-y-1">
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">No active downloads</p>
-                      <p className="text-xs text-[var(--text-muted)] max-w-sm">
-                        Click "+ Add URL" or paste a download link to begin accelerated transfer.
+                      <p className="text-sm font-medium text-[var(--text-primary)]">No active downloads</p>
+                      <p className="text-xs text-[var(--text-muted)] max-w-xs">
+                        Press Ctrl+N or paste a link to start a download.
                       </p>
                     </div>
                     <button
                       onClick={() => setIsAddModalOpen(true)}
-                      className="mt-2 btn-primary-3d px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="mt-1 h-8 px-3.5 rounded-lg text-xs font-medium bg-[var(--btn-contrast-bg)] text-[var(--btn-contrast-text)] hover:bg-[var(--btn-contrast-hover)] active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-3.5 h-3.5 stroke-[2]" />
                       <span>Add Download URL</span>
                     </button>
                   </div>

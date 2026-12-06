@@ -41,6 +41,9 @@ pub enum AdaptiveWorkerEvent {
         idx: u32,
         ttfb: Duration,
     },
+    FirstByte {
+        idx: u32,
+    },
     ServerIgnoredRange {
         idx: u32,
     },
@@ -228,6 +231,7 @@ pub struct AdaptiveWorker {
     pub bytes_downloaded: Arc<AtomicU64>,
     pub last_activity_ms: Arc<AtomicU64>,
     pub first_byte_latency_ms: Arc<AtomicU64>,
+    pub first_byte_at_ms: Arc<AtomicU64>,
     pub last_bytes_epoch_ms: Arc<AtomicU64>,
     pub status: Arc<AtomicU8>,
     pub retry_count: Arc<AtomicU32>,
@@ -245,6 +249,7 @@ pub struct AdaptiveWorker {
     pub host_gate: Option<Arc<HostConcurrencyGate>>,
     pub spawn_delay: Duration,
     pub is_hedged: bool,
+    pub mirror_id: usize,
     pub cookies: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
@@ -273,6 +278,7 @@ impl AdaptiveWorker {
             bytes_downloaded: Arc::new(AtomicU64::new(0)),
             last_activity_ms: Arc::new(AtomicU64::new(now)),
             first_byte_latency_ms: Arc::new(AtomicU64::new(u64::MAX)),
+            first_byte_at_ms: Arc::new(AtomicU64::new(0)),
             last_bytes_epoch_ms: Arc::new(AtomicU64::new(0)),
             status: Arc::new(AtomicU8::new(0)), // 0 = Connecting
             retry_count: Arc::new(AtomicU32::new(0)),
@@ -290,6 +296,7 @@ impl AdaptiveWorker {
             host_gate: None,
             spawn_delay: Duration::ZERO,
             is_hedged: false,
+            mirror_id: 0,
             cookies,
             referer,
             user_agent,
@@ -318,6 +325,11 @@ impl AdaptiveWorker {
 
     pub fn with_host_gate(mut self, host_gate: Option<Arc<HostConcurrencyGate>>) -> Self {
         self.host_gate = host_gate;
+        self
+    }
+
+    pub fn with_mirror_id(mut self, mirror_id: usize) -> Self {
+        self.mirror_id = mirror_id;
         self
     }
 
@@ -475,6 +487,16 @@ impl AdaptiveWorker {
 
         self.bytes_downloaded
             .fetch_add(allowed as u64, Ordering::Relaxed);
+        let now_ms = epoch_ms_now();
+        if self
+            .first_byte_at_ms
+            .compare_exchange(0, now_ms, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let _ = event_tx
+                .send(AdaptiveWorkerEvent::FirstByte { idx: self.idx })
+                .await;
+        }
         self.mark_activity();
 
         let _ = event_tx
@@ -626,7 +648,18 @@ impl AdaptiveWorker {
             let _host_permit = if let Some(ref gate) = self.host_gate {
                 match gate.acquire(&self.cancelled, request_timeout).await {
                     Some(p) => Some(AcquiredPermit::Gate(p)),
-                    None => return,
+                    None => {
+                        if !self.cancelled.load(Ordering::Relaxed) {
+                            self.set_status(WorkerStatus::Failed);
+                            let _ = event_tx
+                                .send(AdaptiveWorkerEvent::Failed {
+                                    idx: self.idx,
+                                    reason: "Host concurrency gate acquire timeout".to_string(),
+                                })
+                                .await;
+                        }
+                        return;
+                    }
                 }
             } else if let Some(ref sem) = self.host_semaphore {
                 tokio::select! {

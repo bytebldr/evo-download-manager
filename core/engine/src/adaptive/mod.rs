@@ -17,6 +17,7 @@ pub use range_set::RangeSet;
 pub use scheduler::WorkScheduler;
 pub use types::{
     AccelerationMode, AccelerationProfile, AdaptiveConfig, AdaptiveDecision, AdaptiveTelemetry,
-    TransportProtocol, WorkerStatus, WorkerTelemetry,
+    AdaptiveTuning, BottleneckClass, ControllerPhase, TransportProtocol, WorkerStatus,
+    WorkerTelemetry,
 };
 pub use worker::{AdaptiveWorker, AdaptiveWorkerEvent};

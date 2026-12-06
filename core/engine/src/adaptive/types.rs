@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -68,6 +69,107 @@ fn default_max_hedged_workers() -> u32 {
     2
 }
 
+/// Centralized tuning parameters for the linear-ramp adaptive engine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdaptiveTuning {
+    pub max_connections_per_download: u32,
+    pub ramp_step: u32,
+    pub warmup_secs: f64,
+    pub max_warmup_wait_secs: f64,
+    pub window_secs: f64,
+    pub decision_confirm_windows: u32,
+    pub slope_steps: usize,
+    pub ramp_continue_ratio: f64,
+    pub ramp_fail_confirm: u32,
+    pub knee_fraction: f64,
+    pub reprobe_interval_secs: u64,
+    pub server_cap_ttl_secs: u64,
+    pub slow_lane_ratio: f64,
+    pub replace_cooldown_secs: u64,
+    pub chunk_target_secs: u64,
+    pub min_chunk_bytes: u64,
+    pub max_chunk_bytes: u64,
+    pub collapse_ratio: f64,
+}
+
+impl Default for AdaptiveTuning {
+    fn default() -> Self {
+        Self {
+            max_connections_per_download: 64,
+            ramp_step: 1,
+            warmup_secs: 1.0,
+            max_warmup_wait_secs: 4.0,
+            window_secs: 2.0,
+            decision_confirm_windows: 3,
+            slope_steps: 4,
+            ramp_continue_ratio: 0.4,
+            ramp_fail_confirm: 2,
+            knee_fraction: 0.95,
+            reprobe_interval_secs: 25,
+            server_cap_ttl_secs: 300,
+            slow_lane_ratio: 0.5,
+            replace_cooldown_secs: 10,
+            chunk_target_secs: 3,
+            min_chunk_bytes: 256 * 1024,      // 256 KiB
+            max_chunk_bytes: 16 * 1024 * 1024, // 16 MiB
+            collapse_ratio: 0.5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BottleneckClass {
+    ServerPerConnThrottle,
+    LinkSaturated,
+    ServerConnLimit,
+    LocalDiskLimited,
+    UserLimited,
+    HostGateLimited,
+    #[default]
+    Unknown,
+}
+
+impl BottleneckClass {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ServerPerConnThrottle => "ServerPerConnThrottle",
+            Self::LinkSaturated => "LinkSaturated",
+            Self::ServerConnLimit => "ServerConnLimit",
+            Self::LocalDiskLimited => "LocalDiskLimited",
+            Self::UserLimited => "UserLimited",
+            Self::HostGateLimited => "HostGateLimited",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerPhase {
+    #[default]
+    Ramp,
+    Search,
+    Hold,
+    Reprobe,
+    Limited,
+    FallbackSingleStream,
+}
+
+impl ControllerPhase {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ramp => "Ramp",
+            Self::Search => "Search",
+            Self::Hold => "Hold",
+            Self::Reprobe => "Reprobe",
+            Self::Limited => "Limited",
+            Self::FallbackSingleStream => "FallbackSingleStream",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdaptiveConfig {
     pub initial_connections: u32,
@@ -91,20 +193,22 @@ pub struct AdaptiveConfig {
     pub max_hedged_workers: u32,
     #[serde(default)]
     pub profile: AccelerationProfile,
+    #[serde(default)]
+    pub tuning: AdaptiveTuning,
 }
 
 impl Default for AdaptiveConfig {
     fn default() -> Self {
         Self {
-            initial_connections: 4,
+            initial_connections: 1,
             min_connections: 1,
             max_connections: 64,
             max_connections_per_host: 64,
-            min_chunk_size: 512 * 1024, // 512 KiB
+            min_chunk_size: 256 * 1024, // 256 KiB
             sample_interval: Duration::from_millis(250),
-            cooldown_duration: Duration::from_secs(3),
-            throughput_gain_threshold: 0.08, // +8% sustained gain required
-            throughput_drop_threshold: -0.15, // -15% hysteresis against transient jitter
+            cooldown_duration: Duration::from_secs(2),
+            throughput_gain_threshold: 0.08,
+            throughput_drop_threshold: -0.15,
             stall_timeout: Duration::from_secs(8),
             max_worker_retries: 5,
             auto_scale: true,
@@ -112,6 +216,7 @@ impl Default for AdaptiveConfig {
             enable_hedged_requests: true,
             max_hedged_workers: 2,
             profile: AccelerationProfile::Balanced,
+            tuning: AdaptiveTuning::default(),
         }
     }
 }
@@ -203,6 +308,28 @@ pub struct AdaptiveTelemetry {
     pub http_503_count: u32,
     #[serde(default)]
     pub reset_count: u32,
+    #[serde(default)]
+    pub bottleneck: BottleneckClass,
+    #[serde(default)]
+    pub mirror_lanes: HashMap<String, u32>,
+    #[serde(default)]
+    pub server_cap: Option<u32>,
+    #[serde(default)]
+    pub server_cap_ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub global_share: u32,
+    #[serde(default)]
+    pub slope: f64,
+    #[serde(default)]
+    pub fair_share_bps: f64,
+    #[serde(default)]
+    pub median_conn_bps: f64,
+    #[serde(default)]
+    pub warm_lanes: u32,
+    #[serde(default)]
+    pub guard_fired: Option<String>,
+    #[serde(default)]
+    pub decision_log: Vec<String>,
 }
 
 impl Default for AdaptiveTelemetry {
@@ -240,6 +367,17 @@ impl Default for AdaptiveTelemetry {
             http_429_count: 0,
             http_503_count: 0,
             reset_count: 0,
+            bottleneck: BottleneckClass::Unknown,
+            mirror_lanes: HashMap::new(),
+            server_cap: None,
+            server_cap_ttl_secs: None,
+            global_share: 0,
+            slope: 0.0,
+            fair_share_bps: 0.0,
+            median_conn_bps: 0.0,
+            warm_lanes: 0,
+            guard_fired: None,
+            decision_log: Vec::new(),
         }
     }
 }

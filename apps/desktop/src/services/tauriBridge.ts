@@ -34,6 +34,18 @@ export interface BackendTelemetry {
   live_workers?: number;
   max_allowed_connections: number;
   mode: "auto" | "optimizing" | "stable" | "limited" | "fallback_single_stream";
+  phase?: string | null;
+  bottleneck?: string;
+  mirror_lanes?: Record<string, number>;
+  server_cap?: number | null;
+  server_cap_ttl_secs?: number | null;
+  global_share?: number;
+  slope?: number;
+  fair_share_bps?: number;
+  median_conn_bps?: number;
+  warm_lanes?: number;
+  guard_fired?: string | null;
+  decision_log?: string[];
   eta_seconds: number | null;
   decision_reason: string;
   workers: Array<{
