@@ -58,6 +58,7 @@ export interface BackendTelemetry {
     status: string;
     retry_count: number;
   }>;
+  completed_ranges?: [number, number][];
 }
 
 export async function tauriProbeUrl(url: string): Promise<BackendProbeResult> {

@@ -115,6 +115,7 @@ export interface DownloadItem {
   createdAt: number;
   dateAdded: string;
   workers?: WorkerInfo[];
+  completedRanges?: [number, number][];
   speedHistory?: number[];
   uploadHistory?: number[];
   peakSpeedBps?: number;
@@ -1227,6 +1228,7 @@ export default function App() {
               connections: smooth.displayedConns,
               state: isFinished ? ("completed" as const) : ("downloading" as const),
               workers: newWorkers,
+              completedRanges: telem.completed_ranges ?? task.completedRanges,
               speedHistory: history,
               uploadHistory: ulHistory,
               peakSpeedBps: peak,

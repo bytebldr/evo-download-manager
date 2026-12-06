@@ -31,6 +31,7 @@ export interface InspectorDownloadItem {
   domain: string;
   dateAdded: string;
   workers?: WorkerInfo[];
+  completedRanges?: [number, number][];
   speedHistory?: number[];
   uploadHistory?: number[];
   peakSpeedBps?: number;
@@ -270,7 +271,8 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                       workersList,
                       totalBytes,
                       download.sizeDone,
-                      false
+                      false,
+                      download.completedRanges
                     );
 
                     return (

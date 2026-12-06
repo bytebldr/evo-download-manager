@@ -105,6 +105,20 @@ impl WorkScheduler {
         self.pending_ranges.insert(new_start, new_end);
     }
 
+    /// Pops a proportional share of the front pending range based on `remaining_slots`,
+    /// ensuring workers divide remaining work evenly instead of taking small fixed chunks.
+    pub fn pop_proportional_chunk(
+        &mut self,
+        remaining_slots: u32,
+        min_chunk: u64,
+    ) -> Option<(u64, u64)> {
+        let (&start, &end) = self.pending_ranges.iter().next()?;
+        let len = end.saturating_sub(start).saturating_add(1);
+        let slots = (remaining_slots as u64).max(1);
+        let share = (len / slots).max(min_chunk.max(64 * 1024)).min(len);
+        self.pop_pending_chunk(share)
+    }
+
     /// Pops up to `chunk_bytes` from the front of the pending range queue.
     pub fn pop_pending_chunk(&mut self, chunk_bytes: u64) -> Option<(u64, u64)> {
         let (&start, &end) = self.pending_ranges.iter().next()?;

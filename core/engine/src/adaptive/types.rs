@@ -287,6 +287,8 @@ pub struct AdaptiveTelemetry {
     #[serde(default)]
     pub phase: Option<String>,
     pub workers: Vec<WorkerTelemetry>,
+    #[serde(default)]
+    pub completed_ranges: Vec<(u64, u64)>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub negotiated_protocol: String,
@@ -356,6 +358,7 @@ impl Default for AdaptiveTelemetry {
             decision_reason: String::new(),
             phase: None,
             workers: Vec::new(),
+            completed_ranges: Vec::new(),
             updated_at: Utc::now(),
             negotiated_protocol: String::new(),
             hedged_requests_won: 0,

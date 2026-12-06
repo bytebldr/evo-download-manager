@@ -850,7 +850,9 @@ impl AdaptiveEngine {
                     task.config.tuning.min_chunk_bytes,
                     task.config.tuning.max_chunk_bytes,
                 );
-                if let Some((cs, ce)) = scheduler.pop_pending_chunk(init_chunk) {
+                if let Some((cs, ce)) =
+                    scheduler.pop_proportional_chunk(1, task.config.tuning.min_chunk_bytes)
+                {
                     scheduler.spawn_worker_on_mirror(
                         mirrors[0].url.clone(),
                         0,
@@ -1375,7 +1377,14 @@ impl AdaptiveEngine {
                                         task.config.tuning.min_chunk_bytes,
                                         task.config.tuning.max_chunk_bytes,
                                     );
-                                    if let Some((cs, ce)) = scheduler.pop_pending_chunk(chunk_sz) {
+                                    let remaining_slots = controller
+                                        .current_connections()
+                                        .saturating_sub(scheduler.active_count())
+                                        .max(1);
+                                    if let Some((cs, ce)) = scheduler.pop_proportional_chunk(
+                                        remaining_slots,
+                                        task.config.tuning.min_chunk_bytes,
+                                    ) {
                                         let m_idx = pick_best_mirror(
                                             &mut mirrors,
                                             &scheduler,
@@ -1778,7 +1787,14 @@ impl AdaptiveEngine {
                                         task.config.tuning.min_chunk_bytes,
                                         task.config.tuning.max_chunk_bytes,
                                     );
-                                    if let Some((cs, ce)) = scheduler.pop_pending_chunk(chunk_sz) {
+                                    let remaining_slots = controller
+                                        .current_connections()
+                                        .saturating_sub(scheduler.active_count())
+                                        .max(1);
+                                    if let Some((cs, ce)) = scheduler.pop_proportional_chunk(
+                                        remaining_slots,
+                                        task.config.tuning.min_chunk_bytes,
+                                    ) {
                                         scheduler.spawn_worker_on_mirror(
                                             m.url.clone(),
                                             m.id,
@@ -2018,6 +2034,7 @@ impl AdaptiveEngine {
                             decision_reason: controller.status_reason().to_string(),
                             phase: Some(controller.phase().as_str().to_string()),
                             workers: scheduler.get_telemetry_snapshot(),
+                            completed_ranges: range_set.ranges().to_vec(),
                             updated_at: Utc::now(),
                             negotiated_protocol: controller.protocol().as_str().to_string(),
                             hedged_requests_won: scheduler.hedged_requests_won(),

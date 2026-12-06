@@ -18,7 +18,8 @@ export function getMergedProgressSpans(
   workers: WorkerByteSpan[] | undefined,
   sizeTotal: number,
   sizeDone: number,
-  isComplete: boolean
+  isComplete: boolean,
+  persistedRanges?: [number, number][]
 ): ProgressSpan[] {
   if (sizeTotal <= 0) {
     return [];
@@ -29,18 +30,29 @@ export function getMergedProgressSpans(
     return [{ startPct: 0, widthPct: 100 }];
   }
 
-  if (!workers || workers.length === 0) {
+  const hasWorkers = Boolean(workers && workers.length > 0);
+  const hasPersisted = Boolean(persistedRanges && persistedRanges.length > 0);
+  if (!hasWorkers && !hasPersisted) {
     const pct = Math.min(100, Math.max(0, (sizeDone / sizeTotal) * 100));
     return pct > 0 ? [{ startPct: 0, widthPct: pct }] : [];
   }
 
-  // Collect downloaded byte intervals [w.start, Math.min(w.end, w.pos)]
+  // Collect downloaded byte intervals from persisted RangeSet + active workers [w.start, Math.min(w.end, w.pos)]
   const completedRanges: [number, number][] = [];
-  for (const w of workers) {
-    const rangeStart = w.start;
-    const rangeEnd = Math.min(w.end, Math.max(w.start, w.pos));
-    if (rangeEnd > rangeStart) {
-      completedRanges.push([rangeStart, rangeEnd]);
+  if (persistedRanges) {
+    for (const [s, e] of persistedRanges) {
+      if (e >= s) {
+        completedRanges.push([s, Math.min(sizeTotal, e + 1)]);
+      }
+    }
+  }
+  if (workers) {
+    for (const w of workers) {
+      const rangeStart = w.start;
+      const rangeEnd = Math.min(w.end, Math.max(w.start, w.pos));
+      if (rangeEnd > rangeStart) {
+        completedRanges.push([rangeStart, rangeEnd]);
+      }
     }
   }
 
