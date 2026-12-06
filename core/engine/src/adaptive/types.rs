@@ -111,7 +111,7 @@ impl Default for AdaptiveTuning {
             slow_lane_ratio: 0.5,
             replace_cooldown_secs: 10,
             chunk_target_secs: 3,
-            min_chunk_bytes: 256 * 1024,      // 256 KiB
+            min_chunk_bytes: 256 * 1024,       // 256 KiB
             max_chunk_bytes: 16 * 1024 * 1024, // 16 MiB
             collapse_ratio: 0.5,
         }

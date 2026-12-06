@@ -121,7 +121,9 @@ impl GlobalBudgetAllocator {
             }
             return;
         }
-        let min_floor = (self.total_budget / (2 * count)).max(4).min(self.total_budget);
+        let min_floor = (self.total_budget / (2 * count))
+            .max(4)
+            .min(self.total_budget);
         let mut held_sum = 0u32;
         let mut ramping_ids = Vec::new();
         let mut holding_ids = Vec::new();
@@ -747,7 +749,10 @@ impl AdaptiveEngine {
                         };
                         if size_ok && digest_ok {
                             let id = mirrors.len();
-                            info!("Validated mirror {} for task {}: {}", id, task.id, mp.final_url);
+                            info!(
+                                "Validated mirror {} for task {}: {}",
+                                id, task.id, mp.final_url
+                            );
                             mirrors.push(MirrorLaneState {
                                 id,
                                 url: mp.final_url,
@@ -772,7 +777,10 @@ impl AdaptiveEngine {
                         );
                     }
                     Err(e) => {
-                        warn!("Rejected mirror {} for task {}: probe failed: {}", m_url, task.id, e);
+                        warn!(
+                            "Rejected mirror {} for task {}: probe failed: {}",
+                            m_url, task.id, e
+                        );
                     }
                 }
             }

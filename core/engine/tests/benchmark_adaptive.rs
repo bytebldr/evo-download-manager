@@ -171,6 +171,11 @@ async fn benchmark_baseline_vs_adaptive() {
         min_chunk_size: 1024 * 1024,
         sample_interval: Duration::from_millis(50),
         cooldown_duration: Duration::from_millis(100),
+        tuning: edm_core::AdaptiveTuning {
+            warmup_secs: 0.05,
+            window_secs: 0.05,
+            ..Default::default()
+        },
         ..Default::default()
     };
 

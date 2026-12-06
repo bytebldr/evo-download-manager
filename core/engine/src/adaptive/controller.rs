@@ -462,7 +462,12 @@ impl AdaptiveController {
             return curr_t - prev_t;
         }
         let n_f = len as f64;
-        let mean_x: f64 = self.step_history.iter().map(|&(n, _)| n as f64).sum::<f64>() / n_f;
+        let mean_x: f64 = self
+            .step_history
+            .iter()
+            .map(|&(n, _)| n as f64)
+            .sum::<f64>()
+            / n_f;
         let mean_y: f64 = self.step_history.iter().map(|&(_, t)| t).sum::<f64>() / n_f;
         let mut num = 0.0;
         let mut den = 0.0;
@@ -664,7 +669,14 @@ impl AdaptiveController {
             self.mode = AccelerationMode::Limited;
             self.phase = ControllerPhase::Limited;
             self.bottleneck = BottleneckClass::ServerConnLimit;
-            self.last_guard_fired = Some(if sample.has_http_429 { "http_429" } else { "connect_reset_cap" }.into());
+            self.last_guard_fired = Some(
+                if sample.has_http_429 {
+                    "http_429"
+                } else {
+                    "connect_reset_cap"
+                }
+                .into(),
+            );
             self.probe_waiting_warmup = false;
             self.last_adjustment = now;
             self.transient_errors.clear();
@@ -756,7 +768,10 @@ impl AdaptiveController {
         if !self.config.auto_scale {
             self.phase = ControllerPhase::Hold;
             self.mode = AccelerationMode::Stable;
-            let reason = format!("Fixed concurrency held at {} streams", self.current_connections);
+            let reason = format!(
+                "Fixed concurrency held at {} streams",
+                self.current_connections
+            );
             self.status_reason = reason.clone();
             self.push_decision_log(now, &sample);
             return AdaptiveDecision::HoldStable {
@@ -861,11 +876,16 @@ impl AdaptiveController {
                         self.push_decision_log(now, &sample);
                         return AdaptiveDecision::ScaleDown { from, to, reason };
                     }
-                    let wait_elapsed = now.saturating_duration_since(self.probe_started_at).as_secs_f64();
-                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs {
+                    let wait_elapsed = now
+                        .saturating_duration_since(self.probe_started_at)
+                        .as_secs_f64();
+                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs
+                    {
                         let reason = format!(
                             "Waiting for lane {} warmup ({:.1}s / {:.1}s)",
-                            self.current_connections, wait_elapsed, self.config.tuning.max_warmup_wait_secs
+                            self.current_connections,
+                            wait_elapsed,
+                            self.config.tuning.max_warmup_wait_secs
                         );
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
@@ -948,10 +968,8 @@ impl AdaptiveController {
                     self.ramp_fail_streak = 0;
                     self.bottleneck = BottleneckClass::ServerPerConnThrottle;
                     if rtt_paused {
-                        let reason = format!(
-                            "Advisory RTT elevated; pausing ramp at {} streams",
-                            n
-                        );
+                        let reason =
+                            format!("Advisory RTT elevated; pausing ramp at {} streams", n);
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
                         return AdaptiveDecision::HoldStable {
@@ -960,7 +978,9 @@ impl AdaptiveController {
                         };
                     }
                     if n < ceiling {
-                        let to = n.saturating_add(self.config.tuning.ramp_step.max(1)).min(ceiling);
+                        let to = n
+                            .saturating_add(self.config.tuning.ramp_step.max(1))
+                            .min(ceiling);
                         self.stable_target = to;
                         self.current_connections = to;
                         self.probe_waiting_warmup = true;
@@ -1106,7 +1126,8 @@ impl AdaptiveController {
 
                 // Collapse check: < collapse_ratio * held_baseline for decision_confirm_windows
                 if self.held_baseline_bps > 0.0
-                    && self.rolling_throughput_bps < self.config.tuning.collapse_ratio * self.held_baseline_bps
+                    && self.rolling_throughput_bps
+                        < self.config.tuning.collapse_ratio * self.held_baseline_bps
                 {
                     self.collapse_streak = self.collapse_streak.saturating_add(1);
                     if self.collapse_streak >= self.config.tuning.decision_confirm_windows {
@@ -1135,7 +1156,8 @@ impl AdaptiveController {
                 }
 
                 // Periodic reprobe
-                let reprobe_interval = Duration::from_secs(self.config.tuning.reprobe_interval_secs);
+                let reprobe_interval =
+                    Duration::from_secs(self.config.tuning.reprobe_interval_secs);
                 if now.saturating_duration_since(self.last_reprobe_at) >= reprobe_interval {
                     let n = self.current_connections;
                     let try_up = self.reprobe_dir == ReprobeDirection::Up && n < ceiling;
@@ -1154,7 +1176,11 @@ impl AdaptiveController {
                         let reason = format!("Hold reprobe: testing N+1 ({} -> {})", n, to);
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
-                        return AdaptiveDecision::ScaleUp { from: n, to, reason };
+                        return AdaptiveDecision::ScaleUp {
+                            from: n,
+                            to,
+                            reason,
+                        };
                     } else if n > min_allowed {
                         self.reprobe_from = n;
                         self.reprobe_confirm_windows = 0;
@@ -1168,7 +1194,11 @@ impl AdaptiveController {
                         let reason = format!("Hold reprobe: testing N-1 ({} -> {})", n, to);
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
-                        return AdaptiveDecision::ScaleDown { from: n, to, reason };
+                        return AdaptiveDecision::ScaleDown {
+                            from: n,
+                            to,
+                            reason,
+                        };
                     } else {
                         self.reprobe_dir = ReprobeDirection::Up;
                         self.last_reprobe_at = now;
@@ -1189,8 +1219,11 @@ impl AdaptiveController {
             }
             ControllerPhase::Reprobe => {
                 if self.probe_waiting_warmup {
-                    let wait_elapsed = now.saturating_duration_since(self.probe_started_at).as_secs_f64();
-                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs {
+                    let wait_elapsed = now
+                        .saturating_duration_since(self.probe_started_at)
+                        .as_secs_f64();
+                    if !sample.probe_warm && wait_elapsed < self.config.tuning.max_warmup_wait_secs
+                    {
                         return AdaptiveDecision::HoldStable {
                             connections: self.current_connections,
                             reason: "Reprobe waiting for warmup".into(),
@@ -1225,7 +1258,8 @@ impl AdaptiveController {
                         connections: self.current_connections,
                         reason: format!(
                             "Reprobe confirming ({}/{})",
-                            self.reprobe_confirm_windows, self.config.tuning.decision_confirm_windows
+                            self.reprobe_confirm_windows,
+                            self.config.tuning.decision_confirm_windows
                         ),
                     };
                 }
@@ -1286,7 +1320,10 @@ impl AdaptiveController {
                         let to = self.reprobe_from;
                         self.current_connections = to;
                         self.stable_target = to;
-                        let reason = format!("Reprobe N-1 dropped below knee; restoring {} -> {}", from, to);
+                        let reason = format!(
+                            "Reprobe N-1 dropped below knee; restoring {} -> {}",
+                            from, to
+                        );
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
                         AdaptiveDecision::ScaleUp { from, to, reason }
@@ -1304,7 +1341,6 @@ impl AdaptiveController {
 }
 
 #[cfg(test)]
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,7 +1397,11 @@ mod tests {
                     bytes_transferred: bytes,
                     sample_duration: tick,
                     has_http_429: hit_429,
-                    retry_after: if hit_429 { Some(Duration::from_secs(5)) } else { None },
+                    retry_after: if hit_429 {
+                        Some(Duration::from_secs(5))
+                    } else {
+                        None
+                    },
                     probe_warm: warm,
                     warm_lanes: if warm { n } else { n.saturating_sub(1) },
                     active_workers: n,
@@ -1373,7 +1413,13 @@ mod tests {
             );
             match dec {
                 AdaptiveDecision::ScaleUp { from, to, .. } => {
-                    assert_eq!(to, from + 1, "Ramp step must be +1 (got {} -> {})", from, to);
+                    assert_eq!(
+                        to,
+                        from + 1,
+                        "Ramp step must be +1 (got {} -> {})",
+                        from,
+                        to
+                    );
                     last_scale_at = now;
                     targets.push(to);
                 }
@@ -1518,7 +1564,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(dec, AdaptiveDecision::HoldStable { connections: 1, .. }));
+        assert!(matches!(
+            dec,
+            AdaptiveDecision::HoldStable { connections: 1, .. }
+        ));
         assert_eq!(ctrl.bottleneck(), BottleneckClass::LocalDiskLimited);
     }
 
@@ -1550,7 +1599,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(dec, AdaptiveDecision::HoldStable { connections: 1, .. }));
+        assert!(matches!(
+            dec,
+            AdaptiveDecision::HoldStable { connections: 1, .. }
+        ));
         assert_eq!(ctrl.bottleneck(), BottleneckClass::UserLimited);
     }
 

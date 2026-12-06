@@ -30,10 +30,7 @@ struct MockServerState {
     per_conn_delay_ms: u64,
 }
 
-async fn handle_file(
-    State(state): State<MockServerState>,
-    headers: HeaderMap,
-) -> Response {
+async fn handle_file(State(state): State<MockServerState>, headers: HeaderMap) -> Response {
     let cur = state.active_conns.fetch_add(1, Ordering::AcqRel) + 1;
     struct ConnGuard(Arc<AtomicU32>);
     impl Drop for ConnGuard {
@@ -92,7 +89,14 @@ async fn handle_file(
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_LENGTH, full.len())
-        .header(header::ACCEPT_RANGES, if state.support_range.load(Ordering::Relaxed) { "bytes" } else { "none" })
+        .header(
+            header::ACCEPT_RANGES,
+            if state.support_range.load(Ordering::Relaxed) {
+                "bytes"
+            } else {
+                "none"
+            },
+        )
         .header(header::ETAG, etag)
         .body(Body::from(full))
         .unwrap()
@@ -168,7 +172,10 @@ async fn test_http_integration_linear_ramp_and_hash_verified() {
 
     let logs = telemetry_seen.lock().unwrap();
     let last = logs.last().expect("telemetry emitted");
-    assert!(!last.decision_log.is_empty(), "decision_log must be populated");
+    assert!(
+        !last.decision_log.is_empty(),
+        "decision_log must be populated"
+    );
 }
 
 #[tokio::test]
@@ -228,7 +235,10 @@ async fn test_http_integration_rejects_mismatched_mirror_and_uses_valid_mirror()
         ..Default::default()
     };
 
-    let out = engine.download(task, None).await.expect("mirrored download should succeed");
+    let out = engine
+        .download(task, None)
+        .await
+        .expect("mirrored download should succeed");
     let actual_bytes = std::fs::read(&out).unwrap();
     assert_eq!(sha256_hex(&actual_bytes), expected_hash);
 }
@@ -261,7 +271,10 @@ async fn test_http_integration_server_ignored_range_fallback() {
         ..Default::default()
     };
 
-    let out = engine.download(task, None).await.expect("fallback download should succeed");
+    let out = engine
+        .download(task, None)
+        .await
+        .expect("fallback download should succeed");
     let actual_bytes = std::fs::read(&out).unwrap();
     assert_eq!(sha256_hex(&actual_bytes), expected_hash);
 }
@@ -325,7 +338,10 @@ async fn test_http_integration_cancel_and_resume() {
         ..Default::default()
     };
 
-    let out = engine.download(task2, None).await.expect("resume should succeed");
+    let out = engine
+        .download(task2, None)
+        .await
+        .expect("resume should succeed");
     let actual_bytes = std::fs::read(&out).unwrap();
     assert_eq!(sha256_hex(&actual_bytes), expected_hash);
 }

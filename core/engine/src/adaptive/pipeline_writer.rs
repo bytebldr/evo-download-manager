@@ -89,7 +89,10 @@ impl PipelinedWriterTx {
         Ok(())
     }
 
-    pub fn write_chunk(&self, chunk: WriteChunk) -> impl std::future::Future<Output = io::Result<()>> + '_ {
+    pub fn write_chunk(
+        &self,
+        chunk: WriteChunk,
+    ) -> impl std::future::Future<Output = io::Result<()>> + '_ {
         self.write_bytes_at(chunk.offset, chunk.data)
     }
 

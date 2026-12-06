@@ -244,55 +244,50 @@ async fn test_single_stream_fallback_norange() {
 
 #[test]
 fn test_adaptive_controller_decisions() {
-    let config = AdaptiveConfig {
-        initial_connections: 2,
+    let mut config = AdaptiveConfig {
         min_connections: 1,
         max_connections: 8,
-        cooldown_duration: Duration::from_millis(50),
-        throughput_gain_threshold: 0.08,
-        throughput_drop_threshold: -0.05,
         ..Default::default()
     };
+    config.tuning.warmup_secs = 0.5;
+    config.tuning.window_secs = 1.0;
 
     let mut controller = AdaptiveController::new(config, true);
-    assert_eq!(controller.current_connections(), 2);
-    assert_eq!(controller.mode(), AccelerationMode::Auto);
+    assert_eq!(controller.current_connections(), 1);
+    assert_eq!(controller.mode(), AccelerationMode::Optimizing);
 
-    // Sample 1: Baseline sample (1 MB in 1 sec = 8 Mbps) -> smooth probe 2 -> 3
-    std::thread::sleep(Duration::from_millis(60));
-    let dec1 = controller.evaluate_sample(1_000_000, Duration::from_secs(1), 0, false, None);
+    let mut now = std::time::Instant::now();
+
+    // Window 1 at N=1 (1 MB in 1 sec = 8 Mbps) -> linear step 1 -> 2
+    now += Duration::from_secs(1);
+    let dec1 =
+        controller.evaluate_sample_at(now, 1_000_000, Duration::from_secs(1), 0, false, None);
     match dec1 {
+        AdaptiveDecision::ScaleUp { from, to, .. } => {
+            assert_eq!(from, 1);
+            assert_eq!(to, 2);
+        }
+        other => panic!("Expected ScaleUp 1->2, got {:?}", other),
+    }
+
+    // Warmup tick for lane 2, then Window 2 at N=2 (2 MB in 1 sec = 16 Mbps) -> linear step 2 -> 3
+    now += Duration::from_secs(1);
+    let _ = controller.evaluate_sample_at(now, 1_500_000, Duration::from_secs(1), 0, false, None);
+    now += Duration::from_secs(1);
+    let dec2 =
+        controller.evaluate_sample_at(now, 2_000_000, Duration::from_secs(1), 0, false, None);
+    match dec2 {
         AdaptiveDecision::ScaleUp { from, to, .. } => {
             assert_eq!(from, 2);
             assert_eq!(to, 3);
         }
-        _ => panic!("Expected ScaleUp probe"),
+        other => panic!("Expected ScaleUp 2->3, got {:?}", other),
     }
 
-    // Sample 2: Meaningful sustained gain (+50% throughput = 12 Mbps) -> smooth step 3 -> 4
-    std::thread::sleep(Duration::from_millis(60));
-    let dec2 = controller.evaluate_sample(1_500_000, Duration::from_secs(1), 0, false, None);
-    match dec2 {
-        AdaptiveDecision::ScaleUp { from, to, .. } => {
-            assert_eq!(from, 3);
-            assert_eq!(to, 4);
-        }
-        other => panic!("Expected ScaleUp on gain, got {:?}", other),
-    }
-
-    // Sample 3: Degradation (-60% throughput drop -> smooth back off 4 -> 3)
-    std::thread::sleep(Duration::from_millis(60));
-    let dec3 = controller.evaluate_sample(400_000, Duration::from_secs(1), 0, false, None);
-    match dec3 {
-        AdaptiveDecision::ScaleDown { from, to, .. } => {
-            assert_eq!(from, 4);
-            assert_eq!(to, 3);
-        }
-        other => panic!("Expected ScaleDown on degradation, got {:?}", other),
-    }
-
-    // Sample 4: HTTP 429 rate limit
-    let dec4 = controller.evaluate_sample(
+    // HTTP 429 rate limit
+    now += Duration::from_secs(1);
+    let dec4 = controller.evaluate_sample_at(
+        now,
         100_000,
         Duration::from_secs(1),
         0,
@@ -304,7 +299,7 @@ fn test_adaptive_controller_decisions() {
             assert_eq!(retry_after, Some(Duration::from_secs(5)));
             assert_eq!(controller.mode(), AccelerationMode::Limited);
         }
-        _ => panic!("Expected LimitRate on 429"),
+        other => panic!("Expected LimitRate on 429, got {:?}", other),
     }
 }
 

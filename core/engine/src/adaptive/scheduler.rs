@@ -1191,7 +1191,9 @@ impl WorkScheduler {
                     && self.worker_mirror(w.idx) == mirror_id
                     && matches!(
                         w.get_status(),
-                        WorkerStatus::Connecting | WorkerStatus::Downloading | WorkerStatus::Stalled
+                        WorkerStatus::Connecting
+                            | WorkerStatus::Downloading
+                            | WorkerStatus::Stalled
                     )
             })
             .count() as u32
@@ -1214,17 +1216,7 @@ impl WorkScheduler {
         event_tx: mpsc::Sender<AdaptiveWorkerEvent>,
     ) -> Arc<AdaptiveWorker> {
         let w = self.spawn_worker(
-            url,
-            start,
-            end,
-            etag,
-            cookies,
-            referer,
-            user_agent,
-            client,
-            writer,
-            limiter,
-            event_tx,
+            url, start, end, etag, cookies, referer, user_agent, client, writer, limiter, event_tx,
         );
         self.worker_mirrors.insert(w.idx, mirror_id);
         w
