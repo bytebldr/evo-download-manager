@@ -577,7 +577,7 @@ pub async fn remove_download_task(
     // 5. Always delete partial/temp files when incomplete; delete completed files only if delete_file == true
     let is_completed = maybe_record
         .as_ref()
-        .is_some_and(|r| r.state == edm_core::DownloadState::Completed);
+        .is_some_and(|r| r.state == edm_ipc::DownloadState::Completed);
     if delete_file || !is_completed {
         if let Some(r) = maybe_record {
             let base_dir = PathBuf::from(&r.save_dir);
@@ -602,7 +602,9 @@ pub async fn remove_download_task(
                         for entry in entries.flatten() {
                             let p = entry.path();
                             if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                                if name.starts_with(stem) && (name.ends_with(".part") || name.ends_with(".ytdl")) {
+                                if name.starts_with(stem)
+                                    && (name.ends_with(".part") || name.ends_with(".ytdl"))
+                                {
                                     candidates.push(p);
                                 }
                             }

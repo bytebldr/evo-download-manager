@@ -158,14 +158,17 @@ impl LifecycleManager {
                 } else {
                     // Recreate main window on-demand using WebviewWindowBuilder
                     info!("Recreating main webview window on-demand...");
-                    let builder =
-                        WebviewWindowBuilder::new(&app_cb, "main", WebviewUrl::App("index.html".into()))
-                            .title("EDM — Evo Download Manager")
-                            .inner_size(950.0, 660.0)
-                            .min_inner_size(950.0, 660.0)
-                            .center()
-                            .decorations(false)
-                            .transparent(false);
+                    let builder = WebviewWindowBuilder::new(
+                        &app_cb,
+                        "main",
+                        WebviewUrl::App("index.html".into()),
+                    )
+                    .title("EDM — Evo Download Manager")
+                    .inner_size(950.0, 660.0)
+                    .min_inner_size(950.0, 660.0)
+                    .center()
+                    .decorations(false)
+                    .transparent(false);
 
                     match builder.build() {
                         Ok(w) => {

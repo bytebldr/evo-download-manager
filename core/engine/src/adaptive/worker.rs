@@ -467,7 +467,12 @@ impl AdaptiveWorker {
         impl Drop for PosRollbackGuard<'_> {
             fn drop(&mut self) {
                 if !self.committed {
-                    let _ = self.pos.compare_exchange(self.next, self.old, Ordering::SeqCst, Ordering::SeqCst);
+                    let _ = self.pos.compare_exchange(
+                        self.next,
+                        self.old,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    );
                 }
             }
         }
@@ -1179,7 +1184,8 @@ impl AdaptiveWorker {
             self.retry_count.store(retries, Ordering::Relaxed);
             drop(_host_permit);
             self.is_reconnecting.store(true, Ordering::Release);
-            let aborted = sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries)).await;
+            let aborted =
+                sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries)).await;
             self.is_reconnecting.store(false, Ordering::Release);
             if aborted {
                 return;

@@ -465,7 +465,9 @@ impl WorkScheduler {
             let eta_score = (rem as f64) / speed;
             match best {
                 None => best = Some((w.idx, rem, eta_score)),
-                Some((_, _, best_eta)) if eta_score > best_eta => best = Some((w.idx, rem, eta_score)),
+                Some((_, _, best_eta)) if eta_score > best_eta => {
+                    best = Some((w.idx, rem, eta_score))
+                }
                 _ => {}
             }
         }

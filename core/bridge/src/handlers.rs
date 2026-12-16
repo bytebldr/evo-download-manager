@@ -213,7 +213,8 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                         if let Some(arr) = cat.get("extensions").and_then(|e| e.as_array()) {
                             for ext in arr {
                                 if let Some(s) = ext.as_str() {
-                                    let clean = s.trim().trim_start_matches('.').to_ascii_lowercase();
+                                    let clean =
+                                        s.trim().trim_start_matches('.').to_ascii_lowercase();
                                     if !clean.is_empty() && !exts.contains(&clean) {
                                         exts.push(clean);
                                     }
@@ -425,7 +426,9 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
             if let Some(host) = parsed_url.host_str() {
                 if edm_core::security::is_private_or_loopback_host(host) {
                     return AppReply::Error {
-                        message: "Security violation: Access to private or loopback host is prohibited".into(),
+                        message:
+                            "Security violation: Access to private or loopback host is prohibited"
+                                .into(),
                     };
                 }
             }

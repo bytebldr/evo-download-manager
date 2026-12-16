@@ -284,7 +284,10 @@ impl AdaptiveEngine {
             );
         };
         let initial_origin = origin_key(&initial_url);
-        let initial_host = initial_url.host_str().unwrap_or_default().to_ascii_lowercase();
+        let initial_host = initial_url
+            .host_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let initial_scheme = initial_url.scheme().to_string();
         let mut current_url = initial_url;
         let mut detected_proto = TransportProtocol::Http1;
@@ -343,7 +346,12 @@ impl AdaptiveEngine {
                 if let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
                     if let Ok(next_url) = current_url.join(loc) {
                         if (next_url.scheme() == "http" || next_url.scheme() == "https")
-                            && crate::security::validate_redirect_target(&current_url, &next_url, false).is_ok()
+                            && crate::security::validate_redirect_target(
+                                &current_url,
+                                &next_url,
+                                false,
+                            )
+                            .is_ok()
                         {
                             current_url = next_url;
                             continue;
@@ -871,15 +879,8 @@ impl AdaptiveEngine {
             } else if task.config.auto_scale && is_resumable {
                 // Seed entire file into PendingRangeQueue and start linearly at N = 1
                 scheduler.return_range(0, size.saturating_sub(1));
-                let init_chunk = WorkScheduler::dynamic_chunk_bytes(
-                    0.0,
-                    task.config.tuning.chunk_target_secs,
-                    task.config.tuning.min_chunk_bytes,
-                    task.config.tuning.max_chunk_bytes,
-                );
-                if let Some((cs, ce)) = scheduler
-                    .pop_pending_chunk(init_chunk)
-                    .or_else(|| scheduler.pop_proportional_chunk(1, task.config.tuning.min_chunk_bytes))
+                if let Some((cs, ce)) =
+                    scheduler.pop_proportional_chunk(1, task.config.tuning.min_chunk_bytes)
                 {
                     scheduler.spawn_worker_on_mirror(
                         mirrors[0].url.clone(),
@@ -1386,12 +1387,6 @@ impl AdaptiveEngine {
                             }
 
                             if is_resumable && controller.mode() != AccelerationMode::FallbackSingleStream {
-                                let w_speed = scheduler
-                                    .workers
-                                    .iter()
-                                    .find(|w| w.idx == idx)
-                                    .map(|w| w.speed_bps.load(Ordering::Relaxed) as f64)
-                                    .unwrap_or(0.0);
                                 let rem_total = total_size
                                     .map(|tot| tot.saturating_sub(range_set.total_covered_bytes()))
                                     .unwrap_or(u64::MAX);
@@ -1399,12 +1394,6 @@ impl AdaptiveEngine {
                                 if scheduler.has_pending_ranges()
                                     && scheduler.active_count() < controller.current_connections()
                                 {
-                                    let chunk_sz = WorkScheduler::dynamic_chunk_bytes(
-                                        w_speed,
-                                        task.config.tuning.chunk_target_secs,
-                                        task.config.tuning.min_chunk_bytes,
-                                        task.config.tuning.max_chunk_bytes,
-                                    );
                                     let remaining_slots = controller
                                         .current_connections()
                                         .saturating_sub(scheduler.active_count())
@@ -1809,12 +1798,6 @@ impl AdaptiveEngine {
                                     } else {
                                         (effective_cookies.clone(), effective_referer.clone())
                                     };
-                                    let chunk_sz = WorkScheduler::dynamic_chunk_bytes(
-                                        m.rate_ewma_bps,
-                                        task.config.tuning.chunk_target_secs,
-                                        task.config.tuning.min_chunk_bytes,
-                                        task.config.tuning.max_chunk_bytes,
-                                    );
                                     let remaining_slots = controller
                                         .current_connections()
                                         .saturating_sub(scheduler.active_count())

@@ -452,13 +452,15 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                     return AppReply::Error { message: err };
                 }
             }
-            let cookie_header = cookies.as_ref().and_then(|list| {
-                let pairs: Vec<String> = list
-                    .iter()
-                    .map(|c| format!("{}={}", c.name, c.value))
-                    .collect();
-                if pairs.is_empty() { None } else { Some(pairs.join("; ")) }
-            });
+            let pairs: Vec<String> = cookies
+                .iter()
+                .map(|c| format!("{}={}", c.name, c.value))
+                .collect();
+            let cookie_header = if pairs.is_empty() {
+                None
+            } else {
+                Some(pairs.join("; "))
+            };
             if should_ask_before_download(state) {
                 if emit_prompt_add_download_async(
                     state,

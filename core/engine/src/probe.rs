@@ -92,7 +92,11 @@ impl Probe {
         };
 
         // Try HEAD -> GET Range: bytes=0-0 -> plain GET (for servers blocking HEAD & Range)
-        let head_resp = tokio::time::timeout(request_timeout, build_req(reqwest::Method::HEAD, false).send()).await;
+        let head_resp = tokio::time::timeout(
+            request_timeout,
+            build_req(reqwest::Method::HEAD, false).send(),
+        )
+        .await;
 
         let (resp, tested_range_directly) = match head_resp {
             Ok(Ok(r)) if r.status().is_success() => (r, false),
@@ -105,13 +109,15 @@ impl Probe {
                 match range_resp {
                     Ok(Ok(r)) if r.status().is_success() => (r, true),
                     Ok(Ok(r)) if matches!(r.status().as_u16(), 400 | 403 | 405 | 416 | 501) => {
-                        let plain_r = tokio::time::timeout(
+                        match tokio::time::timeout(
                             request_timeout,
                             build_req(reqwest::Method::GET, false).send(),
                         )
                         .await
-                        .map_err(|_| ProbeError::Timeout)??;
-                        (plain_r, false)
+                        {
+                            Ok(Ok(plain_r)) if plain_r.status().is_success() => (plain_r, false),
+                            _ => (r, true),
+                        }
                     }
                     Ok(Ok(r)) => (r, true),
                     Ok(Err(e)) => return Err(e.into()),

@@ -19,12 +19,15 @@ pub async fn handle_http_token_request(
 
     let mut origin: Option<String> = None;
     let mut host: Option<String> = None;
+    let mut ext_id_hdr: Option<String> = None;
     for line in request_str.lines() {
         let lower = line.to_ascii_lowercase();
         if lower.starts_with("origin:") {
             origin = Some(line[7..].trim().trim_end_matches('/').to_string());
         } else if lower.starts_with("host:") {
             host = Some(line[5..].trim().to_string());
+        } else if lower.starts_with("x-edm-extension-id:") {
+            ext_id_hdr = Some(line[19..].trim().to_string());
         }
     }
 
@@ -74,12 +77,17 @@ pub async fn handle_http_token_request(
     }
 
     // Guard 2: Strict Origin & Extension Identity Requirement
-    // Only verified Chromium extension origins may read /token over HTTP; Firefox uses NMH.
+    // Only verified extension callers are allowed to read the authentication token.
     let is_forbidden = if let Some(ref o) = origin {
         let trimmed = o.trim().trim_end_matches('/');
         if let Some(rest) = trimmed.strip_prefix("chrome-extension://") {
             let ext_id = rest.split('/').next().unwrap_or(rest);
             !edm_ipc::extensions::CHROMIUM_ALLOWED_IDS.contains(&ext_id)
+        } else if trimmed.starts_with("moz-extension://") {
+            match ext_id_hdr.as_deref() {
+                Some(id) => id != edm_ipc::extensions::FIREFOX_GECKO_ID,
+                None => true,
+            }
         } else {
             true
         }

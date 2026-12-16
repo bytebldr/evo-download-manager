@@ -355,11 +355,13 @@ pub async fn handle_ws_connection(
                                         Ok(Ok(Err(e))) => OutboundWsMessage::Ack {
                                             req_id,
                                             ok: false,
+                                            id: None,
                                             error: Some(e),
                                         },
                                         _ => OutboundWsMessage::Ack {
                                             req_id,
                                             ok: false,
+                                            id: None,
                                             error: Some("Media probe timed out".into()),
                                         },
                                     }
@@ -367,6 +369,7 @@ pub async fn handle_ws_connection(
                                     OutboundWsMessage::Ack {
                                         req_id,
                                         ok: false,
+                                        id: None,
                                         error: Some("Media probe worker unavailable".into()),
                                     }
                                 };
