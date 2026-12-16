@@ -116,12 +116,18 @@ pub async fn start_ws_server(manager: Arc<WsManager>) {
     let ticker_mgr = manager.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
+        let mut last_rev = 0u64;
         let mut last_serialized = String::new();
         loop {
             interval.tick().await;
             if ticker_mgr.tx_broadcast.receiver_count() == 0 {
                 continue;
             }
+            let cur_rev = ticker_mgr.rev.load(std::sync::atomic::Ordering::Relaxed);
+            if cur_rev == last_rev {
+                continue;
+            }
+            last_rev = cur_rev;
             let snapshot = ticker_mgr.build_snapshot().await;
             if let Ok(json) = serde_json::to_string(&snapshot) {
                 if json != last_serialized {

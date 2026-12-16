@@ -38,8 +38,15 @@ pub async fn save_settings(
         .and_then(|v| v.as_str())
         .or_else(|| settings.get("palette").and_then(|v| v.as_str()))
         .map(String::from);
+    let font_family = settings
+        .get("general")
+        .and_then(|g| g.get("fontFamily"))
+        .and_then(|v| v.as_str())
+        .or_else(|| settings.get("fontFamily").and_then(|v| v.as_str()))
+        .map(String::from);
 
     state.ws_manager.update_theme_palette(theme, palette).await;
+    state.ws_manager.update_font_family(font_family).await;
     state.ws_manager.broadcast_snapshot().await;
 
     let keep_awake = settings

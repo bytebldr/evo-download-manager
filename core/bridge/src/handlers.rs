@@ -60,10 +60,13 @@ async fn forward_to_edm_desktop(msg: &ExtensionMessage) -> Option<AppReply> {
         return None;
     }
     let token = config::get_ws_token()?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(1500))
-        .build()
-        .ok()?;
+    static HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_millis(1500))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
     let body = serde_json::to_string(msg).ok()?;
     for endpoint in &config::FORWARD_ENDPOINTS {
         if let Ok(resp) = client
@@ -93,13 +96,40 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
         ExtensionMessage::GetStatus
         | ExtensionMessage::ListDownloads { .. }
         | ExtensionMessage::GetDownload { .. }
-        | ExtensionMessage::AddDownload { .. }
         | ExtensionMessage::PauseDownload { .. }
         | ExtensionMessage::ResumeDownload { .. }
         | ExtensionMessage::CancelDownload { .. }
         | ExtensionMessage::RetryDownload { .. } => {
             if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
                 return forwarded;
+            }
+        }
+        ExtensionMessage::AddDownload { .. } => {
+            if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
+                return forwarded;
+            }
+            // Wake desktop and retry forwarding so the "Add Download" prompt isn't bypassed on cold boot
+            let _ = nmh::wake_desktop(false);
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
+                    return forwarded;
+                }
+            }
+            let ask_before_download = lock_store(store)
+                .ok()
+                .and_then(|s| s.get_setting("app_settings").ok().flatten())
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| {
+                    v.get("downloads")
+                        .and_then(|d| d.get("askBeforeDownload"))
+                        .and_then(|b| b.as_bool())
+                })
+                .unwrap_or(true);
+            if ask_before_download {
+                return AppReply::Error {
+                    message: "EDM desktop is still starting up; please retry download".into(),
+                };
             }
         }
         _ => {}
@@ -141,22 +171,70 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
 
         ExtensionMessage::Ping => AppReply::Pong,
 
-        ExtensionMessage::Hello { .. } => AppReply::Settings {
-            min_size: 1048576, // 1 MB
-            take_over_extensions: vec![
-                "zip".into(),
-                "iso".into(),
-                "exe".into(),
-                "msi".into(),
-                "7z".into(),
-                "tar".into(),
-                "gz".into(),
-                "mp4".into(),
-                "mkv".into(),
-                "pdf".into(),
-            ],
-            excluded_domains: vec![],
-        },
+        ExtensionMessage::Hello { .. } => {
+            let default_exts = || {
+                vec![
+                    "zip", "iso", "exe", "msi", "7z", "tar", "gz", "mp4", "mkv", "pdf",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+            };
+            let parsed = lock_store(store)
+                .ok()
+                .and_then(|s| s.get_setting("app_settings").ok().flatten())
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+
+            let excluded_domains = parsed
+                .as_ref()
+                .and_then(|v| v.get("browser"))
+                .and_then(|b| b.get("excludedDomains"))
+                .and_then(|d| d.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+
+            let mut take_over_extensions = parsed
+                .as_ref()
+                .and_then(|v| v.get("categories"))
+                .and_then(|c| c.as_array())
+                .map(|cats| {
+                    let mut exts = Vec::new();
+                    for cat in cats {
+                        let enabled = cat.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true);
+                        if !enabled {
+                            continue;
+                        }
+                        if let Some(arr) = cat.get("extensions").and_then(|e| e.as_array()) {
+                            for ext in arr {
+                                if let Some(s) = ext.as_str() {
+                                    let clean = s.trim().trim_start_matches('.').to_ascii_lowercase();
+                                    if !clean.is_empty() && !exts.contains(&clean) {
+                                        exts.push(clean);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    exts
+                })
+                .unwrap_or_default();
+
+            if take_over_extensions.is_empty() {
+                take_over_extensions = default_exts();
+            }
+
+            AppReply::Settings {
+                min_size: 1048576,
+                take_over_extensions,
+                excluded_domains,
+            }
+        }
 
         ExtensionMessage::GetStatus => {
             let s = match lock_store(store) {
@@ -242,7 +320,7 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                 };
 
                 if matches_filter {
-                    let speed = if is_active { 3_500_000 } else { 0 };
+                    let speed = 0;
                     let effective_done = if is_completed && r.size_total.unwrap_or(0) > 0 {
                         r.size_total.unwrap()
                     } else {
@@ -343,28 +421,35 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                 };
             }
 
-            // Security: SSRF guardrails (block cloud metadata endpoints and loopback abuse)
+            // Security: SSRF guardrails (block loopback, private networks, and cloud metadata)
             if let Some(host) = parsed_url.host_str() {
-                let h = host.to_lowercase();
-                if h == "169.254.169.254"
-                    || h == "metadata.google.internal"
-                    || h == "instance-data"
-                    || h.ends_with(".internal")
-                {
+                if edm_core::security::is_private_or_loopback_host(host) {
                     return AppReply::Error {
-                        message: "Security violation: Access to internal cloud metadata service is prohibited".into(),
+                        message: "Security violation: Access to private or loopback host is prohibited".into(),
                     };
                 }
             }
 
             // Also validate final_url if present
             if let Some(ref fu) = final_url {
-                if let Ok(p) = url::Url::parse(fu) {
-                    if p.scheme() != "http" && p.scheme() != "https" {
+                let p = match url::Url::parse(fu) {
+                    Ok(u) => u,
+                    Err(_) => {
                         return AppReply::Error {
-                            message:
-                                "Security violation: Final redirect URL must use HTTP or HTTPS"
-                                    .into(),
+                            message: "Security violation: Invalid final redirect URL format".into(),
+                        };
+                    }
+                };
+                if p.scheme() != "http" && p.scheme() != "https" {
+                    return AppReply::Error {
+                        message: "Security violation: Final redirect URL must use HTTP or HTTPS"
+                            .into(),
+                    };
+                }
+                if let Some(host) = p.host_str() {
+                    if edm_core::security::is_private_or_loopback_host(host) {
+                        return AppReply::Error {
+                            message: "Security violation: Final redirect URL targets private or loopback host".into(),
                         };
                     }
                 }
@@ -571,10 +656,12 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
             };
             if let Ok(records) = s.list_all_downloads() {
                 if let Some(r) = records.into_iter().find(|d| d.id == id) {
-                    if let Some(file_path) =
-                        resolve_contained_existing(Path::new(&r.save_dir), &r.filename)
-                    {
-                        edm_core::security::open_file_safely(&file_path);
+                    if r.state == DownloadState::Completed {
+                        if let Some(file_path) =
+                            resolve_contained_existing(Path::new(&r.save_dir), &r.filename)
+                        {
+                            edm_core::security::open_file_safely(&file_path);
+                        }
                     }
                 }
             }
@@ -593,13 +680,37 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                 if let Some(r) = records.into_iter().find(|d| d.id == id) {
                     let base_dir = Path::new(&r.save_dir);
                     if let Some(file_path) = resolve_contained_existing(base_dir, &r.filename) {
-                        let _ = std::process::Command::new("explorer.exe")
-                            .arg(format!("/select,{}", file_path.to_string_lossy()))
-                            .spawn();
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            const CREATE_NO_WINDOW: u32 = 0x08000000;
+                            let _ = std::process::Command::new("explorer.exe")
+                                .raw_arg(format!("/select,\"{}\"", file_path.to_string_lossy()))
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .spawn();
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = std::process::Command::new("explorer.exe")
+                                .arg(format!("/select,{}", file_path.to_string_lossy()))
+                                .spawn();
+                        }
                     } else if let Ok(canonical_dir) = fs::canonicalize(base_dir) {
-                        let _ = std::process::Command::new("explorer.exe")
-                            .arg(canonical_dir)
-                            .spawn();
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            const CREATE_NO_WINDOW: u32 = 0x08000000;
+                            let _ = std::process::Command::new("explorer.exe")
+                                .arg(canonical_dir)
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .spawn();
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = std::process::Command::new("explorer.exe")
+                                .arg(canonical_dir)
+                                .spawn();
+                        }
                     }
                 }
             }

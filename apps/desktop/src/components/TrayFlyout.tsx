@@ -4,7 +4,7 @@ import { Tooltip } from "./Tooltip";
 import {
   BackendDownloadItem,
   isTauri,
-  tauriCancelDownload,
+  tauriDeleteDownload,
   tauriListActiveDownloads,
   tauriLoadSettings,
   tauriPauseDownload,
@@ -200,7 +200,8 @@ export default function TrayFlyout() {
         setItems((prev) => prev.filter((d) => d.id !== id));
         return;
       }
-      await tauriCancelDownload(id);
+      // Incomplete download deleted from TrayFlyout always deletes partial files from disk
+      await tauriDeleteDownload(id, true);
       await refreshDownloads();
     } finally {
       setBusyId(null);
@@ -321,12 +322,12 @@ export default function TrayFlyout() {
                           )}
                         </button>
                       </Tooltip>
-                      <Tooltip content="Cancel" side="top" align="end">
+                      <Tooltip content="Delete incomplete download" side="top" align="end">
                         <button
                           type="button"
                           disabled={busyId === item.id}
                           onClick={() => void handleCancel(item.id)}
-                          aria-label="Cancel"
+                          aria-label="Delete incomplete download"
                           className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-40 cursor-pointer"
                         >
                           <X className="w-3 h-3 stroke-[1.75]" />

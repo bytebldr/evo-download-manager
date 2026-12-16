@@ -34,7 +34,7 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy (core crates)
-        run: cargo clippy -p edm-core -p edm-store -p edm-ipc --all-targets
+        run: cargo clippy -p edm-core -p edm-store -p edm-ipc -p edm-nmh --all-targets
 
   core-unit-tests:
     runs-on: windows-latest
@@ -70,7 +70,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-      - name: Run edm-store & edm-ipc tests
-        run: cargo test -p edm-store -p edm-ipc
+      - name: Run edm-store, edm-ipc & edm-nmh tests
+        run: cargo test -p edm-store -p edm-ipc -p edm-nmh
       - name: Run edm-core integration suites
         run: cargo test -p edm-core --tests

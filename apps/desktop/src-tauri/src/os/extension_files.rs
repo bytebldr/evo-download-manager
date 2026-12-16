@@ -75,6 +75,14 @@ pub const EMBEDDED_EXTENSION_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../../../extension/dist/chromium/hashes.json"),
     ),
     (
+        "yt-main.js",
+        include_bytes!("../../../../../extension/dist/chromium/yt-main.js"),
+    ),
+    (
+        "social-buttons.js",
+        include_bytes!("../../../../../extension/dist/chromium/social-buttons.js"),
+    ),
+    (
         "logo.png",
         include_bytes!("../../../../../extension/dist/chromium/logo.png"),
     ),
@@ -217,10 +225,15 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
         }
 
         for sync_target in dirs_to_sync {
+            if sync_target == target_dir {
+                continue;
+            }
             let _ = std::fs::create_dir_all(&sync_target);
-            for (filename, bytes) in EMBEDDED_EXTENSION_FILES {
-                let dest = sync_target.join(filename);
-                let _ = std::fs::write(&dest, bytes);
+            if !copied_from_disk {
+                for (filename, bytes) in EMBEDDED_EXTENSION_FILES {
+                    let dest = sync_target.join(filename);
+                    let _ = std::fs::write(&dest, bytes);
+                }
             }
             if let Ok(entries) = std::fs::read_dir(&target_dir) {
                 for entry in entries.flatten() {

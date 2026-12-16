@@ -31,6 +31,9 @@ interface CapturePayload {
   url: string;
   filename?: string | null;
   size?: number | null;
+  cookies?: string | null;
+  referrer?: string | null;
+  user_agent?: string | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -77,6 +80,16 @@ function deriveFilenameFromUrl(rawUrl: string): string {
 export default function AddDownloadPopup() {
   const initialCapture = React.useMemo(() => readInitialCaptureFromLocation(), []);
   const [settings, setSettings] = useState<EdmSettings>(() => loadSettings());
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{
+    existingFilename: string;
+    existingState: string;
+    pending: {
+      url: string;
+      filename: string;
+      queueOnly: boolean;
+      selectedFiles?: number[];
+    };
+  } | null>(null);
 
   const getDefaultConnectionsOption = useCallback((s: EdmSettings): number => {
     if (s.downloads.segmentedDownloads === "disabled") return 1;
@@ -118,6 +131,11 @@ export default function AddDownloadPopup() {
   const [isMediaProbing, setIsMediaProbing] = useState(false);
   const [mediaProbeError, setMediaProbeError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const captureContextRef = React.useRef<{
+    cookies?: string;
+    referrer?: string;
+    userAgent?: string;
+  }>({});
 
   const closePopup = useCallback(async () => {
     if (!isTauri()) {
@@ -134,6 +152,11 @@ export default function AddDownloadPopup() {
 
   const applyCapture = useCallback((capture: CapturePayload) => {
     if (!capture.url) return;
+    captureContextRef.current = {
+      cookies: capture.cookies || undefined,
+      referrer: capture.referrer || undefined,
+      userAgent: capture.user_agent || undefined,
+    };
     setUrlInput(capture.url);
     const derived = capture.filename?.trim() || deriveFilenameFromUrl(capture.url);
     if (derived) setFileNameInput(derived);
@@ -183,6 +206,14 @@ export default function AddDownloadPopup() {
     if (!isTauri()) return;
     let mounted = true;
     let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<CapturePayload | null>("take_pending_add_download"))
+      .then((pending) => {
+        if (mounted && pending?.url) {
+          applyCapture(pending);
+        }
+      })
+      .catch(() => {});
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen<CapturePayload>("prompt-add-download", (event) => {
@@ -286,10 +317,7 @@ export default function AddDownloadPopup() {
           });
         }
       } else {
-        setProbeResult({
-          size: "420.5 MB (Simulated)",
-          finalUrl: trimmedUrl,
-        });
+        setProbeResult(null);
       }
     } catch (e) {
       console.error("Probe error:", e);
@@ -381,12 +409,32 @@ export default function AddDownloadPopup() {
     torrentInfo && torrentInfo.files.length > 0 && selectedFileIndices.size === 0
   );
 
+  const executeStartDownload = async (
+    targetUrl: string,
+    safeName: string,
+    queueOnly: boolean,
+    selectedFiles?: number[]
+  ) => {
+    await tauriStartDownload({
+      url: targetUrl,
+      filename: safeName,
+      saveDir: currentDestination,
+      maxConnections: addConnections,
+      selectedFiles,
+      queueOnly,
+      cookies: captureContextRef.current.cookies,
+      referer: captureContextRef.current.referrer,
+      userAgent: captureContextRef.current.userAgent,
+    });
+  };
+
   const startSingleDownload = async (
     targetUrl: string,
     rawFilename: string,
     queueOnly: boolean,
-    selectedFiles?: number[]
-  ) => {
+    selectedFiles?: number[],
+    skipDuplicateCheck = false
+  ): Promise<boolean> => {
     const isYouTubeUrl = targetUrl.includes("youtube.com") || targetUrl.includes("youtu.be");
     let initialName =
       (rawFilename && rawFilename.trim()) ||
@@ -404,26 +452,19 @@ export default function AddDownloadPopup() {
         ? "YouTube_Video.mp4"
         : "download.bin";
 
-    const dupCheck = await tauriCheckDuplicateDownload(targetUrl, safeName, 0);
-    if (dupCheck.is_duplicate) {
-      const proceed = window.confirm(
-        `Duplicate Download Detected:\n${
-          dupCheck.existing_filename
-            ? `File already exists as ${dupCheck.existing_filename} (${dupCheck.existing_state})`
-            : "This download already exists in tasks."
-        }\n\nDo you still wish to add it again?`
-      );
-      if (!proceed) return false;
+    if (!skipDuplicateCheck) {
+      const dupCheck = await tauriCheckDuplicateDownload(targetUrl, safeName, 0);
+      if (dupCheck.is_duplicate) {
+        setDuplicatePrompt({
+          existingFilename: dupCheck.existing_filename || safeName,
+          existingState: dupCheck.existing_state || "existing",
+          pending: { url: targetUrl, filename: safeName, queueOnly, selectedFiles },
+        });
+        return false;
+      }
     }
 
-    await tauriStartDownload({
-      url: targetUrl,
-      filename: safeName,
-      saveDir: currentDestination,
-      maxConnections: addConnections,
-      selectedFiles,
-      queueOnly,
-    });
+    await executeStartDownload(targetUrl, safeName, queueOnly, selectedFiles);
     return true;
   };
 
@@ -781,6 +822,61 @@ export default function AddDownloadPopup() {
         error={mediaProbeError}
         onConfirm={handleMediaConfirm}
       />
+
+      {duplicatePrompt && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Duplicate Download"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4"
+        >
+          <div className="w-full max-w-[360px] rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 shadow-2xl space-y-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Duplicate Download Detected
+                </h3>
+                <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed break-words">
+                  <span className="font-medium text-[var(--text-primary)]">{duplicatePrompt.existingFilename}</span>{" "}
+                  is already in your downloads ({duplicatePrompt.existingState}).
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDuplicatePrompt(null);
+                  void closePopup();
+                }}
+                className="h-8 px-3 rounded-lg bg-white/[0.04] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.08] cursor-pointer transition-colors"
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = duplicatePrompt.pending;
+                  setDuplicatePrompt(null);
+                  setIsSubmitting(true);
+                  try {
+                    await executeStartDownload(p.url, p.filename, p.queueOnly, p.selectedFiles);
+                    await closePopup();
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+                className="h-8 px-3.5 rounded-lg bg-[var(--btn-contrast-bg)] hover:bg-[var(--btn-contrast-hover)] text-[var(--btn-contrast-text)] text-xs font-medium cursor-pointer transition-colors"
+              >
+                Download Again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

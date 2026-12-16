@@ -19,4 +19,10 @@ test("extension manifests share consistent semver and MV3 fields", () => {
   assert.equal(chromium.manifest_version, 3);
   assert.equal(firefox.manifest_version, 3);
   assert.ok(Array.isArray(base.permissions) && base.permissions.includes("downloads"));
+
+  const chromiumSocial = chromium.content_scripts.find((cs) => Array.isArray(cs.js) && cs.js.includes("social-buttons.js"));
+  const firefoxSocial = firefox.content_scripts.find((cs) => Array.isArray(cs.js) && cs.js.includes("social-buttons.js"));
+  assert.ok(chromiumSocial, "chromium manifest must register social-buttons.js");
+  assert.ok(firefoxSocial, "firefox manifest must register social-buttons.js");
+  assert.ok(fs.existsSync(path.join(extRoot, "social-buttons.js")), "built social-buttons.js must exist");
 });

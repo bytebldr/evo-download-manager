@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EDM",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "High-performance live download dashboard and acceleration integration for EDM",
   "permissions": [
     "downloads",
@@ -15,7 +15,10 @@
   ],
   "host_permissions": [
     "http://*/*",
-    "https://*/*"
+    "https://*/*",
+    "*://pbs.twimg.com/*",
+    "*://*.fbcdn.net/*",
+    "*://*.cdninstagram.com/*"
   ],
   "options_ui": {
     "page": "options.html",
@@ -35,7 +38,23 @@
       "js": [
         "content.js"
       ],
+      "all_frames": true,
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://*.reddit.com/*",
+        "*://x.com/*",
+        "*://*.x.com/*",
+        "*://*.twitter.com/*",
+        "*://*.instagram.com/*",
+        "*://*.facebook.com/*",
+        "*://*.fb.com/*"
+      ],
+      "js": [
+        "social-buttons.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "action": {

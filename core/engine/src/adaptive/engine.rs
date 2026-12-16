@@ -284,23 +284,47 @@ impl AdaptiveEngine {
             );
         };
         let initial_origin = origin_key(&initial_url);
+        let initial_host = initial_url.host_str().unwrap_or_default().to_ascii_lowercase();
+        let initial_scheme = initial_url.scheme().to_string();
         let mut current_url = initial_url;
         let mut detected_proto = TransportProtocol::Http1;
         let mut use_get_range = false;
 
+        let is_same_site = |u: &Url| -> bool {
+            if u.scheme() != initial_scheme && initial_scheme == "https" {
+                return false;
+            }
+            let h = u.host_str().unwrap_or_default().to_ascii_lowercase();
+            if h == initial_host {
+                return true;
+            }
+            // Allow subdomain <-> apex CDN hops (e.g. 4kwallpapers.com <-> cdn.4kwallpapers.com)
+            let parts_a: Vec<&str> = initial_host.split('.').collect();
+            let parts_b: Vec<&str> = h.split('.').collect();
+            parts_a.len() >= 2
+                && parts_b.len() >= 2
+                && parts_a[parts_a.len() - 2..] == parts_b[parts_b.len() - 2..]
+        };
+
         for _ in 0..MAX_REDIRECT_HOPS {
             let same_origin = origin_key(&current_url) == initial_origin;
+            let same_site = is_same_site(&current_url);
             let mut req = if use_get_range {
                 client.get(current_url.as_str()).header(RANGE, "bytes=0-0")
             } else {
                 client.head(current_url.as_str())
             };
-            req = req.header(ACCEPT_ENCODING, "identity");
+            req = req
+                .header(ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::ACCEPT, "*/*")
+                .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9");
 
             if same_origin {
                 if let Some(c) = cookies {
                     req = req.header(COOKIE, c);
                 }
+            }
+            if same_site {
                 if let Some(r) = referer {
                     req = req.header(REFERER, r);
                 }
@@ -318,7 +342,9 @@ impl AdaptiveEngine {
             if resp.status().is_redirection() {
                 if let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
                     if let Ok(next_url) = current_url.join(loc) {
-                        if next_url.scheme() == "http" || next_url.scheme() == "https" {
+                        if (next_url.scheme() == "http" || next_url.scheme() == "https")
+                            && crate::security::validate_redirect_target(&current_url, &next_url, false).is_ok()
+                        {
                             current_url = next_url;
                             continue;
                         }
@@ -336,6 +362,7 @@ impl AdaptiveEngine {
         }
 
         let same_final_origin = origin_key(&current_url) == initial_origin;
+        let same_final_site = is_same_site(&current_url);
         (
             current_url.to_string(),
             if same_final_origin {
@@ -343,7 +370,7 @@ impl AdaptiveEngine {
             } else {
                 None
             },
-            if same_final_origin {
+            if same_final_site {
                 referer.map(str::to_string)
             } else {
                 None
@@ -850,8 +877,9 @@ impl AdaptiveEngine {
                     task.config.tuning.min_chunk_bytes,
                     task.config.tuning.max_chunk_bytes,
                 );
-                if let Some((cs, ce)) =
-                    scheduler.pop_proportional_chunk(1, task.config.tuning.min_chunk_bytes)
+                if let Some((cs, ce)) = scheduler
+                    .pop_pending_chunk(init_chunk)
+                    .or_else(|| scheduler.pop_proportional_chunk(1, task.config.tuning.min_chunk_bytes))
                 {
                     scheduler.spawn_worker_on_mirror(
                         mirrors[0].url.clone(),
@@ -1820,6 +1848,17 @@ impl AdaptiveEngine {
                                         .is_some()
                                     {
                                         refilled += 1;
+                                    } else if scheduler
+                                        .try_tail_snipe(
+                                            worker_client.clone(),
+                                            writer_tx.clone(),
+                                            task.limiter.clone(),
+                                            event_tx.clone(),
+                                            TAIL_THRESHOLD_BYTES,
+                                        )
+                                        .is_some()
+                                    {
+                                        refilled += 1;
                                     } else {
                                         break;
                                     }
@@ -1834,7 +1873,6 @@ impl AdaptiveEngine {
                     // Outlier replacement: replace persistently slow warm lanes when N >= 4 (3s+ sustained)
                     if is_resumable
                         && controller.current_connections() >= 4
-                        && controller.phase() != ControllerPhase::Hold
                         && controller.bottleneck() != BottleneckClass::LinkSaturated
                         && median_conn_bps > 0.0
                         && last_outlier_replace.elapsed()
@@ -1929,6 +1967,7 @@ impl AdaptiveEngine {
                         );
                     }
 
+                    let worker_snaps = scheduler.get_telemetry_snapshot();
                     if let Some(ref cb) = telemetry_callback {
                         let secs = sample_duration.as_secs_f64().max(0.001);
                         let instant_rate = if sample_duration.as_secs_f64() > 0.0 {
@@ -1943,6 +1982,11 @@ impl AdaptiveEngine {
 
                         if smoothed_speed_bytes <= 0.0 {
                             smoothed_speed_bytes = instant_rate as f64;
+                        } else if instant_rate == 0 && last_progress_time.elapsed() >= Duration::from_secs(2) {
+                            smoothed_speed_bytes *= 0.5;
+                            if smoothed_speed_bytes < 64.0 {
+                                smoothed_speed_bytes = 0.0;
+                            }
                         } else {
                             smoothed_speed_bytes = 0.12 * (instant_rate as f64) + 0.88 * smoothed_speed_bytes;
                         }
@@ -2033,7 +2077,7 @@ impl AdaptiveEngine {
                             eta_seconds: eta,
                             decision_reason: controller.status_reason().to_string(),
                             phase: Some(controller.phase().as_str().to_string()),
-                            workers: scheduler.get_telemetry_snapshot(),
+                            workers: worker_snaps,
                             completed_ranges: range_set.ranges().to_vec(),
                             updated_at: Utc::now(),
                             negotiated_protocol: controller.protocol().as_str().to_string(),

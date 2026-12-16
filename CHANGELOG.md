@@ -2,6 +2,23 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.0] - 2026-12-17
+
+### Added
+- **Social Media Inline Download Buttons**: Added `extension/src/social-buttons.ts` (`<edm-dl>` Shadow DOM web component) injecting consistent download buttons into **Reddit** (Shadow DOM slot-aware), **X/Twitter**, **Instagram**, and **Facebook** feeds and single-post pages.
+- **Duplicate Download Prompt UI**: Added an in-app duplicate detection modal in the Desktop app (`Skip` / `Download Again`) when adding a URL or file that already exists in history/queue.
+- **Automatic Partial Disk Cleanup**: Deleting an incomplete download from the Desktop UI, Tray Flyout, or Browser Extension automatically removes unfinished `.part` / partial target files on disk while preserving completed files.
+- **Universal Media Frame & Stream Extraction**: Added cross-site video detection (including iframes via `all_frames: true`), first-frame canvas/poster thumbnail extraction, and `chrome.storage.session` persistence for Media tab streams.
+
+### Changed
+- **Smart YouTube Quality Menu**: Replaced static dropdown positioning with `openSmartMenu` (`popover="manual"` Top-Layer API) to open upward or downward dynamically based on available viewport space, constrain height, and reposition on scroll/resize.
+- **Adaptive Core Engine & Scheduler**: Improved multi-connection balance and throughput stability with `pop_pending_chunk`, 4 KiB trickle-stall detection, ETA-ranked work stealing, `Hold` outlier replacement, `PosRollbackGuard`, settled `window_bps` speed calculation, and DB-backed elapsed time fallback (`completed_at - created_at`) for completed telemetry.
+- **Extension UI & Theme Parity**: Synced desktop accent color and interface font into the extension popup, stabilized navigation layout, added inline `+ Add` and `ON`/`OFF` controls, and deduplicated X/Instagram/Facebook media groups to retain only the highest-bitrate stream.
+
+### Fixed
+- **Sleep-Mode Capture & Popups**: Fixed Add Download popup triggering when the desktop app wakes from sleep mode and improved anti-bot site pass-through (e.g. direct-stream fallback).
+- **Security & Robustness**: Hardened SSRF IPv6/redirect checks, FTP directory creation and timeouts, WebSocket message validation, `link_expired` / `needs_attention` state mapping, speed limit persistence, and `find_duplicate` zero-byte edge cases.
+
 ## [v0.1.7] - 2026-12-06
 
 ### ⚡ Linear 1→64 Adaptive Engine, Multi-Mirror Lanes, Status Persistence & Extension Parity

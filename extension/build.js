@@ -31,6 +31,7 @@ try {
     entryPoints: [
       path.join(root, 'src', 'background.ts'),
       path.join(root, 'src', 'content.ts'),
+      path.join(root, 'src', 'social-buttons.ts'),
       path.join(root, 'src', 'popup.ts'),
       path.join(root, 'src', 'options.ts'),
       path.join(root, 'src', 'yt-main.ts')
@@ -55,7 +56,7 @@ function copyCommonAssets(targetDir, includeYtMain) {
     }
   }
 
-  const scripts = ['background.js', 'content.js', 'popup.js', 'options.js'];
+  const scripts = ['background.js', 'content.js', 'social-buttons.js', 'popup.js', 'options.js'];
   if (includeYtMain) scripts.push('yt-main.js');
   for (const script of scripts) {
     const builtPath = path.join(tempDir, script);
@@ -102,16 +103,28 @@ fs.writeFileSync(path.join(distChromium, 'manifest.json'), JSON.stringify(chromi
 copyCommonAssets(distChromium, true);
 
 const allChromiumFiles = [
-  'manifest.json', 'background.js', 'content.js', 'popup.html',
+  'manifest.json', 'background.js', 'content.js', 'social-buttons.js', 'popup.html',
   'popup.css', 'popup.js', 'options.html', 'options.js', 'yt-main.js', 'logo.png'
 ];
 const chromiumHashes = computeHashes(distChromium, chromiumManifest.version, allChromiumFiles);
 
-// Sync unpacked Chromium bundle to extension/ root so loading extension/ directly works
-for (const file of [...allChromiumFiles, 'hashes.json']) {
-  const srcFile = path.join(distChromium, file);
-  if (fs.existsSync(srcFile)) {
-    fs.copyFileSync(srcFile, path.join(root, file));
+// Sync unpacked Chromium bundle to extension/ root (and provisioned Windows EDM folders if present)
+const syncTargets = [root];
+if (process.platform === 'win32') {
+  for (const envVar of ['APPDATA', 'LOCALAPPDATA']) {
+    const base = process.env[envVar];
+    if (base) {
+      const candidate = path.join(base, 'EDM', 'extension');
+      if (fs.existsSync(candidate)) syncTargets.push(candidate);
+    }
+  }
+}
+for (const dir of syncTargets) {
+  for (const file of [...allChromiumFiles, 'hashes.json']) {
+    const srcFile = path.join(distChromium, file);
+    if (fs.existsSync(srcFile)) {
+      fs.copyFileSync(srcFile, path.join(dir, file));
+    }
   }
 }
 

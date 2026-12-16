@@ -3,7 +3,7 @@
     "edm@suvesh.dev": {
       "updates": [
         {
-          "version": "0.0.14",
+          "version": "0.2.0",
           "update_link": "https://github.com/bytebldr/evo-download-manager/releases/latest/download/edm-firefox.xpi"
         }
       ]

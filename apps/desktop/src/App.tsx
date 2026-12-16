@@ -26,12 +26,14 @@ import {
   Settings,
   Info,
 } from "lucide-react";
-import SettingsPage from "./components/SettingsPage";
-import SetupWizard from "./components/SetupWizard";
+const SettingsPage = React.lazy(() => import("./components/SettingsPage"));
+const SetupWizard = React.lazy(() => import("./components/SetupWizard"));
 import { RefreshLinkModal } from "./components/RefreshLinkModal";
 import { PowerCountdownModal } from "./components/PowerCountdownModal";
 import { AddDownloadModal } from "./components/AddDownloadModal";
-import { DetailsInspectorDrawer } from "./components/DetailsInspectorDrawer";
+const DetailsInspectorDrawer = React.lazy(() =>
+  import("./components/DetailsInspectorDrawer").then((m) => ({ default: m.DetailsInspectorDrawer }))
+);
 import { AppToolbar } from "./components/AppToolbar";
 import { StatusFooter } from "./components/StatusFooter";
 import { Tooltip } from "./components/Tooltip";
@@ -41,7 +43,6 @@ import {
   DOWNLOADS_STORAGE_KEY,
   DISMISSED_UPDATE_VERSION_KEY,
   DEFAULT_MAX_CONNECTIONS,
-  DEFAULT_FALLBACK_SIZE_BYTES,
   BACKEND_SYNC_INTERVAL_MS,
   TELEMETRY_TICK_INTERVAL_MS,
   UI_THROTTLE_MS,
@@ -55,9 +56,16 @@ import {
   buildCategoryFolderMap,
   resolveCategoryDestination,
 } from "./config/constants";
-import { BatchImportModal, ImportedLink } from "./features/batch-import";
-import { QueueSchedulerPanel } from "./features/scheduler";
-import { EditRequestModal } from "./features/routing";
+import type { ImportedLink } from "./features/batch-import";
+const BatchImportModal = React.lazy(() =>
+  import("./features/batch-import").then((m) => ({ default: m.BatchImportModal }))
+);
+const QueueSchedulerPanel = React.lazy(() =>
+  import("./features/scheduler").then((m) => ({ default: m.QueueSchedulerPanel }))
+);
+const EditRequestModal = React.lazy(() =>
+  import("./features/routing").then((m) => ({ default: m.EditRequestModal }))
+);
 import { loadSettings, saveSettings, defaultSettings, EdmSettings } from "./types/settings";
 import { applyFontFamily } from "./lib/fonts";
 import { formatBytes, formatSpeed, formatEta } from "./utils/format";
@@ -80,7 +88,6 @@ import {
   tauriCheckDuplicateDownload,
   tauriSetSpeedLimit,
   tauriOnDragDrop,
-  tauriSendSystemNotification,
   tauriCheckForUpdates,
   tauriInstallUpdate,
   tauriOpenInstallerFolder,
@@ -302,8 +309,19 @@ export default function App() {
   const notifiedCompletedIdsRef = useRef<Set<string>>(new Set());
 
   const handleSpeedLimitChange = (val: string) => {
+    const bytesPerSec = SPEED_LIMIT_BYTES_MAP[val] ?? null;
     setSpeedLimit(val);
-    tauriSetSpeedLimit(SPEED_LIMIT_BYTES_MAP[val] ?? null);
+    tauriSetSpeedLimit(bytesPerSec);
+    const updatedSettings: EdmSettings = {
+      ...settings,
+      downloads: {
+        ...settings.downloads,
+        globalSpeedLimitBytesPerSecond: bytesPerSec && bytesPerSec > 0 ? bytesPerSec : null,
+      },
+    };
+    setSettings(updatedSettings);
+    saveSettings(updatedSettings);
+    tauriSaveSettings(updatedSettings).catch(() => {});
   };
 
   useEffect(() => {
@@ -359,7 +377,7 @@ export default function App() {
     }
   };
 
-  const triggerCompletionNotification = (filename: string, id: string, filePath?: string) => {
+  const triggerCompletionNotification = (_filename: string, id: string, _filePath?: string) => {
     if (notifiedCompletedIdsRef.current.has(id)) return;
     notifiedCompletedIdsRef.current.add(id);
 
@@ -383,20 +401,16 @@ export default function App() {
           osc.connect(gain);
           gain.connect(ctx.destination);
 
+          osc.onended = () => {
+            void ctx.close().catch(() => {});
+          };
           osc.start(now);
           osc.stop(now + 0.45);
         }
       } catch {}
     }
 
-    // OS Notification banner if enabled (Native Windows Toast only; no in-app alert)
-    if (settings.notifications.downloadCompleted) {
-      tauriSendSystemNotification(
-        "EDM Download Complete",
-        `${filename} has finished downloading.`,
-        filePath
-      );
-    }
+    // OS notification is dispatched centrally by backend telemetry.rs (respecting downloadCompleted setting)
   };
 
   type SortField = "dateAdded" | "name" | "size" | "progress" | "speed";
@@ -561,13 +575,16 @@ export default function App() {
     return [];
   });
 
-  // Persist download tasks across sessions
+  // Persist download tasks across sessions (debounced to avoid JSON serialization on 250ms ticks)
   useEffect(() => {
-    try {
-      localStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(downloads));
-    } catch (e) {
-      console.warn("Failed to persist edm_downloads_v1", e);
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(downloads));
+      } catch (e) {
+        console.warn("Failed to persist edm_downloads_v1", e);
+      }
+    }, 2000);
+    return () => window.clearTimeout(timer);
   }, [downloads]);
 
   // Hydrate settings from SQLite backend on startup if available
@@ -687,10 +704,17 @@ export default function App() {
           const itemState = isCompleted ? ("completed" as const) : rawState;
           const finalTotal = isCompleted && total === 0 && done > 0 ? done : total;
           const finalDone = isCompleted && finalTotal > 0 ? finalTotal : done;
-          const cached = !existing ? getPersistedTelemetryEntry(b.id) : undefined;
+          const cached = getPersistedTelemetryEntry(b.id);
           const isDownloading = itemState === "downloading";
           const currentBps = isDownloading ? speedVal : 0;
-          const baseSpeedHist = existing?.speedHistory ?? cached?.speedHistory;
+          const existingHist = existing?.speedHistory;
+          const cachedHist = cached?.speedHistory;
+          const baseSpeedHist =
+            existingHist && existingHist.some((v) => v > 0)
+              ? existingHist
+              : cachedHist && cachedHist.some((v) => v > 0)
+              ? cachedHist
+              : existingHist ?? cachedHist;
           const history = isDownloading
             ? baseSpeedHist
               ? [...baseSpeedHist.slice(-59), currentBps]
@@ -699,9 +723,27 @@ export default function App() {
               ? baseSpeedHist
               : [0];
           const baseUploadHist = existing?.uploadHistory ?? cached?.uploadHistory ?? [];
-          const basePeak = Math.max(existing?.peakSpeedBps ?? cached?.peakSpeedBps ?? 0, speedVal);
-          const baseElapsed = existing?.elapsedSeconds ?? cached?.elapsedSeconds ?? 0;
+          const basePeak = Math.max(existing?.peakSpeedBps ?? 0, cached?.peakSpeedBps ?? 0, speedVal);
+          const createdMs = b.created_at ? new Date(b.created_at).getTime() : 0;
+          const completedMs = b.completed_at ? new Date(b.completed_at).getTime() : 0;
+          const dbElapsed =
+            isCompleted && createdMs > 0 && completedMs >= createdMs
+              ? Math.round((completedMs - createdMs) / 1000)
+              : 0;
+          const baseElapsed = Math.max(existing?.elapsedSeconds ?? 0, cached?.elapsedSeconds ?? 0, dbElapsed);
           const baseUploaded = (b as any).uploaded_bytes || existing?.uploadedBytes || cached?.uploadedBytes || 0;
+
+          if (isDownloading || (existing && existing.state !== "completed" && isCompleted)) {
+            if (history.some((v) => v > 0) || basePeak > 0 || baseElapsed > 0) {
+              savePersistedTelemetryEntry(b.id, {
+                speedHistory: history,
+                uploadHistory: baseUploadHist,
+                peakSpeedBps: basePeak,
+                elapsedSeconds: baseElapsed,
+                uploadedBytes: baseUploaded,
+              });
+            }
+          }
 
           // Single source of truth: preserve live smoothed ETA and connections from telemetry
           const eta = isCompleted
@@ -803,8 +845,12 @@ export default function App() {
       }).catch(() => {});
     }
 
-    // Fast sync interval
-    const interval = setInterval(syncWithBackend, BACKEND_SYNC_INTERVAL_MS);
+    // Fast sync interval (paused while document is hidden/minimized)
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        void syncWithBackend();
+      }
+    }, BACKEND_SYNC_INTERVAL_MS);
     return () => {
       mounted = false;
       clearInterval(interval);
@@ -913,7 +959,7 @@ export default function App() {
     });
 
     const isQueued = backendRes?.status === "queued";
-    const realTotal = DEFAULT_FALLBACK_SIZE_BYTES;
+    const realTotal = 0;
 
     const initialWorkers: WorkerInfo[] = isQueued
       ? []
@@ -984,6 +1030,7 @@ export default function App() {
     if (!hasDownloadingTasks) return;
 
     const interval = setInterval(async () => {
+      if (document.hidden) return;
       const activeTasks = downloadsRef.current.filter((d) => d.state === "downloading");
       if (activeTasks.length === 0) return;
       const updates = await Promise.all(
@@ -1242,6 +1289,17 @@ export default function App() {
             smooth.lastTickTime = now;
             if (task.state === "downloading") {
               smooth.elapsedSeconds += dtSecs;
+              const nextElapsed = Math.floor(smooth.elapsedSeconds) || task.elapsedSeconds || 0;
+              if (now - smooth.lastUiUpdate >= 1500) {
+                smooth.lastUiUpdate = now;
+                savePersistedTelemetryEntry(task.id, {
+                  speedHistory: task.speedHistory || [0],
+                  uploadHistory: task.uploadHistory || [],
+                  peakSpeedBps: task.peakSpeedBps || 0,
+                  elapsedSeconds: nextElapsed,
+                  uploadedBytes: task.uploadedBytes || 0,
+                });
+              }
             }
             return {
               id: task.id,
@@ -1327,14 +1385,17 @@ export default function App() {
   };
 
   const handleRequestDelete = (id: string, name: string) => {
+    const target = downloads.find((d) => d.id === id);
+    const isIncomplete = !target || target.state !== "completed";
     const pref = settings.general?.deletePreference || "always_ask";
-    if (pref === "list_only") {
-      tauriDeleteDownload(id, false);
+    if (isIncomplete || pref === "delete_file") {
+      // Incomplete downloads always clean partial files from disk to prevent wasted storage
+      tauriDeleteDownload(id, true);
       setDownloads((prev) => prev.filter((d) => d.id !== id));
       setSelectedIds((prev) => prev.filter((item) => item !== id));
       if (selectedDownload?.id === id) setSelectedDownload(null);
-    } else if (pref === "delete_file") {
-      tauriDeleteDownload(id, true);
+    } else if (pref === "list_only") {
+      tauriDeleteDownload(id, false);
       setDownloads((prev) => prev.filter((d) => d.id !== id));
       setSelectedIds((prev) => prev.filter((item) => item !== id));
       if (selectedDownload?.id === id) setSelectedDownload(null);
@@ -1380,8 +1441,11 @@ export default function App() {
       }
     }
     const pref = settings.general?.deletePreference || "always_ask";
-    const deleteFile = pref === "delete_file";
-    selectedIds.forEach((id) => tauriDeleteDownload(id, deleteFile));
+    selectedIds.forEach((id) => {
+      const item = downloads.find((d) => d.id === id);
+      const deleteFile = !item || item.state !== "completed" || pref === "delete_file";
+      tauriDeleteDownload(id, deleteFile);
+    });
     setDownloads((prev) => prev.filter((d) => !selectedIds.includes(d.id)));
     setSelectedIds([]);
     setSelectedDownload(null);
@@ -1653,21 +1717,23 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 overflow-hidden w-full"
           >
-            <SettingsPage
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              onBack={() => {
-                setActiveView("downloads");
-                window.location.hash = "";
-              }}
-              speedLimit={speedLimit}
-              onSpeedLimitChange={handleSpeedLimitChange}
-              selectedDownload={activeSelectedDownload}
-              totalSpeed={totalSpeedDisplay}
-              totalUploadSpeed={totalUploadSpeedDisplay}
-              activeThreads={totalActiveThreads}
-              totalSessionBytes={totalSessionBytes}
-            />
+            <React.Suspense fallback={null}>
+              <SettingsPage
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                onBack={() => {
+                  setActiveView("downloads");
+                  window.location.hash = "";
+                }}
+                speedLimit={speedLimit}
+                onSpeedLimitChange={handleSpeedLimitChange}
+                selectedDownload={activeSelectedDownload}
+                totalSpeed={totalSpeedDisplay}
+                totalUploadSpeed={totalUploadSpeedDisplay}
+                activeThreads={totalActiveThreads}
+                totalSessionBytes={totalSessionBytes}
+              />
+            </React.Suspense>
           </motion.div>
         ) : (
           <motion.div
@@ -2344,6 +2410,7 @@ export default function App() {
       {/* ─────────────────────────────────────────────────────────────
           4. MODAL DIALOGS & OVERLAYS (Modular Components)
       ────────────────────────────────────────────────────────────── */}
+      <React.Suspense fallback={null}>
       <DetailsInspectorDrawer
         isOpen={isInspectorOpen}
         download={activeSelectedDownload}
@@ -2495,6 +2562,7 @@ export default function App() {
           }}
         />
       )}
+      </React.Suspense>
 
       {/* ─────────────────────────────────────────────────────────────
           DELETE CONFIRMATION MODAL (Glassmorphic)

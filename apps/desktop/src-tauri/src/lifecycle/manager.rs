@@ -142,41 +142,44 @@ impl LifecycleManager {
 
     pub async fn ensure_window_open(&self) {
         if let Some(app) = self.get_app_handle() {
-            // Mutual exclusion: close & destroy tray-flyout whenever main app window opens
-            if let Some(flyout) = app.get_webview_window("tray-flyout") {
-                let _ = flyout.destroy();
-                crate::os::trim_process_working_set();
-            }
+            let app_cb = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                // Mutual exclusion: close & destroy tray-flyout whenever main app window opens
+                if let Some(flyout) = app_cb.get_webview_window("tray-flyout") {
+                    let _ = flyout.destroy();
+                    crate::os::trim_process_working_set();
+                }
 
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-                crate::os::assets::schedule_working_set_trim(1500);
-            } else {
-                // Recreate main window on-demand using WebviewWindowBuilder
-                info!("Recreating main webview window on-demand...");
-                let builder =
-                    WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
-                        .title("EDM — Evo Download Manager")
-                        .inner_size(950.0, 660.0)
-                        .min_inner_size(950.0, 660.0)
-                        .center()
-                        .decorations(false)
-                        .transparent(false);
+                if let Some(window) = app_cb.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    crate::os::assets::schedule_working_set_trim(1500);
+                } else {
+                    // Recreate main window on-demand using WebviewWindowBuilder
+                    info!("Recreating main webview window on-demand...");
+                    let builder =
+                        WebviewWindowBuilder::new(&app_cb, "main", WebviewUrl::App("index.html".into()))
+                            .title("EDM — Evo Download Manager")
+                            .inner_size(950.0, 660.0)
+                            .min_inner_size(950.0, 660.0)
+                            .center()
+                            .decorations(false)
+                            .transparent(false);
 
-                match builder.build() {
-                    Ok(w) => {
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                        crate::os::assets::schedule_working_set_trim(1500);
-                        info!("Main webview window successfully created on-demand");
-                    }
-                    Err(e) => {
-                        warn!("Failed to create main webview window: {}", e);
+                    match builder.build() {
+                        Ok(w) => {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                            crate::os::assets::schedule_working_set_trim(1500);
+                            info!("Main webview window successfully created on-demand");
+                        }
+                        Err(e) => {
+                            warn!("Failed to create main webview window: {}", e);
+                        }
                     }
                 }
-            }
+            });
         }
     }
 

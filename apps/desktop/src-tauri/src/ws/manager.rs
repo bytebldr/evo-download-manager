@@ -17,6 +17,7 @@ pub struct WsManager {
     pub rev: Arc<AtomicU64>,
     pub theme: Arc<RwLock<Option<String>>>,
     pub palette: Arc<RwLock<Option<String>>>,
+    pub font_family: Arc<RwLock<Option<String>>>,
     pub lifecycle_state: Arc<RwLock<Option<String>>>,
     pub connected_clients: Arc<RwLock<HashMap<String, ConnectedClientInfo>>>,
     pub tx_broadcast: broadcast::Sender<String>,
@@ -46,6 +47,7 @@ impl WsManager {
             rev: Arc::new(AtomicU64::new(1)),
             theme: Arc::new(RwLock::new(None)),
             palette: Arc::new(RwLock::new(None)),
+            font_family: Arc::new(RwLock::new(None)),
             lifecycle_state: Arc::new(RwLock::new(Some("active".to_string()))),
             connected_clients: Arc::new(RwLock::new(HashMap::new())),
             tx_broadcast,
@@ -90,6 +92,13 @@ impl WsManager {
         self.bump_rev();
     }
 
+    pub async fn update_font_family(&self, font_family: Option<String>) {
+        if let Some(f) = font_family {
+            *self.font_family.write().await = Some(f);
+            self.bump_rev();
+        }
+    }
+
     pub async fn update_lifecycle_state(&self, state: Option<String>) {
         *self.lifecycle_state.write().await = state;
         self.bump_rev();
@@ -103,6 +112,7 @@ impl WsManager {
         tasks.sort_by(|a, b| b.created_at.unwrap_or(0).cmp(&a.created_at.unwrap_or(0)));
         let theme = self.theme.read().await.clone();
         let palette = self.palette.read().await.clone();
+        let font_family = self.font_family.read().await.clone();
         let lifecycle_state = self.lifecycle_state.read().await.clone();
         let delete_preference = self
             .store
@@ -123,6 +133,7 @@ impl WsManager {
             rev: self.rev.load(Ordering::Relaxed),
             theme,
             palette,
+            font_family,
             lifecycle_state,
             extension_version: None,
             delete_preference,

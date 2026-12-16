@@ -488,15 +488,22 @@ impl PackExecutor {
         telemetry_cb: Option<TelemetryCallback>,
     ) -> Result<PathBuf, String> {
         let target = FtpPack::parse_url(&task.url)?;
+        tokio::fs::create_dir_all(&task.save_dir)
+            .await
+            .map_err(|e| format!("Failed to create FTP save directory: {}", e))?;
         let target_file = task.save_dir.join(&task.filename);
         let file = tokio::fs::File::create(&target_file)
             .await
             .map_err(|e| format!("Failed to create FTP target file: {}", e))?;
 
         let addr = format!("{}:{}", target.host, target.port);
-        let mut control_stream = tokio::net::TcpStream::connect(&addr)
-            .await
-            .map_err(|e| format!("Failed to connect to FTP server {}: {}", addr, e))?;
+        let mut control_stream = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::net::TcpStream::connect(&addr),
+        )
+        .await
+        .map_err(|_| format!("FTP connect timed out to {}", addr))?
+        .map_err(|e| format!("Failed to connect to FTP server {}: {}", addr, e))?;
 
         let mut buf = [0u8; 1024];
 
@@ -506,9 +513,9 @@ impl PackExecutor {
             allowed_prefixes: &[char],
             step: &str,
         ) -> Result<String, String> {
-            let n = stream
-                .read(buf)
+            let n = tokio::time::timeout(std::time::Duration::from_secs(15), stream.read(buf))
                 .await
+                .map_err(|_| format!("FTP {} timed out", step))?
                 .map_err(|e| format!("FTP {} read error: {}", step, e))?;
             if n == 0 {
                 return Err(format!("FTP {} closed connection unexpectedly", step));

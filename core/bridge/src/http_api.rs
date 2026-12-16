@@ -88,7 +88,12 @@ pub async fn serve(store: Arc<Mutex<Store>>) -> io::Result<()> {
                     origin.to_str().is_ok_and(config::is_allowed_http_origin)
                 }))
                 .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-                .allow_headers(tower_http::cors::Any),
+                .allow_headers([
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::header::AUTHORIZATION,
+                    axum::http::header::HeaderName::from_static("x-edm-token"),
+                    axum::http::header::HeaderName::from_static("x-edm-extension-id"),
+                ]),
         )
         .with_state(store);
 

@@ -334,7 +334,6 @@ fn execute_download_internal(
     let ws_id_cb = id_str.clone();
     let tasks_map = state.tasks.clone();
     let power_ctrl = state.power_countdown.clone();
-    let app_handle_opt = crate::lock_unpoisoned(&state.app_handle).clone();
     let state_drain = state.clone();
 
     state.rt_handle.spawn(async move {
@@ -348,6 +347,7 @@ fn execute_download_internal(
         let result = edm_core::PackExecutor::execute(task, engine, client, Some(cb)).await;
         let (final_state, error_msg, verified_size, actual_final_path) =
             telemetry::classify_execution_result(result);
+        let app_handle_opt = crate::lock_unpoisoned(&state_drain.app_handle).clone();
 
         telemetry::handle_download_completion(
             id,
@@ -515,23 +515,28 @@ async fn delete_file_with_recycle_fallback(path: &Path) {
 
     if !removed && path.exists() {
         tracing::warn!(
-            "Recycle Bin failed for {:?}. Falling back to permanent std::fs::remove_file",
+            "Recycle Bin failed for {:?}. Falling back to permanent removal",
             path
         );
         for attempt in 1..=3 {
             if !path.exists() {
                 break;
             }
-            if let Err(e) = std::fs::remove_file(path) {
+            let res = if path.is_dir() {
+                std::fs::remove_dir_all(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+            if let Err(e) = res {
                 tracing::warn!(
-                    "Permanent remove_file attempt {} failed for {:?}: {}",
+                    "Permanent remove attempt {} failed for {:?}: {}",
                     attempt,
                     path,
                     e
                 );
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
             } else {
-                tracing::info!("Permanently unlinked file {:?}", path);
+                tracing::info!("Permanently removed {:?}", path);
                 break;
             }
         }
@@ -569,14 +574,47 @@ pub async fn remove_download_task(
     // 4. Remove from ws_manager live memory and broadcast task_removed immediately
     state.ws_manager.broadcast_task_removed(id_str).await;
 
-    // 5. If delete_file, safely send target file and .edmpart to Recycle Bin with guaranteed fallback
-    if delete_file {
+    // 5. Always delete partial/temp files when incomplete; delete completed files only if delete_file == true
+    let is_completed = maybe_record
+        .as_ref()
+        .is_some_and(|r| r.state == edm_core::DownloadState::Completed);
+    if delete_file || !is_completed {
         if let Some(r) = maybe_record {
-            let base_dir = PathBuf::from(r.save_dir);
+            let base_dir = PathBuf::from(&r.save_dir);
             let target_file = base_dir.join(&r.filename);
-            let part_file = base_dir.join(format!("{}.edmpart", r.filename));
-            delete_file_with_recycle_fallback(&target_file).await;
-            delete_file_with_recycle_fallback(&part_file).await;
+            let mut candidates = vec![
+                target_file.clone(),
+                base_dir.join(format!("{}.edmpart", r.filename)),
+                base_dir.join(format!("{}.edmpart.corrupt", r.filename)),
+                base_dir.join(format!("{}.aria2", r.filename)),
+                base_dir.join(format!("{}.part", r.filename)),
+                base_dir.join(format!("{}.ytdl", r.filename)),
+                target_file.with_extension("raw.part"),
+                base_dir.join(format!(".tmp_{}", id_str)),
+                base_dir.join(format!(".tmp_{}_video", id_str)),
+                base_dir.join(format!(".tmp_{}_video.edmpart", id_str)),
+                base_dir.join(format!(".tmp_{}_audio", id_str)),
+                base_dir.join(format!(".tmp_{}_audio.edmpart", id_str)),
+            ];
+            if let Some(stem) = Path::new(&r.filename).file_stem().and_then(|s| s.to_str()) {
+                if !stem.is_empty() {
+                    if let Ok(entries) = std::fs::read_dir(&base_dir) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                                if name.starts_with(stem) && (name.ends_with(".part") || name.ends_with(".ytdl")) {
+                                    candidates.push(p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for path in candidates {
+                if path.exists() {
+                    delete_file_with_recycle_fallback(&path).await;
+                }
+            }
         }
     }
 

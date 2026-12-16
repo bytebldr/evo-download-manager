@@ -307,10 +307,14 @@ pub fn is_private_or_loopback_host(host: &str) -> bool {
                 v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
             }
             std::net::IpAddr::V6(v6) => {
+                let mapped_private = v6.to_ipv4_mapped().is_some_and(|v4| {
+                    v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                });
                 v6.is_loopback()
                     || v6.is_unspecified()
                     || (v6.segments()[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
                     || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+                    || mapped_private
             }
         };
     }

@@ -72,10 +72,15 @@ pub fn validate_url_security(raw_url: &str) -> Result<url::Url, String> {
                 }
             }
             url::Host::Ipv6(ip) => {
+                let mapped_private = ip.to_ipv4_mapped().is_some_and(|v4| {
+                    v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                });
+                let is_ula = (ip.segments()[0] & 0xfe00) == 0xfc00;
                 if ip.is_loopback()
                     || ip.is_unicast_link_local()
                     || ip.is_unspecified()
-                    || format!("{}", ip) == "fd00:ec2::254"
+                    || is_ula
+                    || mapped_private
                 {
                     return Err(
                         "Security violation: Blocked access to private, loopback, or metadata IPv6 address"
@@ -101,6 +106,23 @@ pub fn validate_url_security(raw_url: &str) -> Result<url::Url, String> {
         }
     }
     Ok(parsed)
+}
+
+/// Validates every HTTP redirect hop against `validate_url_security` (SSRF & downgrade protection).
+pub fn safe_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 15 {
+            return attempt.error("Too many redirects");
+        }
+        let scheme = attempt.url().scheme();
+        if scheme != "http" && scheme != "https" {
+            return attempt.error("Redirect to non-HTTP(S) scheme blocked");
+        }
+        if let Err(err) = validate_url_security(attempt.url().as_str()) {
+            return attempt.error(err);
+        }
+        attempt.follow()
+    })
 }
 
 pub fn open_file(save_dir: &str, filename: &str) {

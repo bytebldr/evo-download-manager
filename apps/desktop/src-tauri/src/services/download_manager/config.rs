@@ -20,7 +20,7 @@ impl ExecutionConfig {
     pub fn build_http_client(&self) -> Client {
         let mut builder = Client::builder()
             .timeout(std::time::Duration::from_secs(self.req_timeout_secs))
-            .redirect(reqwest::redirect::Policy::limited(15))
+            .redirect(crate::os::safe_redirect_policy())
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0");
         if let Some(ref p) = self.proxy {
             builder = builder.proxy(p.clone());

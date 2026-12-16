@@ -47,6 +47,8 @@ export const BACKEND_STATE_MAP: Record<string, DownloadState> = {
   cancelled: "paused",
   completed: "completed",
   failed: "failed",
+  link_expired: "failed",
+  needs_attention: "failed",
   queued: "queued",
   created: "queued",
   probing: "queued",

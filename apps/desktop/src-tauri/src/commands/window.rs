@@ -79,6 +79,17 @@ pub async fn app_close(
 }
 
 #[command]
+pub fn take_pending_add_download(
+    state: State<'_, AppState>,
+) -> Option<crate::state::PendingAddDownload> {
+    state
+        .pending_add_downloads
+        .lock()
+        .ok()
+        .and_then(|mut q| q.pop_front())
+}
+
+#[command]
 pub fn app_start_dragging(window: tauri::WebviewWindow) {
     let _ = window.start_dragging();
 }

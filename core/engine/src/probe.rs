@@ -70,42 +70,53 @@ impl Probe {
         user_agent: Option<&str>,
         request_timeout: Duration,
     ) -> Result<ProbeResult, ProbeError> {
-        // Try HEAD first
-        let mut head_req = client.head(url).header(ACCEPT_ENCODING, "identity");
-        if let Some(c) = cookies {
-            head_req = head_req.header(reqwest::header::COOKIE, c);
-        }
-        if let Some(r) = referer {
-            head_req = head_req.header(reqwest::header::REFERER, r);
-        }
-        if let Some(u) = user_agent {
-            head_req = head_req.header(reqwest::header::USER_AGENT, u);
-        }
+        let build_req = |method: reqwest::Method, with_range: bool| {
+            let mut r = client
+                .request(method, url)
+                .header(ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::ACCEPT, "*/*")
+                .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9");
+            if with_range {
+                r = r.header(RANGE, "bytes=0-0");
+            }
+            if let Some(c) = cookies {
+                r = r.header(reqwest::header::COOKIE, c);
+            }
+            if let Some(rf) = referer {
+                r = r.header(reqwest::header::REFERER, rf);
+            }
+            if let Some(u) = user_agent {
+                r = r.header(reqwest::header::USER_AGENT, u);
+            }
+            r
+        };
 
-        let head_resp = tokio::time::timeout(request_timeout, head_req.send()).await;
+        // Try HEAD -> GET Range: bytes=0-0 -> plain GET (for servers blocking HEAD & Range)
+        let head_resp = tokio::time::timeout(request_timeout, build_req(reqwest::Method::HEAD, false).send()).await;
 
         let (resp, tested_range_directly) = match head_resp {
             Ok(Ok(r)) if r.status().is_success() => (r, false),
             _ => {
-                // Fallback to GET with Range: bytes=0-0
-                let mut get_req = client
-                    .get(url)
-                    .header(ACCEPT_ENCODING, "identity")
-                    .header(RANGE, "bytes=0-0");
-                if let Some(c) = cookies {
-                    get_req = get_req.header(reqwest::header::COOKIE, c);
+                let range_resp = tokio::time::timeout(
+                    request_timeout,
+                    build_req(reqwest::Method::GET, true).send(),
+                )
+                .await;
+                match range_resp {
+                    Ok(Ok(r)) if r.status().is_success() => (r, true),
+                    Ok(Ok(r)) if matches!(r.status().as_u16(), 400 | 403 | 405 | 416 | 501) => {
+                        let plain_r = tokio::time::timeout(
+                            request_timeout,
+                            build_req(reqwest::Method::GET, false).send(),
+                        )
+                        .await
+                        .map_err(|_| ProbeError::Timeout)??;
+                        (plain_r, false)
+                    }
+                    Ok(Ok(r)) => (r, true),
+                    Ok(Err(e)) => return Err(e.into()),
+                    Err(_) => return Err(ProbeError::Timeout),
                 }
-                if let Some(r) = referer {
-                    get_req = get_req.header(reqwest::header::REFERER, r);
-                }
-                if let Some(u) = user_agent {
-                    get_req = get_req.header(reqwest::header::USER_AGENT, u);
-                }
-
-                let r = tokio::time::timeout(request_timeout, get_req.send())
-                    .await
-                    .map_err(|_| ProbeError::Timeout)??;
-                (r, true)
             }
         };
 

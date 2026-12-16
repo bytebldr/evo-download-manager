@@ -333,6 +333,8 @@ fn main() {
         ws_manager: ws_manager.clone(),
         tray_handle: Arc::new(Mutex::new(None)),
         app_handle: Arc::new(Mutex::new(None)),
+        app_ready: Arc::new(tokio::sync::Notify::new()),
+        pending_add_downloads: Arc::new(Mutex::new(std::collections::VecDeque::new())),
         lifecycle: lifecycle.clone(),
         power_countdown,
         global_limiter,
@@ -412,15 +414,24 @@ fn main() {
                 None
             };
             let id = Uuid::new_v4();
-            if services::extension_bridge::should_ask_before_download(&create_state)
-                && services::extension_bridge::emit_prompt_add_download(
+            if services::extension_bridge::should_ask_before_download(&create_state) {
+                let prompted = services::extension_bridge::emit_prompt_add_download_async(
                     &create_state,
                     &cmd.url,
                     cmd.filename.as_deref(),
                     None,
+                    cookie_header.as_deref(),
+                    cmd.referrer.as_deref(),
+                    cmd.user_agent.as_deref(),
                 )
-            {
-                let _ = cmd.resp_tx.send(Ok(id.to_string()));
+                .await;
+                if prompted {
+                    let _ = cmd.resp_tx.send(Ok(id.to_string()));
+                } else {
+                    let _ = cmd.resp_tx.send(Err(
+                        "Failed to open Add Download confirmation window".to_string(),
+                    ));
+                }
                 continue;
             }
             let res = execute_download(
@@ -692,6 +703,8 @@ fn main() {
         .setup(|app| {
             let app_state_ref = app.state::<AppState>();
             app_state_ref.lifecycle.set_app_handle(app.handle().clone());
+            *lock_unpoisoned(&app_state_ref.app_handle) = Some(app.handle().clone());
+            app_state_ref.app_ready.notify_waiters();
 
             // Post-update verification: check if previous OTA update applied cleanly
             if let Ok(Some(pending)) = app_state_ref.store.get_setting("pending_update_version") {
@@ -814,8 +827,12 @@ fn main() {
                         "settings" => {
                             let state = app.state::<AppState>();
                             let lc = state.lifecycle.clone();
+                            let app_cb = app.clone();
                             state.rt_handle.spawn(async move {
                                 lc.record_wake(true).await;
+                                if let Some(win) = app_cb.get_webview_window("main") {
+                                    let _ = win.eval("window.location.hash = '#settings'");
+                                }
                             });
                         }
                         "quit" => {
@@ -888,7 +905,7 @@ fn main() {
                         let tooltip = if active_count == 0 {
                             "EDM — No active downloads".to_string()
                         } else {
-                            let mbps = (agg_bps as f64) / (1024.0 * 1024.0);
+                            let mbps = (agg_bps as f64) / (8.0 * 1024.0 * 1024.0);
                             format!("EDM — {} downloading ({:.1} MB/s)", active_count, mbps)
                         };
 
@@ -934,9 +951,15 @@ fn main() {
                         .and_then(|g| g.get("palette"))
                         .and_then(|v| v.as_str())
                         .map(String::from);
+                    let font_family = val
+                        .get("general")
+                        .and_then(|g| g.get("fontFamily"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
                     let ws_mgr = app_state_ref.ws_manager.clone();
                     app_state_ref.rt_handle.spawn(async move {
                         ws_mgr.update_theme_palette(theme, palette).await;
+                        ws_mgr.update_font_family(font_family).await;
                     });
                 }
             }
@@ -1024,7 +1047,8 @@ fn main() {
             get_automation_config,
             save_automation_config,
             test_automation_webhook,
-            trim_idle_webview_memory
+            trim_idle_webview_memory,
+            take_pending_add_download
         ])
         .build(tauri::generate_context!())
         .expect("error while building EDM desktop application")

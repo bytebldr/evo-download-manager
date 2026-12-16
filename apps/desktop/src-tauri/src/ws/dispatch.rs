@@ -345,17 +345,33 @@ pub async fn handle_ws_connection(
                                     media_url,
                                     resp_tx,
                                 };
-                                if manager.tx_probe_media.send(cmd).await.is_ok() {
-                                    if let Ok(Ok(Ok((variants, is_drm)))) = tokio::time::timeout(Duration::from_secs(10), resp_rx).await {
-                                        let reply = OutboundWsMessage::MediaVariants {
+                                let reply = if manager.tx_probe_media.send(cmd).await.is_ok() {
+                                    match tokio::time::timeout(Duration::from_secs(10), resp_rx).await {
+                                        Ok(Ok(Ok((variants, is_drm)))) => OutboundWsMessage::MediaVariants {
                                             req_id,
                                             variants,
                                             is_drm,
-                                        };
-                                        if let Ok(json) = serde_json::to_string(&reply) {
-                                            let _ = ws_tx.send(Message::Text(json.into())).await;
-                                        }
+                                        },
+                                        Ok(Ok(Err(e))) => OutboundWsMessage::Ack {
+                                            req_id,
+                                            ok: false,
+                                            error: Some(e),
+                                        },
+                                        _ => OutboundWsMessage::Ack {
+                                            req_id,
+                                            ok: false,
+                                            error: Some("Media probe timed out".into()),
+                                        },
                                     }
+                                } else {
+                                    OutboundWsMessage::Ack {
+                                        req_id,
+                                        ok: false,
+                                        error: Some("Media probe worker unavailable".into()),
+                                    }
+                                };
+                                if let Ok(json) = serde_json::to_string(&reply) {
+                                    let _ = ws_tx.send(Message::Text(json.into())).await;
                                 }
                             }
                             Ok(InboundWsMessage::BatchAdd { req_id, items }) => {

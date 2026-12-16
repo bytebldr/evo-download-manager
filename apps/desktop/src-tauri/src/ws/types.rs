@@ -146,6 +146,8 @@ pub enum OutboundWsMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         palette: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         lifecycle_state: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         extension_version: Option<String>,

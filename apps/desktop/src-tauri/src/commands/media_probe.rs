@@ -88,6 +88,7 @@ fn dash_track_to_format(track: &DashTrack, is_video: bool) -> MediaStreamFormat 
 async fn probe_mpd_url(url: &str) -> Result<MediaProbeInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        .redirect(crate::os::safe_redirect_policy())
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
 

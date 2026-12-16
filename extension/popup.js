@@ -139,6 +139,9 @@
       this.newFileNameInput = "";
       this.downloads = [];
       this.detectedMedia = [];
+      this.pageMediaMeta = {};
+      this.videoThumbCache = /* @__PURE__ */ new Map();
+      this.videoThumbPending = /* @__PURE__ */ new Set();
       this.connectionState = "connecting";
       this.lifecycleState = "active";
       this.nmhHealth = { ok: true };
@@ -147,12 +150,13 @@
       this.latencyMs = 0;
       this.token = "";
       this.interceptionEnabled = true;
+      this.extensionEnabled = true;
       this.autoReconnect = true;
       this.notifyComplete = true;
       this.notifyFail = true;
       this.youtubePillEnabled = true;
       this.auditLogs = ["Popup initialized"];
-      this.currentVersion = "0.0.14";
+      this.currentVersion = "0.2.0";
       this.expectedVersion = "";
       this.updateStatus = "latest";
       this.detectedBrowser = "browser";
@@ -168,8 +172,10 @@
       try {
         this.currentVersion = chrome.runtime.getManifest().version;
       } catch {
-        this.currentVersion = "0.1.5";
+        this.currentVersion = "0.2.0";
       }
+      const verBadge = document.getElementById("extVersionBadge");
+      if (verBadge) verBadge.textContent = `v${this.currentVersion}`;
       this.expectedVersion = this.currentVersion;
       try {
         if (typeof chrome !== "undefined" && chrome.storage?.local) {
@@ -247,11 +253,16 @@
               this.deletePreference = msg.deletePreference;
             }
             this.updateConnectionPill();
-            if (msg.palette) {
-              document.documentElement.setAttribute("data-palette", msg.palette);
-            }
-            if (msg.theme) {
-              document.documentElement.setAttribute("data-theme", msg.theme);
+            if (msg.connectionStatus === "connected") {
+              if (msg.palette) {
+                document.documentElement.setAttribute("data-palette", msg.palette);
+              }
+              if (msg.fontFamily) {
+                this.applyExtensionFont(msg.fontFamily);
+              }
+              if (msg.theme) {
+                document.documentElement.setAttribute("data-theme", msg.theme);
+              }
             }
             if (Array.isArray(msg.tasks)) {
               this.downloads = msg.tasks.map((t) => ({
@@ -297,6 +308,12 @@
                 diagCard.innerHTML = this.renderDiagnosticsTab();
                 this.attachDiagnosticsEvents();
               }
+            }
+          } else if (msg.type === "media_updated") {
+            if (msg.tabId === this.activeTabId && Array.isArray(msg.media)) {
+              this.detectedMedia = msg.media;
+              this.syncMediaBadge();
+              if (this.activeTab === "media") this.render();
             }
           }
         });
@@ -358,7 +375,9 @@
         "edm_refresh_rate",
         "edm_theme",
         "edm_palette",
+        "edm_font_family",
         "edm_ws_token",
+        "edm_extension_enabled",
         "edm_interception_enabled",
         "edm_auto_reconnect",
         "edm_notify_complete",
@@ -378,9 +397,14 @@
       if (data.edm_palette) {
         document.documentElement.setAttribute("data-palette", data.edm_palette);
       }
+      if (data.edm_font_family) {
+        this.applyExtensionFont(data.edm_font_family);
+      }
       if (data.edm_theme) {
         document.documentElement.setAttribute("data-theme", data.edm_theme);
       }
+      this.extensionEnabled = data.edm_extension_enabled !== false;
+      this.updatePowerToggleButton();
       this.interceptionEnabled = data.edm_interception_enabled !== false;
       this.autoReconnect = data.edm_auto_reconnect !== false;
       this.notifyComplete = data.edm_notify_complete !== false;
@@ -393,22 +417,71 @@
       }
       this.fetchDetectedMedia();
     }
+    applyExtensionFont(fontId) {
+      const sys = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+      const stacks = {
+        system: sys,
+        poppins: `"Poppins", ${sys}`,
+        "open-sans": `"Open Sans", ${sys}`,
+        "space-grotesk": `"Space Grotesk", ${sys}`,
+        quicksand: `"Quicksand", ${sys}`,
+        ubuntu: `"Ubuntu", ${sys}`,
+        urbanist: `"Urbanist", ${sys}`
+      };
+      const stack = fontId && stacks[fontId] || sys;
+      document.documentElement.style.setProperty("--font-ui", stack);
+      document.body.style.fontFamily = stack;
+    }
     fetchDetectedMedia() {
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         const activeTab = tabs && tabs[0];
         if (activeTab && activeTab.id) {
+          this.activeTabId = activeTab.id;
+          if (activeTab.title) {
+            this.pageMediaMeta.pageTitle = activeTab.title.trim();
+          }
+          if (activeTab.favIconUrl) {
+            this.pageMediaMeta.favIconUrl = activeTab.favIconUrl;
+          }
+          if (typeof activeTab.windowId === "number") {
+            this.pageMediaMeta.windowId = activeTab.windowId;
+          }
+          if (activeTab.url && !this.pageMediaMeta.poster) {
+            try {
+              const u = new URL(activeTab.url);
+              const ytId = u.hostname.includes("youtube.com") ? u.searchParams.get("v") : u.hostname === "youtu.be" ? u.pathname.replace(/^\//, "").split("/")[0] : "";
+              if (ytId) {
+                this.pageMediaMeta.poster = `https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/hqdefault.jpg`;
+              }
+            } catch {
+            }
+          }
+          const isHttpTab = Boolean(activeTab.url && /^https?:\/\//i.test(activeTab.url));
+          try {
+            chrome.tabs.sendMessage(activeTab.id, { action: "get_page_media_meta" }, (meta) => {
+              if (!chrome.runtime.lastError && meta) {
+                this.pageMediaMeta = {
+                  ...this.pageMediaMeta,
+                  pageTitle: meta.pageTitle || activeTab.title || this.pageMediaMeta.pageTitle,
+                  poster: meta.poster || this.pageMediaMeta.poster,
+                  videoPosters: Array.isArray(meta.videoPosters) ? meta.videoPosters : this.pageMediaMeta.videoPosters,
+                  videoRect: meta.videoRect || this.pageMediaMeta.videoRect
+                };
+                if (this.activeTab === "media") this.render();
+              }
+              if (isHttpTab && !this.pageMediaMeta.poster && !this.pageMediaMeta.capturedPreview) {
+                this.captureTabVideoThumbnail();
+              }
+            });
+          } catch {
+            if (isHttpTab && !this.pageMediaMeta.poster && !this.pageMediaMeta.capturedPreview) {
+              this.captureTabVideoThumbnail();
+            }
+          }
           chrome.runtime.sendMessage({ action: "get_detected_media", tabId: activeTab.id }, (resp) => {
             if (resp && resp.ok && Array.isArray(resp.media)) {
               this.detectedMedia = resp.media;
-              const badge = document.getElementById("mediaBadge");
-              if (badge) {
-                if (this.detectedMedia.length > 0) {
-                  badge.textContent = String(this.detectedMedia.length);
-                  badge.style.display = "inline-block";
-                } else {
-                  badge.style.display = "none";
-                }
-              }
+              this.syncMediaBadge();
               if (this.activeTab === "media") {
                 this.render();
               }
@@ -416,6 +489,56 @@
           });
         }
       });
+    }
+    captureTabVideoThumbnail() {
+      if (this.pageMediaMeta.capturedPreview) return;
+      this.pageMediaMeta.capturedPreview = true;
+      chrome.runtime.sendMessage(
+        { action: "capture_tab_preview", windowId: this.pageMediaMeta.windowId },
+        (resp) => {
+          if (!resp || !resp.ok || typeof resp.dataUrl !== "string") return;
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const canvas = document.createElement("canvas");
+              canvas.width = 148;
+              canvas.height = 92;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) return;
+              const rect = this.pageMediaMeta.videoRect;
+              if (rect && rect.vw > 0 && rect.vh > 0 && rect.width >= 80 && rect.height >= 50) {
+                const scaleX = img.naturalWidth / rect.vw;
+                const scaleY = img.naturalHeight / rect.vh;
+                ctx.drawImage(
+                  img,
+                  Math.max(0, rect.left * scaleX),
+                  Math.max(0, rect.top * scaleY),
+                  Math.min(img.naturalWidth, rect.width * scaleX),
+                  Math.min(img.naturalHeight, rect.height * scaleY),
+                  0,
+                  0,
+                  148,
+                  92
+                );
+              } else {
+                const targetAspect = 148 / 92;
+                const srcW = Math.min(img.naturalWidth, Math.round(img.naturalHeight * targetAspect));
+                const srcH = Math.min(img.naturalHeight, Math.round(srcW / targetAspect));
+                const sx = Math.max(0, Math.round((img.naturalWidth - srcW) / 2));
+                const sy = Math.max(0, Math.round((img.naturalHeight - srcH) / 3));
+                ctx.drawImage(img, sx, sy, srcW, srcH, 0, 0, 148, 92);
+              }
+              const cropped = canvas.toDataURL("image/jpeg", 0.72);
+              if (cropped.startsWith("data:image/jpeg")) {
+                this.pageMediaMeta.poster = cropped;
+                if (this.activeTab === "media") this.render();
+              }
+            } catch {
+            }
+          };
+          img.src = resp.dataUrl;
+        }
+      );
     }
     async resolveAutoDetectedToken() {
       const detected = await autoDetectToken();
@@ -462,9 +585,83 @@
             document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
             this.render();
+            if (tab === "media") this.fetchDetectedMedia();
           }
         });
       });
+      const toggleAddBtn = document.getElementById("toggleAddBtn");
+      if (toggleAddBtn) {
+        toggleAddBtn.addEventListener("click", () => {
+          if (this.activeTab !== "tasks") {
+            this.activeTab = "tasks";
+            document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+            document.querySelector('.tab-btn[data-tab="tasks"]')?.classList.add("active");
+            this.isAddFormOpen = true;
+          } else {
+            this.isAddFormOpen = !this.isAddFormOpen;
+          }
+          this.render();
+        });
+      }
+      const powerBtn = document.getElementById("extPowerToggleBtn");
+      if (powerBtn) {
+        powerBtn.addEventListener("click", async () => {
+          this.extensionEnabled = !this.extensionEnabled;
+          await chrome.storage.local.set({ edm_extension_enabled: this.extensionEnabled });
+          this.updatePowerToggleButton();
+        });
+      }
+      let tipEl = document.getElementById("edmGlobalTooltip");
+      if (!tipEl) {
+        tipEl = document.createElement("div");
+        tipEl.id = "edmGlobalTooltip";
+        document.body.appendChild(tipEl);
+      }
+      let activeTarget = null;
+      const hideTip = () => {
+        activeTarget = null;
+        tipEl?.classList.remove("is-visible");
+      };
+      document.addEventListener("mouseover", (e) => {
+        const target = e.target?.closest("[data-tooltip]");
+        if (!target || !tipEl) return;
+        const msg = target.getAttribute("data-tooltip");
+        if (!msg) return;
+        activeTarget = target;
+        tipEl.textContent = msg;
+        tipEl.classList.add("is-visible");
+        const rect = target.getBoundingClientRect();
+        const tipRect = tipEl.getBoundingClientRect();
+        let left = rect.left + rect.width / 2 - tipRect.width / 2;
+        left = Math.max(8, Math.min(left, window.innerWidth - tipRect.width - 8));
+        let top = rect.bottom + 6;
+        if (top + tipRect.height > window.innerHeight - 6) {
+          top = Math.max(6, rect.top - tipRect.height - 6);
+        }
+        tipEl.style.left = `${Math.round(left)}px`;
+        tipEl.style.top = `${Math.round(top)}px`;
+      });
+      document.addEventListener("mouseout", (e) => {
+        if (!activeTarget) return;
+        const related = e.relatedTarget;
+        if (!related || !activeTarget.contains(related)) {
+          hideTip();
+        }
+      });
+      document.addEventListener("scroll", hideTip, true);
+      document.addEventListener("mousedown", hideTip, true);
+    }
+    updatePowerToggleButton() {
+      const btn = document.getElementById("extPowerToggleBtn");
+      const text = document.getElementById("extPowerToggleText");
+      if (!btn || !text) return;
+      btn.classList.toggle("is-on", this.extensionEnabled);
+      btn.classList.toggle("is-off", !this.extensionEnabled);
+      text.textContent = this.extensionEnabled ? "ON" : "OFF";
+      btn.setAttribute(
+        "data-tooltip",
+        this.extensionEnabled ? "Turn extension OFF" : "Turn extension ON"
+      );
     }
     updateConnectionPill() {
       const pill = document.getElementById("connectionPill");
@@ -472,7 +669,7 @@
       const text = document.getElementById("connectionText");
       if (!pill || !dot || !text) return;
       pill.style.cursor = "pointer";
-      pill.title = "Click to view Settings & Diagnostics";
+      pill.setAttribute("data-tooltip", "Click to view Settings & Diagnostics");
       pill.onclick = () => {
         this.activeTab = "settings";
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -532,8 +729,39 @@
     // ─────────────────────────────────────────────────────────────
     // MEDIA TAB
     // ─────────────────────────────────────────────────────────────
+    getDisplayMediaList() {
+      const raw = this.detectedMedia || [];
+      const hasLargeMeta = raw.some((m) => /fbcdn\.net|cdninstagram\.com/i.test(m.url) && (m.size || 0) >= 700 * 1024);
+      const out = [];
+      const metaBestByVisual = /* @__PURE__ */ new Map();
+      for (const m of raw) {
+        const isMeta = /fbcdn\.net|cdninstagram\.com/i.test(m.url || "");
+        if (isMeta && hasLargeMeta && m.size && m.size < 700 * 1024) continue;
+        if (isMeta) {
+          const sig = `${(m.tabTitle || this.pageMediaMeta.pageTitle || "").trim()}|${m.thumbnail || this.pageMediaMeta.poster || ""}`;
+          const existingIdx = metaBestByVisual.get(sig);
+          if (existingIdx !== void 0) {
+            if ((m.size || 0) > (out[existingIdx].size || 0)) out[existingIdx] = m;
+            continue;
+          }
+          metaBestByVisual.set(sig, out.length);
+        }
+        out.push(m);
+      }
+      return out;
+    }
+    syncMediaBadge() {
+      const count = this.getDisplayMediaList().length;
+      const badge = document.getElementById("mediaBadge");
+      if (badge) {
+        badge.textContent = String(count);
+        badge.style.display = count > 0 ? "inline-block" : "none";
+      }
+    }
     renderMediaTab() {
-      if (!this.detectedMedia || this.detectedMedia.length === 0) {
+      const displayMedia = this.getDisplayMediaList();
+      this.syncMediaBadge();
+      if (displayMedia.length === 0) {
         return `
         <div class="empty-state">
           <div class="empty-icon-box">
@@ -550,28 +778,49 @@
         </div>
       `;
       }
-      const itemsHtml = this.detectedMedia.map((m, idx) => {
+      const cleanTabLabel = (raw) => (raw || "").replace(/^\(\d+\)\s*/, "").trim();
+      const itemsHtml = displayMedia.map((m, idx) => {
         const isAudio = m.type === "audio";
         const icon = isAudio ? CATEGORY_SVGS.music : CATEGORY_SVGS.video;
+        const rawTitle = (m.title || "").split("?")[0].trim();
+        const stem = rawTitle.replace(/\.[a-z0-9]{1,5}$/i, "");
+        const isOpaqueToken = /^[a-z0-9_.-]{16,}$/i.test(stem) && !/[a-z]{3,}\s+[a-z]{3,}/i.test(stem) || /^[0-9a-f]{14,}$/i.test(stem);
+        const genericStreamName = !rawTitle || isOpaqueToken || /^(master|index|playlist|videoplayback|chunk|segment|media|stream|video|audio)(\.[a-z0-9]+)?$/i.test(rawTitle);
+        const pageTitle = cleanTabLabel(m.tabTitle) || cleanTabLabel(this.pageMediaMeta.pageTitle);
+        let urlHost = "";
+        try {
+          urlHost = new URL(m.url).hostname.replace(/^www\./, "");
+        } catch {
+        }
+        const displayTitle = !genericStreamName && rawTitle || pageTitle || (urlHost ? `${urlHost} Stream` : "Detected Media");
+        const subLabel = !genericStreamName && rawTitle && rawTitle !== displayTitle ? rawTitle : genericStreamName && urlHost && !displayTitle.includes(urlHost) ? urlHost : "";
+        const cachedThumb = this.videoThumbCache.get(m.url);
+        const matchedPoster = this.pageMediaMeta.videoPosters?.find((vp) => vp.src && vp.src === m.url)?.poster || "";
+        const thumbUrl = m.thumbnail || cachedThumb || matchedPoster || this.pageMediaMeta.poster || "";
+        if (!m.thumbnail && !cachedThumb && !isAudio && !/\.mpd(\?|$)/i.test(m.url)) {
+          this.extractFirstFrameFromUrl(m.url);
+        }
+        const thumbHtml = thumbUrl ? `<img class="edm-media-thumb-img" referrerpolicy="no-referrer" src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" />${isAudio ? "" : `<span class="edm-media-play-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>`}<span class="edm-media-thumb-fallback" style="display:none;">${icon}</span>` : `<span class="edm-media-thumb-fallback">${icon}</span>`;
         return `
-        <div class="card-3d" style="padding: 10px 12px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+        <div class="edm-media-card">
           <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
-            <div style="width: 28px; height: 28px; border-radius: 6px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.25); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: #60a5fa;">
-              ${icon}
+            <div class="edm-media-thumb">
+              ${thumbHtml}
             </div>
             <div style="min-width: 0; flex: 1;">
-              <div style="font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(m.title)}">
-                ${escapeHtml(m.title)}
+              <div style="font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" data-tooltip="${escapeHtml(displayTitle)}">
+                ${escapeHtml(displayTitle)}
               </div>
-              <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px;">
-                <span style="font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: var(--text-secondary);">${escapeHtml(m.format || m.type.toUpperCase())}</span>
+              ${subLabel ? `<div style="font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;">${escapeHtml(subLabel)}</div>` : ""}
+              <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                <span style="font-size: 9.5px; padding: 1px 6px; border-radius: 4px; background: var(--accent-badge-bg); border: 1px solid var(--accent-badge-border); color: var(--accent-badge-text); font-weight: 600;">${escapeHtml(m.format || m.type.toUpperCase())}</span>
                 ${m.size ? `<span style="font-size: 9.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums;">${formatBytes(m.size)}</span>` : ""}
                 ${m.quality ? `<span style="font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: rgba(16, 185, 129, 0.15); color: #34d399; font-weight: 600;">${escapeHtml(m.quality)}</span>` : ""}
                 ${m.duration ? `<span style="font-size: 9.5px; color: var(--text-muted);">${Math.floor(m.duration / 60)}m ${m.duration % 60}s</span>` : ""}
               </div>
             </div>
           </div>
-          <button class="btn-3d btn-primary act-download-media" data-idx="${idx}" style="flex-shrink: 0; padding: 5px 12px; font-size: 11px;">
+          <button class="edm-btn edm-btn-primary act-download-media" data-idx="${idx}" style="height:30px;padding:0 12px;font-size:11px;">
             Download
           </button>
         </div>
@@ -581,7 +830,7 @@
       <div style="padding: 12px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
           <span style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">
-            Detected Streams (${this.detectedMedia.length})
+            Detected Streams (${displayMedia.length})
           </span>
           <button id="btnRescanMedia" class="btn-3d" style="font-size: 10px; padding: 3px 8px;">Refresh</button>
         </div>
@@ -589,17 +838,170 @@
       </div>
     `;
     }
+    async resolveBlobSourceForFrame(videoUrl) {
+      try {
+        const cleanPath = videoUrl.split("?")[0].toLowerCase();
+        if (cleanPath.endsWith(".m3u8")) {
+          let playlistUrl = videoUrl;
+          let text = await (await fetch(playlistUrl)).text();
+          if (text.includes("#EXT-X-STREAM-INF")) {
+            const lines = text.split(/\r?\n/);
+            let bestUri = "";
+            let bestBw = Infinity;
+            for (let i = 0; i < lines.length; i++) {
+              if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+                const bw = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] || Infinity);
+                const nextLine = (lines[i + 1] || "").trim();
+                if (nextLine && !nextLine.startsWith("#") && bw < bestBw) {
+                  bestBw = bw;
+                  bestUri = nextLine;
+                }
+              }
+            }
+            if (!bestUri) return null;
+            playlistUrl = new URL(bestUri, playlistUrl).href;
+            text = await (await fetch(playlistUrl)).text();
+          }
+          const mapMatch = /#EXT-X-MAP:URI="([^"]+)"/i.exec(text);
+          const segLine = text.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("#"));
+          if (!mapMatch || !segLine) return null;
+          const initBuf = await (await fetch(new URL(mapMatch[1], playlistUrl).href)).arrayBuffer();
+          const segBuf = await (await fetch(new URL(segLine.trim(), playlistUrl).href)).arrayBuffer();
+          const blob = new Blob([initBuf, segBuf], { type: "video/mp4" });
+          return URL.createObjectURL(blob);
+        }
+        const parsedHost = new URL(videoUrl).hostname.toLowerCase();
+        if (parsedHost.includes("instagram.") || parsedHost.endsWith("cdninstagram.com")) {
+          try {
+            const igUrl = new URL(videoUrl);
+            igUrl.searchParams.set("bytestart", "0");
+            igUrl.searchParams.set("byteend", "1572863");
+            const igRes = await fetch(igUrl.href);
+            if (igRes.ok) {
+              const igBuf = await igRes.arrayBuffer();
+              if (igBuf.byteLength >= 1024) {
+                return URL.createObjectURL(new Blob([igBuf], { type: "video/mp4" }));
+              }
+            }
+          } catch {
+          }
+        }
+        const res = await fetch(videoUrl, { headers: { Range: "bytes=0-1572863" } });
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength < 1024) return null;
+        return URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
+      } catch {
+        return null;
+      }
+    }
+    extractFirstFrameFromUrl(videoUrl) {
+      if (!videoUrl || this.videoThumbCache.has(videoUrl) || this.videoThumbPending.has(videoUrl)) return;
+      if (this.videoThumbPending.size >= 3) return;
+      this.videoThumbPending.add(videoUrl);
+      const decodeFromSrc = (src, isBlob) => new Promise((resolve) => {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        if (!isBlob) video.crossOrigin = "anonymous";
+        let finished = false;
+        const finish = (val) => {
+          if (finished) return;
+          finished = true;
+          window.clearTimeout(timer);
+          video.removeAttribute("src");
+          video.load();
+          if (isBlob) URL.revokeObjectURL(src);
+          resolve(val);
+        };
+        const timer = window.setTimeout(() => finish(null), 3500);
+        const capture = () => {
+          if (finished || video.videoWidth <= 0 || video.videoHeight <= 0) return;
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 148;
+            canvas.height = 92;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, 148, 92);
+              const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+              if (dataUrl.startsWith("data:image/jpeg")) return finish(dataUrl);
+            }
+          } catch {
+          }
+          finish(null);
+        };
+        video.addEventListener("loadeddata", () => {
+          try {
+            if (video.duration && video.duration > 0.3 && video.currentTime < 0.05) {
+              video.currentTime = 0.15;
+              return;
+            }
+          } catch {
+          }
+          capture();
+        });
+        video.addEventListener("seeked", capture);
+        video.addEventListener("error", () => finish(null));
+        video.src = src;
+      });
+      (async () => {
+        try {
+          let frame = null;
+          const blobUrl = await this.resolveBlobSourceForFrame(videoUrl);
+          if (blobUrl) {
+            frame = await decodeFromSrc(blobUrl, true);
+          }
+          if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8")) {
+            try {
+              const fullRes = await fetch(videoUrl);
+              const len = Number(fullRes.headers.get("content-length") || 0);
+              if (fullRes.ok && (len === 0 || len <= 10 * 1024 * 1024)) {
+                const fullBlobUrl = URL.createObjectURL(new Blob([await fullRes.arrayBuffer()], { type: "video/mp4" }));
+                frame = await decodeFromSrc(fullBlobUrl, true);
+              }
+            } catch {
+            }
+          }
+          if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8")) {
+            frame = await decodeFromSrc(videoUrl, false);
+          }
+          if (frame) {
+            this.videoThumbCache.set(videoUrl, frame);
+            if (this.activeTab === "media") this.render();
+          }
+        } finally {
+          this.videoThumbPending.delete(videoUrl);
+        }
+      })();
+    }
     attachMediaEvents() {
+      document.querySelectorAll(".edm-media-thumb-img").forEach((img) => {
+        img.addEventListener("error", () => {
+          img.style.display = "none";
+          const parent = img.parentElement;
+          const badge = parent?.querySelector(".edm-media-play-badge");
+          if (badge) badge.style.display = "none";
+          const fallback = parent?.querySelector(".edm-media-thumb-fallback");
+          if (fallback) fallback.style.display = "flex";
+          if (!this.pageMediaMeta.capturedPreview) {
+            this.captureTabVideoThumbnail();
+          }
+        });
+      });
       const rescanBtn = document.getElementById("btnRescanMedia");
       if (rescanBtn) {
         rescanBtn.addEventListener("click", () => {
+          this.pageMediaMeta.capturedPreview = false;
+          this.pageMediaMeta.poster = void 0;
           this.fetchDetectedMedia();
         });
       }
       document.querySelectorAll(".act-download-media").forEach((btn) => {
         btn.addEventListener("click", () => {
           const idx = Number(btn.getAttribute("data-idx"));
-          const media = this.detectedMedia[idx];
+          const media = this.getDisplayMediaList()[idx];
           if (media && media.url) {
             btn.textContent = "Sent...";
             btn.disabled = true;
@@ -607,6 +1009,8 @@
               {
                 action: "create_task",
                 url: media.url,
+                media_key: media.key,
+                tabId: this.activeTabId,
                 filename: media.title,
                 created_at: Date.now()
               },
@@ -644,18 +1048,6 @@
       const completedCount = this.downloads.filter((d) => isDone(d)).length;
       return `
       <div class="tasks-toolbar">
-        <div class="toolbar-row">
-          <div class="filter-pills">
-            <button class="filter-pill ${this.taskFilter === "all" ? "active" : ""}" data-filter="all">All (${this.downloads.length})</button>
-            <button class="filter-pill ${this.taskFilter === "active" ? "active" : ""}" data-filter="active">Active (${activeDownloads.length})</button>
-            <button class="filter-pill ${this.taskFilter === "completed" ? "active" : ""}" data-filter="completed">Done (${completedCount})</button>
-            <button class="filter-pill ${this.taskFilter === "failed" ? "active" : ""}" data-filter="failed">Failed</button>
-          </div>
-          <button id="toggleAddBtn" class="btn-add-icon" title="Add Download URL" aria-label="Add Download URL">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-          </button>
-        </div>
-
         <div class="toolbar-row">
           <input type="text" id="taskSearch" class="search-input" placeholder="Search files or links..." value="${escapeHtml(this.searchQuery)}">
         </div>
@@ -859,25 +1251,25 @@
       let primaryHtml = "";
       let pillHtml = "";
       if (isDownloading) {
-        primaryHtml = `<button class="btn-circle btn-circle-accent act-pause" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Pause Download">${SVG_ICONS.pause}</button>`;
-        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Cancel Download">${SVG_ICONS.cancel}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-accent act-pause" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Pause Download">${SVG_ICONS.pause}</button>`;
+        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Cancel Download">${SVG_ICONS.cancel}</button>`;
       } else if (isPaused) {
-        primaryHtml = `<button class="btn-circle btn-circle-amber act-resume" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Resume Download">${SVG_ICONS.play}</button>`;
-        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Cancel Download">${SVG_ICONS.cancel}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-amber act-resume" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Resume Download">${SVG_ICONS.play}</button>`;
+        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Cancel Download">${SVG_ICONS.cancel}</button>`;
       } else if (isQueued) {
-        primaryHtml = `<button class="btn-circle btn-circle-zinc act-resume" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Start Download">${SVG_ICONS.play}</button>`;
-        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Cancel Download">${SVG_ICONS.cancel}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-zinc act-resume" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Start Download">${SVG_ICONS.play}</button>`;
+        pillHtml += `<button class="btn-pill-icon btn-icon-danger act-cancel" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Cancel Download">${SVG_ICONS.cancel}</button>`;
       } else if (isCompleted) {
-        primaryHtml = `<button class="btn-circle btn-circle-emerald act-open-file" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Open File">${SVG_ICONS.openFile}</button>`;
-        pillHtml += `<button class="btn-pill-icon act-open-folder" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Reveal in Explorer">${SVG_ICONS.openFolder}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-emerald act-open-file" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Open File">${SVG_ICONS.openFile}</button>`;
+        pillHtml += `<button class="btn-pill-icon act-open-folder" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Reveal in Explorer">${SVG_ICONS.openFolder}</button>`;
       } else if (isFailed) {
-        primaryHtml = `<button class="btn-circle btn-circle-danger act-retry" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Retry Download">${SVG_ICONS.retry}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-danger act-retry" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Retry Download">${SVG_ICONS.retry}</button>`;
       } else if (item.state === "needs_fresh_link" || item.state === "link_expired") {
-        primaryHtml = `<button class="btn-circle btn-circle-amber act-refresh-link" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" title="Refresh Expired Link">${SVG_ICONS.retry}</button>`;
+        primaryHtml = `<button class="btn-circle btn-circle-amber act-refresh-link" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-tooltip="Refresh Expired Link">${SVG_ICONS.retry}</button>`;
       }
       pillHtml += `
-      <button class="btn-pill-icon act-copy" ${disAttr} ${disStyle} data-url="${escapeHtml(item.url || item.filename)}" title="Copy URL">${SVG_ICONS.copy}</button>
-      <button class="btn-pill-icon btn-icon-danger act-delete" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.filename)}" title="Delete Task">${SVG_ICONS.trash}</button>
+      <button class="btn-pill-icon act-copy" ${disAttr} ${disStyle} data-url="${escapeHtml(item.url || item.filename)}" data-tooltip="Copy URL">${SVG_ICONS.copy}</button>
+      <button class="btn-pill-icon btn-icon-danger act-delete" ${disAttr} ${disStyle} data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.filename)}" data-tooltip="Delete Task">${SVG_ICONS.trash}</button>
     `;
       return `${primaryHtml}<div class="actions-pill">${pillHtml}</div>`;
     }
@@ -1229,13 +1621,6 @@
           this.renderTasksListOnly();
         });
       }
-      const toggleAddBtn = document.getElementById("toggleAddBtn");
-      if (toggleAddBtn) {
-        toggleAddBtn.addEventListener("click", () => {
-          this.isAddFormOpen = !this.isAddFormOpen;
-          this.render();
-        });
-      }
       const cancelAddBtn = document.getElementById("cancelAddBtn");
       if (cancelAddBtn) {
         cancelAddBtn.addEventListener("click", () => {
@@ -1409,195 +1794,261 @@
           e.stopPropagation();
           const id = btn.getAttribute("data-id");
           if (!id) return;
-          this.sendTaskAction(id, "remove", this.deletePreference === "delete_file");
+          const task = this.downloads.find((d) => d.id === id);
+          const isIncomplete = !task || task.state !== "completed";
+          this.sendTaskAction(id, "remove", isIncomplete || this.deletePreference === "delete_file");
         });
       });
     }
     // ─────────────────────────────────────────────────────────────
     // 2. UNIFIED SETTINGS TAB
     // ─────────────────────────────────────────────────────────────
-    renderSettingsTab() {
+    renderCustomDropdown(id, options, selectedValue) {
+      const selected = options.find((o) => o.value === selectedValue) || options[0];
+      const checkSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+      const chevSvg = `<svg class="edm-dropdown-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
       return `
-      <div class="settings-pane" style="padding: 12px; display: flex; flex-direction: column; gap: 12px;">
-        <!-- WebSocket Authentication Token Card (matches user design) -->
-        <div class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
-          <div class="settings-group-title" style="font-size: 13.5px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px;">WebSocket Authentication Token</div>
-          <div class="setting-desc" style="font-size: 11px; color: #8fa0be; line-height: 1.5; margin-bottom: 12px;">
-            Copy this token from the EDM Desktop app: Settings &rarr; Network &amp; Browser Integration &rarr; Extension WebSocket Authentication Token.
-          </div>
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <input type="text" id="popupWsTokenInput" value="${escapeHtml(this.token || "")}" placeholder="Paste 64-character token here" style="flex: 1; height: 38px; background: #040914; border: 1px solid #1a2a44; border-radius: 8px; color: #FFFFFF; padding: 0 12px; font-family: monospace; font-size: 11.5px; outline: none;" spellcheck="false" autocomplete="off" />
-            <button id="popupBtnAutoDetectToken" class="btn-3d" style="height: 38px; padding: 0 10px; font-size: 11px; white-space: nowrap;" title="Auto-detect token from EDM Desktop app">Auto-Detect</button>
-            <button id="popupBtnSaveToken" class="btn-3d btn-primary" style="height: 38px; padding: 0 16px; font-size: 12px; font-weight: 600; white-space: nowrap; background: #2563EB;">Save</button>
-          </div>
-          <div id="popupTokenFeedback" style="font-size: 11px; margin-top: 8px; min-height: 16px;"></div>
+      <div class="edm-dropdown" id="${id}" data-value="${escapeHtml(selected.value)}">
+        <button type="button" class="edm-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+          <span class="edm-dropdown-label">${escapeHtml(selected.label)}</span>
+          ${chevSvg}
+        </button>
+        <div class="edm-dropdown-menu" role="listbox">
+          ${options.map(
+        (o) => `
+            <button type="button" class="edm-dropdown-item ${o.value === selected.value ? "is-selected" : ""}" data-value="${escapeHtml(o.value)}" role="option" aria-selected="${o.value === selected.value}">
+              <span>${escapeHtml(o.label)}</span>
+              ${o.value === selected.value ? checkSvg : ""}
+            </button>`
+      ).join("")}
         </div>
-
-        <!-- Extension Updates & Hot Reload Card -->
-        <div class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
-          <div class="settings-group-title" style="font-size: 13.5px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px;">Extension Version &amp; App Sync</div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11px;">
-            <span style="color: #8fa0be;">Installed Version: <strong style="color: #FFFFFF;">v${this.currentVersion}</strong></span>
-            <span style="color: #8fa0be;">Expected: <strong style="color: #FFFFFF;">v${this.expectedVersion || this.currentVersion}</strong></span>
-          </div>
-          ${(() => {
-        const cmp = compareVersions(this.currentVersion, this.expectedVersion || this.currentVersion);
-        let badgeBg = "#065F46";
-        let statusText = "Up to Date";
-        let tooltip = "Installed extension matches desktop application version.";
-        if (cmp < 0) {
-          badgeBg = "#B45309";
-          statusText = `Update Available (v${this.expectedVersion})`;
-          tooltip = `A newer extension version is provided by EDM Desktop v${this.expectedVersion}.`;
-        } else if (cmp > 0) {
-          badgeBg = "#2563EB";
-          statusText = `Ahead of app (v${this.expectedVersion || this.currentVersion})`;
-          tooltip = `Installed extension (v${this.currentVersion}) is newer than desktop application (v${this.expectedVersion}).`;
+      </div>
+    `;
+    }
+    bindCustomDropdown(id, onSelect) {
+      const root = document.getElementById(id);
+      if (!root) return;
+      const trigger = root.querySelector(".edm-dropdown-trigger");
+      const labelEl = root.querySelector(".edm-dropdown-label");
+      const items = Array.from(root.querySelectorAll(".edm-dropdown-item"));
+      const checkSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+      const closeAll = () => {
+        document.querySelectorAll(".edm-dropdown.is-open").forEach((el) => {
+          el.classList.remove("is-open");
+          el.querySelector(".edm-dropdown-trigger")?.setAttribute("aria-expanded", "false");
+        });
+      };
+      trigger?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wasOpen = root.classList.contains("is-open");
+        closeAll();
+        if (!wasOpen) {
+          root.classList.add("is-open");
+          trigger.setAttribute("aria-expanded", "true");
         }
-        return `
-              <div style="font-size: 11px; margin-bottom: 12px; display: flex; align-items: center; gap: 6px;">
-                <span style="color: #8fa0be;">Status:</span>
-                <span title="${escapeHtml(tooltip)}" style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10.5px; font-weight: 600; background: ${badgeBg}; color: #FFFFFF; cursor: help;">
-                  ${escapeHtml(statusText)}
-                </span>
-                <span style="color: #64748B; font-size: 10px; margin-left: auto; text-transform: capitalize;">${escapeHtml(this.detectedBrowser)}</span>
-              </div>
-            `;
-      })()}
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <button id="popupBtnCheckUpdate" class="btn-3d" style="height: 34px; padding: 0 12px; font-size: 11px;">Check for Updates</button>
-            <button id="popupBtnReloadExt" class="btn-3d btn-primary" style="height: 34px; padding: 0 12px; font-size: 11px; background: #2563EB;">Reload Extension</button>
-          </div>
-          <div id="popupUpdateFeedback" style="font-size: 11px; margin-top: 8px; min-height: 16px;"></div>
-        </div>
-
-        <!-- Download Interception Toggle -->
-        <div class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
-          <div class="settings-group-title" style="font-size: 13.5px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px;">Download Interception</div>
-          <div class="setting-row" style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
-              <div class="setting-label" style="font-size: 12px; font-weight: 600;">Automatic Interception</div>
-              <div class="setting-desc" style="font-size: 11px; color: #8fa0be;">Route browser downloads to EDM accelerator</div>
+      });
+      items.forEach((item) => {
+        item.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const val = item.getAttribute("data-value") || "";
+          const text = item.querySelector("span")?.textContent || "";
+          if (labelEl) labelEl.textContent = text;
+          root.setAttribute("data-value", val);
+          items.forEach((it) => {
+            const isSel = it === item;
+            it.classList.toggle("is-selected", isSel);
+            it.setAttribute("aria-selected", String(isSel));
+            const existingSvg = it.querySelector("svg");
+            if (existingSvg) existingSvg.remove();
+            if (isSel) it.insertAdjacentHTML("beforeend", checkSvg);
+          });
+          closeAll();
+          await onSelect(val);
+        });
+      });
+      document.addEventListener("click", (e) => {
+        if (!root.contains(e.target)) {
+          root.classList.remove("is-open");
+          trigger?.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+    renderSettingsTab() {
+      const cmp = compareVersions(this.currentVersion, this.expectedVersion || this.currentVersion);
+      let badgeBg = "rgba(16, 185, 129, 0.16)";
+      let badgeColor = "#34D399";
+      let badgeBorder = "rgba(16, 185, 129, 0.35)";
+      let statusText = "Up to Date";
+      let tooltip = "Installed extension matches desktop application version.";
+      if (cmp < 0) {
+        badgeBg = "rgba(245, 158, 11, 0.16)";
+        badgeColor = "#FBBF24";
+        badgeBorder = "rgba(245, 158, 11, 0.35)";
+        statusText = `Update v${this.expectedVersion}`;
+        tooltip = `A newer extension version is provided by EDM Desktop v${this.expectedVersion}.`;
+      } else if (cmp > 0) {
+        badgeBg = "rgba(59, 130, 246, 0.16)";
+        badgeColor = "#60A5FA";
+        badgeBorder = "rgba(59, 130, 246, 0.35)";
+        statusText = `Ahead (v${this.expectedVersion || this.currentVersion})`;
+        tooltip = `Installed extension (v${this.currentVersion}) is newer than desktop application (v${this.expectedVersion}).`;
+      }
+      const keyIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>`;
+      const dlIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+      const slidersIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+      const refreshIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`;
+      return `
+      <div class="edm-settings-wrap">
+        <!-- 1. Connection & Authentication -->
+        <section class="edm-card">
+          <div class="edm-card-head">
+            <div class="edm-card-title-group">
+              <span class="edm-card-icon">${keyIcon}</span>
+              <span class="edm-card-title">Connection &amp; Authentication</span>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="popupInterceptionToggle" ${this.interceptionEnabled ? "checked" : ""}>
-              <span class="slider"></span>
-            </label>
+            <button id="testConnBtn" class="edm-btn edm-btn-secondary" style="height:28px;padding:0 10px;">Test Link</button>
           </div>
-          <div style="font-size: 10.5px; color: #718096; margin-top: 8px; line-height: 1.4;">
-            Tip: Hold <kbd style="background:#1e293b; padding:1px 4px; border-radius:3px; font-size:10px;">Shift</kbd> or <kbd style="background:#1e293b; padding:1px 4px; border-radius:3px; font-size:10px;">Alt</kbd> while clicking a link to bypass EDM and download via browser.
+          <div class="edm-card-sub">
+            Pair with EDM Desktop on <code>127.0.0.1:14370</code> using your WebSocket token.
           </div>
-        </div>
-
-        <!-- Platform & Site Integrations -->
-        <div class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
-          <div class="settings-group-title" style="font-size: 13.5px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px;">Platform Integrations</div>
-          <div class="setting-row" style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
-              <div class="setting-label" style="font-size: 12px; font-weight: 600;">YouTube Quick Download Pill</div>
-              <div class="setting-desc" style="font-size: 11px; color: #8fa0be;">Show quick download pill next to Subscribe on YouTube with quality &amp; audio extraction</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="youtubePillToggle" ${this.youtubePillEnabled ? "checked" : ""}>
-              <span class="slider"></span>
-            </label>
+          <div class="edm-token-row">
+            <input type="text" id="popupWsTokenInput" class="edm-token-input" value="${escapeHtml(this.token || "")}" placeholder="Paste 64-character token" spellcheck="false" autocomplete="off" />
+            <button id="popupBtnAutoDetectToken" class="edm-btn edm-btn-secondary" data-tooltip="Auto-detect token from EDM Desktop">Auto-Detect</button>
+            <button id="popupBtnSaveToken" class="edm-btn edm-btn-primary">Save</button>
           </div>
-        </div>
-
-        <!-- Download Deletion Policy -->
-        <div class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
-          <div class="settings-group-title" style="font-size: 13.5px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px;">Download Deletion Policy</div>
-          <div class="setting-row" style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
-              <div class="setting-label" style="font-size: 12px; font-weight: 600;">When removing a download</div>
-              <div class="setting-desc" style="font-size: 11px; color: #8fa0be;">Choose default action when deleting downloads from list</div>
-            </div>
-            <select id="deletePrefSelect" style="background: #040914; border: 1px solid #1a2a44; border-radius: 8px; color: #FFFFFF; font-size: 11.5px; padding: 6px 10px;">
-              <option value="always_ask" ${this.deletePreference === "always_ask" ? "selected" : ""}>Always ask (Show confirmation)</option>
-              <option value="list_only" ${this.deletePreference === "list_only" ? "selected" : ""}>Remove from list only</option>
-              <option value="delete_file" ${this.deletePreference === "delete_file" ? "selected" : ""}>Delete file &amp; remove (Recycle Bin / fallback)</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Desktop Connection & Bridge -->
-        <div class="settings-group">
-          <div class="settings-group-title">Desktop Connection &amp; Bridge</div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Connection Status</div>
-              <div class="setting-desc">Live WebSocket link on 127.0.0.1:14370</div>
-            </div>
-            <button id="testConnBtn" class="btn-3d">Test Connection</button>
-          </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Auto-Reconnect</div>
-              <div class="setting-desc">Automatically retry connection on drop</div>
+          <div id="popupTokenFeedback" class="edm-feedback"></div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Auto-Reconnect</div>
+              <div class="edm-row-desc">Automatically restore WebSocket link on drop</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="autoReconnectToggle" ${this.autoReconnect ? "checked" : ""}>
               <span class="slider"></span>
             </label>
           </div>
-        </div>
+        </section>
 
-        <!-- Interface & Appearance -->
-        <div class="settings-group">
-          <div class="settings-group-title">Interface &amp; Appearance</div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Telemetry Refresh Rate</div>
-              <div class="setting-desc">Live progress update frequency</div>
+        <!-- 2. Downloads & Interception -->
+        <section class="edm-card">
+          <div class="edm-card-head">
+            <div class="edm-card-title-group">
+              <span class="edm-card-icon">${dlIcon}</span>
+              <span class="edm-card-title">Downloads &amp; Interception</span>
             </div>
-            <select id="rateSelect">
-              <option value="250" ${this.refreshRateMs === 250 ? "selected" : ""}>250 ms (Real-time)</option>
-              <option value="500" ${this.refreshRateMs === 500 ? "selected" : ""}>500 ms (Standard)</option>
-              <option value="1000" ${this.refreshRateMs === 1e3 ? "selected" : ""}>1000 ms (Relaxed)</option>
-              <option value="2000" ${this.refreshRateMs === 2e3 ? "selected" : ""}>2000 ms (Battery Saver)</option>
-            </select>
           </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Theme Palette</div>
-              <div class="setting-desc">Matches EDM desktop chassis</div>
+          <div class="edm-row" style="border-top:none;padding-top:2px;">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Automatic Interception</div>
+              <div class="edm-row-desc">Hold <kbd class="edm-kbd">Shift</kbd> or <kbd class="edm-kbd">Alt</kbd> on click to bypass EDM</div>
             </div>
-            <select id="themeSelect">
-              <option value="dark" selected>Obsidian Dark (#000000)</option>
-              <option value="blue">Deep Blue (#050B14)</option>
-            </select>
+            <label class="switch">
+              <input type="checkbox" id="popupInterceptionToggle" ${this.interceptionEnabled ? "checked" : ""}>
+              <span class="slider"></span>
+            </label>
           </div>
-        </div>
-
-        <!-- Browser Notifications -->
-        <div class="settings-group">
-          <div class="settings-group-title">Browser Notifications</div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Download Completed</div>
-              <div class="setting-desc">Notify when a file finishes downloading</div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Social &amp; YouTube Quick Download</div>
+              <div class="edm-row-desc">Show download buttons on YouTube, Reddit, X, Instagram &amp; Facebook</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="youtubePillToggle" ${this.youtubePillEnabled ? "checked" : ""}>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">When removing a download</div>
+              <div class="edm-row-desc">Default deletion behavior</div>
+            </div>
+            ${this.renderCustomDropdown(
+        "deletePrefSelect",
+        [
+          { value: "always_ask", label: "Always ask" },
+          { value: "list_only", label: "Remove from list only" },
+          { value: "delete_file", label: "Delete file & remove" }
+        ],
+        this.deletePreference
+      )}
+          </div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Completion Notifications</div>
+              <div class="edm-row-desc">Notify when a download finishes</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="notifyCompleteToggle" ${this.notifyComplete ? "checked" : ""}>
               <span class="slider"></span>
             </label>
           </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-label">Download Failed / Error</div>
-              <div class="setting-desc">Notify on network failure or stalled task</div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Failure Notifications</div>
+              <div class="edm-row-desc">Notify on network error or stalled task</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="notifyFailToggle" ${this.notifyFail ? "checked" : ""}>
               <span class="slider"></span>
             </label>
           </div>
-        </div>
+        </section>
 
-        <!-- Host Diagnostics Card -->
-        <div id="settings-diagnostics-card" class="settings-group" style="padding: 14px; background: #070e1b; border: 1px solid #1a273e; border-radius: 10px;">
+        <!-- 3. Extension Sync & Appearance -->
+        <section class="edm-card">
+          <div class="edm-card-head">
+            <div class="edm-card-title-group">
+              <span class="edm-card-icon">${slidersIcon}</span>
+              <span class="edm-card-title">Extension Sync &amp; Appearance</span>
+            </div>
+            <span data-tooltip="${escapeHtml(tooltip)}" style="padding:2px 8px;border-radius:9999px;font-size:10px;font-weight:600;background:${badgeBg};color:${badgeColor};border:1px solid ${badgeBorder};cursor:help;">
+              ${escapeHtml(statusText)} &bull; ${escapeHtml(this.detectedBrowser)}
+            </span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="font-size:11px;color:#94A3B8;">Installed <strong style="color:#F1F5F9;">v${this.currentVersion}</strong> &middot; Expected v${this.expectedVersion || this.currentVersion}</span>
+            <div style="display:flex;gap:6px;">
+              <button id="popupBtnCheckUpdate" class="edm-btn edm-btn-secondary">Check Updates</button>
+              <button id="popupBtnReloadExt" class="edm-btn edm-btn-primary">${refreshIcon} Reload</button>
+            </div>
+          </div>
+          <div id="popupUpdateFeedback" class="edm-feedback"></div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Telemetry Refresh Rate</div>
+              <div class="edm-row-desc">Live progress update frequency</div>
+            </div>
+            ${this.renderCustomDropdown(
+        "rateSelect",
+        [
+          { value: "250", label: "250 ms (Real-time)" },
+          { value: "500", label: "500 ms (Standard)" },
+          { value: "1000", label: "1000 ms (Relaxed)" },
+          { value: "2000", label: "2000 ms (Battery Saver)" }
+        ],
+        String(this.refreshRateMs)
+      )}
+          </div>
+          <div class="edm-row">
+            <div class="edm-row-info">
+              <div class="edm-row-title">Theme Palette</div>
+              <div class="edm-row-desc">Matches EDM desktop chassis</div>
+            </div>
+            ${this.renderCustomDropdown(
+        "themeSelect",
+        [
+          { value: "dark", label: "Obsidian Dark (#000000)" },
+          { value: "blue", label: "Deep Blue (#050B14)" }
+        ],
+        document.documentElement.getAttribute("data-theme") || "dark"
+      )}
+          </div>
+        </section>
+
+        <!-- 4. Host & Wake Diagnostics -->
+        <section id="settings-diagnostics-card" class="edm-card">
           ${this.renderDiagnosticsTab()}
-        </div>
+        </section>
       </div>
     `;
     }
@@ -1644,17 +2095,14 @@
           await chrome.storage.local.set({ edm_youtube_pill_enabled: this.youtubePillEnabled });
         });
       }
-      const deletePrefSelect = document.getElementById("deletePrefSelect");
-      if (deletePrefSelect) {
-        deletePrefSelect.addEventListener("change", async () => {
-          const val = deletePrefSelect.value;
-          this.deletePreference = val;
-          await chrome.storage.local.set({
-            deletePreference: val,
-            edm_delete_preference: val
-          });
+      this.bindCustomDropdown("deletePrefSelect", async (raw) => {
+        const val = raw;
+        this.deletePreference = val;
+        await chrome.storage.local.set({
+          deletePreference: val,
+          edm_delete_preference: val
         });
-      }
+      });
       if (btnSave && tokenInput) {
         btnSave.addEventListener("click", () => {
           const token = tokenInput.value.trim();
@@ -1766,28 +2214,21 @@
               testBtn.style.color = "#F87171";
             }
             setTimeout(() => {
-              testBtn.innerText = "Test Connection";
+              testBtn.innerText = "Test Link";
               testBtn.style.color = "";
             }, 2e3);
           });
         });
       }
-      const rateSelect = document.getElementById("rateSelect");
-      if (rateSelect) {
-        rateSelect.addEventListener("change", async () => {
-          const val = parseInt(rateSelect.value, 10);
-          this.refreshRateMs = val;
-          await chrome.storage.local.set({ edm_refresh_rate: val });
-        });
-      }
-      const themeSelect = document.getElementById("themeSelect");
-      if (themeSelect) {
-        themeSelect.addEventListener("change", async () => {
-          const val = themeSelect.value;
-          document.documentElement.setAttribute("data-theme", val);
-          await chrome.storage.local.set({ edm_theme: val });
-        });
-      }
+      this.bindCustomDropdown("rateSelect", async (raw) => {
+        const val = parseInt(raw, 10);
+        this.refreshRateMs = val;
+        await chrome.storage.local.set({ edm_refresh_rate: val });
+      });
+      this.bindCustomDropdown("themeSelect", async (val) => {
+        document.documentElement.setAttribute("data-theme", val);
+        await chrome.storage.local.set({ edm_theme: val });
+      });
       this.attachDiagnosticsEvents();
     }
     // ─────────────────────────────────────────────────────────────
@@ -1833,23 +2274,30 @@
       } else if (rep.time_to_ready_ms !== null && rep.time_to_ready_ms !== void 0) {
         wakeTimeDisplay = `${rep.time_to_ready_ms} ms`;
       }
+      const activityIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`;
+      const copyIcon = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+      const zapIcon = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
+      const wrenchIcon = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`;
       return `
-      <div class="diag-view">
-        <div class="diag-header">
-          <div style="font-size:12px; font-weight:700;">Host &amp; Wake Diagnostics</div>
-          <div class="diag-actions">
-            <button id="btnCopyDiag" class="btn-3d" style="font-size:10px; padding:3px 8px;">\u{1F4CB} Copy report</button>
-            <button id="btnTestWakeDiag" class="btn-3d" style="font-size:10px; padding:3px 8px;">\u26A1 Test Wake</button>
-            <button id="btnRepairDiag" class="btn-3d btn-primary" style="font-size:10px; padding:3px 8px;" ${this.isRepairing ? "disabled" : ""}>
-              ${this.isRepairing ? "Repairing..." : "\u{1F527} Repair"}
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="edm-card-head">
+          <div class="edm-card-title-group">
+            <span class="edm-card-icon">${activityIcon}</span>
+            <span class="edm-card-title">Host &amp; Wake Diagnostics</span>
+          </div>
+          <div class="edm-diag-actions">
+            <button id="btnCopyDiag" class="edm-btn edm-btn-secondary" style="height:28px;padding:0 9px;font-size:10.5px;">${copyIcon} Copy</button>
+            <button id="btnTestWakeDiag" class="edm-btn edm-btn-secondary" style="height:28px;padding:0 9px;font-size:10.5px;">${zapIcon} Wake</button>
+            <button id="btnRepairDiag" class="edm-btn edm-btn-primary" style="height:28px;padding:0 9px;font-size:10.5px;" ${this.isRepairing ? "disabled" : ""}>
+              ${wrenchIcon} ${this.isRepairing ? "Repairing..." : "Repair"}
             </button>
           </div>
         </div>
 
-        <div id="diagToast" style="display:none; padding:4px 8px; border-radius:4px; font-size:10.5px; text-align:center;"></div>
+        <div id="diagToast" style="display:none; padding:6px 10px; border-radius:6px; font-size:10.5px; text-align:center;"></div>
 
         <!-- 1. System & Engine Overview -->
-        <div class="diag-card">
+        <div class="edm-diag-subcard">
           <div class="diag-card-title">
             <span>Core Components</span>
             <span class="diag-badge ${coreBadgeClass}">
@@ -1895,32 +2343,8 @@
           ${rep.last_wake_timestamp ? `<div class="diag-row"><span class="diag-label">Last Wake Attempt</span><span class="diag-val">${new Date(rep.last_wake_timestamp).toLocaleTimeString()}</span></div>` : ""}
         </div>
 
-        <!-- 2. Browser Registrations -->
-        <div class="diag-card">
-          <div class="diag-card-title">Browser Registrations (HKCU)</div>
-          ${browsers.map((b) => {
-        const browserName = b.browser.toUpperCase();
-        const allOk = b.helper_registered && b.manifest_exists && b.helper_exists;
-        return `
-              <div style="border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; margin-bottom: 6px;">
-                <div class="diag-row" style="margin-bottom: 4px;">
-                  <strong style="color:var(--text-primary); font-size:11px;">${browserName}</strong>
-                  <span class="diag-badge ${allOk ? "diag-badge-ok" : "diag-badge-err"}">
-                    ${allOk ? "Registered" : "Incomplete"}
-                  </span>
-                </div>
-                <div class="diag-row"><span class="diag-label">Manifest Key:</span><span class="diag-badge ${b.helper_registered ? "diag-badge-ok" : "diag-badge-err"}">${b.helper_registered ? "Present" : "Missing"}</span></div>
-                <div class="diag-row"><span class="diag-label">Manifest File:</span><span class="diag-badge ${b.manifest_exists ? "diag-badge-ok" : "diag-badge-err"}">${b.manifest_exists ? "Exists" : "Missing"}</span></div>
-                <div class="diag-row"><span class="diag-label">Helper Binary:</span><span class="diag-badge ${b.helper_exists ? "diag-badge-ok" : "diag-badge-err"}">${b.helper_exists ? "Exists" : "Missing"}</span></div>
-                <div class="diag-row"><span class="diag-label">Extension Match:</span><span class="diag-badge ${b.origin_matched ? "diag-badge-ok" : "diag-badge-warn"}">${b.origin_matched ? "Matched" : "Unmatched"}</span></div>
-                ${b.connected_extension_id ? `<div class="diag-row"><span class="diag-label">Connected ID:</span><span class="diag-val" style="font-size:10px;">${b.connected_extension_id}</span></div>` : ""}
-              </div>
-            `;
-      }).join("")}
-        </div>
-
-        <!-- 3. Extension Identity -->
-        <div class="diag-card">
+        <!-- 2. Extension Identity -->
+        <div class="edm-diag-subcard">
           <div class="diag-card-title">Extension Environment</div>
           <div class="diag-row">
             <span class="diag-label">Active Extension ID</span>

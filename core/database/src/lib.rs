@@ -90,6 +90,7 @@ impl Store {
             r#"
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
             "#,
         )?;
@@ -780,12 +781,13 @@ impl Store {
         size: Option<u64>,
     ) -> std::result::Result<Option<DownloadRecord>, StoreError> {
         let all = self.list_all_downloads()?;
+        let effective_size = size.filter(|&s| s > 0);
         for d in all {
             if d.url.eq_ignore_ascii_case(url) {
                 return Ok(Some(d));
             }
-            if let Some(s) = size {
-                if d.filename.eq_ignore_ascii_case(filename) && d.size_total == Some(s) {
+            if !filename.is_empty() && d.filename.eq_ignore_ascii_case(filename) {
+                if effective_size.is_none_or(|s| d.size_total == Some(s)) {
                     return Ok(Some(d));
                 }
             }

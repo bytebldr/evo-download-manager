@@ -441,7 +441,7 @@ impl WorkScheduler {
         max_remaining: u64,
         min_eta_secs: Option<f64>,
     ) -> Option<(u32, u64)> {
-        let mut best: Option<(u32, u64)> = None;
+        let mut best: Option<(u32, u64, f64)> = None;
         for w in &self.workers {
             let s = w.get_status();
             if s == WorkerStatus::Completed
@@ -460,13 +460,16 @@ impl WorkScheduler {
                     continue;
                 }
             }
+            // Rank by longest estimated remaining time so fast finished workers help slow stragglers first
+            let speed = (w.speed_bps.load(Ordering::Relaxed) as f64).max(1024.0);
+            let eta_score = (rem as f64) / speed;
             match best {
-                None => best = Some((w.idx, rem)),
-                Some((_, best_rem)) if rem > best_rem => best = Some((w.idx, rem)),
+                None => best = Some((w.idx, rem, eta_score)),
+                Some((_, _, best_eta)) if eta_score > best_eta => best = Some((w.idx, rem, eta_score)),
                 _ => {}
             }
         }
-        best
+        best.map(|(idx, rem, _)| (idx, rem))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -847,7 +850,10 @@ impl WorkScheduler {
                 }
             }
 
-            if cur_pos != rt.last_observed_pos || cur_bytes != rt.last_observed_bytes {
+            // Require >= 4 KiB progress to reset stall timer so 31 B/s trickle sockets trigger recovery
+            if cur_pos.saturating_sub(rt.last_observed_pos) >= 4096
+                || cur_bytes.saturating_sub(rt.last_observed_bytes) >= 4096
+            {
                 rt.last_observed_pos = cur_pos;
                 rt.last_observed_bytes = cur_bytes;
                 rt.last_progress_at = now;

@@ -250,11 +250,20 @@ pub(super) async fn handle_download_completion(
             .unwrap_or(filename);
         let _ = edm_core::security::apply_mark_of_the_web(&full_path, Some(url));
         let _ = store.purge_encrypted_cookies(id);
-        let _ = crate::os::notifications::send_system_notification_internal(
-            "EDM Download Complete",
-            &format!("{} has finished downloading.", display_name),
-            Some(&full_path.to_string_lossy()),
-        );
+        let notify_completed = store
+            .get_setting("app_settings")
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|v| v.get("notifications")?.get("downloadCompleted")?.as_bool())
+            .unwrap_or(true);
+        if notify_completed {
+            let _ = crate::os::notifications::send_system_notification_internal(
+                "EDM Download Complete",
+                &format!("{} has finished downloading.", display_name),
+                Some(&full_path.to_string_lossy()),
+            );
+        }
         if let Ok(records) = store.list_all_downloads() {
             if let Some(r) = records.into_iter().find(|d| d.id == id) {
                 let _ = store.add_to_history(&r, Utc::now());

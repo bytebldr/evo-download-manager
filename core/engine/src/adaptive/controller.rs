@@ -932,12 +932,8 @@ impl AdaptiveController {
                 self.window_secs = 0.0;
                 self.window_started_at = now;
 
-                // Update EWMA and peak using settled window
-                let ewma_bps = if self.rolling_throughput_bps == 0.0 {
-                    window_bps
-                } else {
-                    0.5 * window_bps + 0.5 * self.rolling_throughput_bps
-                };
+                // Record settled window throughput cleanly without double-EWMA distortion
+                let ewma_bps = window_bps;
                 self.rolling_throughput_bps = ewma_bps;
                 self.update_peak(ewma_bps);
 

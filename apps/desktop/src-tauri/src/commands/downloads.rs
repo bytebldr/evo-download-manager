@@ -36,6 +36,9 @@ pub async fn start_download(
     max_connections: Option<u32>,
     selected_files: Option<Vec<usize>>,
     queue_only: Option<bool>,
+    cookies: Option<String>,
+    referer: Option<String>,
+    user_agent: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let id = Uuid::new_v4();
     let save_path = save_dir.map(PathBuf::from);
@@ -48,9 +51,9 @@ pub async fn start_download(
             save_path,
             max_connections,
             None,
-            None,
-            None,
-            None,
+            cookies,
+            referer,
+            user_agent,
             selected_files,
             queue_only.unwrap_or(false),
         )?;

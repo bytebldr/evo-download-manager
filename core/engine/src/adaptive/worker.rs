@@ -458,6 +458,26 @@ impl AdaptiveWorker {
             buf
         };
 
+        struct PosRollbackGuard<'a> {
+            pos: &'a AtomicU64,
+            old: u64,
+            next: u64,
+            committed: bool,
+        }
+        impl Drop for PosRollbackGuard<'_> {
+            fn drop(&mut self) {
+                if !self.committed {
+                    let _ = self.pos.compare_exchange(self.next, self.old, Ordering::SeqCst, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut rollback_guard = PosRollbackGuard {
+            pos: &self.pos,
+            old: write_offset,
+            next: write_offset.saturating_add(allowed as u64),
+            committed: false,
+        };
+
         self.is_writing_disk.store(true, Ordering::Release);
         let write_res = writer.write_bytes_at(write_offset, payload).await;
         self.is_writing_disk.store(false, Ordering::Release);
@@ -475,15 +495,9 @@ impl AdaptiveWorker {
                     .await;
                 return FlushOutcome::FatalDiskFull;
             }
-            // Roll back pos to `write_offset` if safe so a retry can re-fetch these bytes
-            let _ = self.pos.compare_exchange(
-                write_offset.saturating_add(allowed as u64),
-                write_offset,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            );
             return FlushOutcome::RetryableError;
         }
+        rollback_guard.committed = true;
 
         self.bytes_downloaded
             .fetch_add(allowed as u64, Ordering::Relaxed);
@@ -536,6 +550,8 @@ impl AdaptiveWorker {
             let mut req = client
                 .get(current_url.as_str())
                 .header(ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::ACCEPT, "*/*")
+                .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
                 .header(RANGE, range_header);
 
             if let Some(ir) = if_range {
@@ -1162,7 +1178,10 @@ impl AdaptiveWorker {
             retries += 1;
             self.retry_count.store(retries, Ordering::Relaxed);
             drop(_host_permit);
-            if sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries)).await {
+            self.is_reconnecting.store(true, Ordering::Release);
+            let aborted = sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries)).await;
+            self.is_reconnecting.store(false, Ordering::Release);
+            if aborted {
                 return;
             }
         }

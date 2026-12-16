@@ -69,11 +69,11 @@ pub fn ensure_runtime_environment() {
             self_heal_dll_in_dir(&edm_dir);
         }
 
-        // 3. Cap WebView2 V8 heap, disable separate GPU process & unused Chromium subsystems
+        // 3. Cap WebView2 V8 heap & disable unused Chromium subsystems (keep GPU compositing & native occlusion throttling)
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--disable-gpu --disable-gpu-shader-disk-cache --disk-cache-size=524288 --media-cache-size=524288 --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,CalculateNativeWinOcclusion --js-flags=--max-old-space-size=48",
+                "--disk-cache-size=524288 --media-cache-size=524288 --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions --js-flags=--max-old-space-size=48",
             );
         }
 

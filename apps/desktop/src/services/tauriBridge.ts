@@ -65,7 +65,11 @@ export async function tauriProbeUrl(url: string): Promise<BackendProbeResult> {
   if (isTauri()) {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<BackendProbeResult>("probe_url", { url });
+      const raw = await invoke<unknown>("probe_url", { url });
+      if (raw && typeof raw === "object" && typeof (raw as BackendProbeResult).url === "string") {
+        return raw as BackendProbeResult;
+      }
+      throw new Error("Malformed probe_url IPC response");
     } catch (err) {
       console.warn("Tauri probe_url failed, falling back to simulated probe:", err);
     }
@@ -207,6 +211,9 @@ export async function tauriStartDownload(params: {
   maxConnections?: number;
   selectedFiles?: number[];
   queueOnly?: boolean;
+  cookies?: string;
+  referer?: string;
+  userAgent?: string;
 }): Promise<{ status: string; id: string }> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -221,6 +228,10 @@ export async function tauriStartDownload(params: {
       selected_files: params.selectedFiles,
       queueOnly: params.queueOnly,
       queue_only: params.queueOnly,
+      cookies: params.cookies,
+      referer: params.referer,
+      userAgent: params.userAgent,
+      user_agent: params.userAgent,
     });
   }
 
@@ -462,7 +473,8 @@ export async function tauriGetFeaturePacks(): Promise<any[]> {
   if (isTauri()) {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<any[]>("get_feature_packs");
+      const res = await invoke<unknown>("get_feature_packs");
+      return Array.isArray(res) ? res : [];
     } catch (err) {
       console.warn("Tauri get_feature_packs:", err);
     }
@@ -474,7 +486,8 @@ export async function tauriGetExtensionToken(): Promise<string> {
   if (isTauri()) {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("get_extension_token");
+      const tok = await invoke<unknown>("get_extension_token");
+      return typeof tok === "string" ? tok : "";
     } catch (err) {
       console.warn("Tauri get_extension_token:", err);
     }
