@@ -175,13 +175,15 @@ pub(super) fn classify_execution_result(
             if !e.contains("WAF")
                 && (e.contains("401")
                     || e.contains("403")
+                    || e.contains("404")
                     || e.contains("410")
                     || e.contains("expired")) =>
         {
             (
                 DownloadState::LinkExpired,
                 Some(
-                    "Download link expired (HTTP 401/403/410). Refresh link to resume.".to_string(),
+                    "Download link expired (HTTP 401/403/404/410). Refresh link to resume."
+                        .to_string(),
                 ),
                 None,
                 None,

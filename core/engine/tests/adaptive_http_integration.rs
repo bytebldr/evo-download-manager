@@ -345,3 +345,195 @@ async fn test_http_integration_cancel_and_resume() {
     let actual_bytes = std::fs::read(&out).unwrap();
     assert_eq!(sha256_hex(&actual_bytes), expected_hash);
 }
+
+#[tokio::test]
+async fn test_even_mode_vs_off_and_sha256_on_10mbps_10conns() {
+    let dir = tempdir().unwrap();
+    let store = Store::open(&dir.path().join("test_even.db")).unwrap();
+    let engine = AdaptiveEngine::new(store);
+
+    let size_bytes = 20 * 1024 * 1024; // 20 MiB
+    let payload: Vec<u8> = (0..size_bytes).map(|i| (i % 251) as u8).collect();
+    let expected_hash = sha256_hex(&payload);
+
+    let state = MockServerState {
+        payload: Arc::new(payload),
+        etag: Arc::new(Mutex::new("\"even\"".to_string())),
+        support_range: Arc::new(AtomicBool::new(true)),
+        max_conns_before_429: None,
+        active_conns: Arc::new(AtomicU32::new(0)),
+        per_conn_delay_ms: 0,
+    };
+    let addr = spawn_server(state).await;
+
+    let mut cfg_off = AdaptiveConfig::default();
+    cfg_off.auto_scale = false;
+    cfg_off.initial_connections = 10;
+    cfg_off.min_connections = 10;
+    cfg_off.max_connections = 10;
+    cfg_off.even_mode = false;
+
+    let limiter_off = Some(edm_core::TokenBucketLimiter::new(10 * 1024 * 1024));
+    let t0 = std::time::Instant::now();
+    let out_off = engine
+        .download(
+            AdaptiveDownloadTask {
+                id: Uuid::new_v4(),
+                url: format!("http://{}/file.bin", addr),
+                filename: "even_off.bin".to_string(),
+                save_dir: dir.path().to_path_buf(),
+                config: cfg_off.clone(),
+                limiter: limiter_off,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("even_off download should succeed");
+    let elapsed_off = t0.elapsed().as_secs_f64();
+    assert_eq!(sha256_hex(&std::fs::read(&out_off).unwrap()), expected_hash);
+
+    let mut cfg_on = cfg_off;
+    cfg_on.even_mode = true;
+    let limiter_on = Some(edm_core::TokenBucketLimiter::new(10 * 1024 * 1024));
+    let t1 = std::time::Instant::now();
+    let out_on = engine
+        .download(
+            AdaptiveDownloadTask {
+                id: Uuid::new_v4(),
+                url: format!("http://{}/file.bin", addr),
+                filename: "even_on.bin".to_string(),
+                save_dir: dir.path().to_path_buf(),
+                config: cfg_on,
+                limiter: limiter_on,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("even_on download should succeed");
+    let elapsed_on = t1.elapsed().as_secs_f64();
+    assert_eq!(sha256_hex(&std::fs::read(&out_on).unwrap()), expected_hash);
+
+    let mb_off = (size_bytes as f64 / (1024.0 * 1024.0)) / elapsed_off;
+    let mb_on = (size_bytes as f64 / (1024.0 * 1024.0)) / elapsed_on;
+    println!(
+        "Even mode benchmark (20 MiB @ 10 MB/s, 10 conns): off={:.2} MB/s ({:.2}s), on={:.2} MB/s ({:.2}s)",
+        mb_off, elapsed_off, mb_on, elapsed_on
+    );
+    assert!(
+        mb_on >= mb_off * 0.90,
+        "Even mode speed ({:.2} MB/s) dropped >10% vs off ({:.2} MB/s)",
+        mb_on,
+        mb_off
+    );
+}
+
+#[tokio::test]
+async fn test_stalled_connection_replaced_within_5s() {
+    use axum::response::IntoResponse;
+    let dir = tempdir().unwrap();
+    let store = Store::open(&dir.path().join("test_stall.db")).unwrap();
+    let engine = AdaptiveEngine::new(store);
+
+    let size_bytes = 4 * 1024 * 1024;
+    let payload: Arc<Vec<u8>> = Arc::new((0..size_bytes).map(|i| (i % 199) as u8).collect());
+    let expected_hash = sha256_hex(&payload);
+    let stall_once = Arc::new(AtomicBool::new(true));
+
+    let payload_c = payload.clone();
+    let stall_c = stall_once.clone();
+    let app = axum::Router::new().route(
+        "/stall.bin",
+        axum::routing::get(move |headers: axum::http::HeaderMap| {
+            let payload = payload_c.clone();
+            let stall_once = stall_c.clone();
+            async move {
+                let total = payload.len();
+                if let Some(range_hdr) = headers
+                    .get(axum::http::header::RANGE)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if let Some(spec) = range_hdr.strip_prefix("bytes=") {
+                        let mut parts = spec.split('-');
+                        let start = parts
+                            .next()
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        let end = parts
+                            .next()
+                            .and_then(|s| {
+                                if s.is_empty() {
+                                    None
+                                } else {
+                                    s.parse::<usize>().ok()
+                                }
+                            })
+                            .unwrap_or(total - 1)
+                            .min(total - 1);
+                        // Stall the second connection's first range request for 15s
+                        if start > 0 && stall_once.swap(false, Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_secs(15)).await;
+                        }
+                        let slice = payload[start..=end].to_vec();
+                        let cr = format!("bytes {}-{}/{}", start, end, total);
+                        return (
+                            axum::http::StatusCode::PARTIAL_CONTENT,
+                            [
+                                (axum::http::header::CONTENT_RANGE, cr),
+                                (axum::http::header::ACCEPT_RANGES, "bytes".to_string()),
+                                (axum::http::header::ETAG, "\"stall\"".to_string()),
+                            ],
+                            slice,
+                        )
+                            .into_response();
+                    }
+                }
+                (
+                    axum::http::StatusCode::OK,
+                    [
+                        (axum::http::header::ACCEPT_RANGES, "bytes".to_string()),
+                        (axum::http::header::ETAG, "\"stall\"".to_string()),
+                    ],
+                    payload.as_ref().clone(),
+                )
+                    .into_response()
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let mut cfg = AdaptiveConfig::default();
+    cfg.auto_scale = false;
+    cfg.initial_connections = 4;
+    cfg.min_connections = 4;
+    cfg.max_connections = 4;
+
+    let t0 = std::time::Instant::now();
+    let out = engine
+        .download(
+            AdaptiveDownloadTask {
+                id: Uuid::new_v4(),
+                url: format!("http://{}/stall.bin", addr),
+                filename: "stall.bin".to_string(),
+                save_dir: dir.path().to_path_buf(),
+                config: cfg,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("stalled connection should be replaced and download should succeed");
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "Expected stalled connection replacement within ~5s, took {:?}",
+        elapsed
+    );
+    assert_eq!(sha256_hex(&std::fs::read(&out).unwrap()), expected_hash);
+}

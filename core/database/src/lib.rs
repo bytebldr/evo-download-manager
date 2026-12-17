@@ -223,6 +223,10 @@ impl Store {
             "#,
         );
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN aria2_gid TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN selected_files_json TEXT",
+            [],
+        );
         Ok(())
     }
 
@@ -746,6 +750,43 @@ impl Store {
             params![id.to_string()],
         )?;
         Ok(())
+    }
+
+    pub fn save_selected_files(
+        &self,
+        id: Uuid,
+        selected_files: &[usize],
+    ) -> std::result::Result<(), StoreError> {
+        let encoded: String = selected_files
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE downloads SET selected_files_json = ?1 WHERE id = ?2",
+            params![encoded, id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_selected_files(
+        &self,
+        id: Uuid,
+    ) -> std::result::Result<Option<Vec<usize>>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT selected_files_json FROM downloads WHERE id = ?1")?;
+        let mut rows = stmt.query(params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            let raw: Option<String> = row.get(0)?;
+            Ok(raw.map(|s| {
+                s.split(',')
+                    .filter_map(|p| p.trim().parse::<usize>().ok())
+                    .collect()
+            }))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn update_download_url(

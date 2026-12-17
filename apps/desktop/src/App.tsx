@@ -1031,7 +1031,9 @@ export default function App() {
 
     const interval = setInterval(async () => {
       if (document.hidden) return;
-      const activeTasks = downloadsRef.current.filter((d) => d.state === "downloading");
+      const activeTasks = downloadsRef.current.filter(
+        (d) => d.state === "downloading" && d.eta !== "Finished"
+      );
       if (activeTasks.length === 0) return;
       const updates = await Promise.all(
         activeTasks.map(async (task) => {
@@ -1070,7 +1072,15 @@ export default function App() {
               calculatedPct = Math.min(99, Math.floor((rawDone / effectiveTotal) * 100));
             }
             const telemPct = Math.min(100, Math.floor(telem.progress_pct || 0));
-            const isFinished = phase === "Completed";
+            const isFinished =
+              phase === "Completed" ||
+              task.state === "completed" ||
+              task.eta === "Finished" ||
+              (telem.progress_pct >= 100 &&
+                phase !== "Failed" &&
+                phase !== "Merging" &&
+                phase !== "Verifying" &&
+                phase !== "Resolving");
             const rawProgress = isFinished
               ? 100
               : isMediaStreamPhase
@@ -1252,7 +1262,7 @@ export default function App() {
             }
 
             const finalElapsedSeconds = isFinished
-              ? (task.elapsedSeconds && task.elapsedSeconds > 0 ? task.elapsedSeconds : Math.floor(smooth.elapsedSeconds))
+              ? (Math.floor(smooth.elapsedSeconds) || task.elapsedSeconds || 0)
               : Math.floor(smooth.elapsedSeconds);
 
             if (isFinished || now - smooth.lastUiUpdate >= 1500) {
@@ -1287,7 +1297,7 @@ export default function App() {
             const now = Date.now();
             const dtSecs = Math.min(2.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
             smooth.lastTickTime = now;
-            if (task.state === "downloading") {
+            if (task.state === "downloading" && task.eta !== "Finished" && task.progress < 100) {
               smooth.elapsedSeconds += dtSecs;
               const nextElapsed = Math.floor(smooth.elapsedSeconds) || task.elapsedSeconds || 0;
               if (now - smooth.lastUiUpdate >= 1500) {

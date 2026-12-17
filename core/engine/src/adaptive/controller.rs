@@ -251,6 +251,10 @@ impl AdaptiveController {
         self.best_connections
     }
 
+    pub fn best_goodput_bps(&self) -> f64 {
+        self.best_goodput_bps
+    }
+
     pub fn effective_gain_threshold(&self) -> f64 {
         match self.config.profile {
             AccelerationProfile::Conservative => self.config.throughput_gain_threshold.max(0.12),
@@ -938,10 +942,6 @@ impl AdaptiveController {
                 self.update_peak(ewma_bps);
 
                 let n = self.current_connections;
-                if ewma_bps > self.best_goodput_bps {
-                    self.best_goodput_bps = ewma_bps;
-                    self.best_connections = n;
-                }
                 if self.step_history.len() >= self.config.tuning.slope_steps.max(2) {
                     self.step_history.pop_front();
                 }
@@ -957,8 +957,13 @@ impl AdaptiveController {
                 self.last_fair_bps = fair_share;
                 self.last_slope = slope;
 
-                let continue_threshold = self.config.tuning.ramp_continue_ratio * fair_share;
-                let should_continue = n == 1 || slope >= continue_threshold;
+                let beat_threshold = self.best_goodput_bps * 1.03;
+                let should_continue =
+                    n == 1 || self.best_goodput_bps <= 0.0 || ewma_bps >= beat_threshold;
+                if should_continue && ewma_bps > self.best_goodput_bps {
+                    self.best_goodput_bps = ewma_bps;
+                    self.best_connections = n;
+                }
 
                 if should_continue {
                     self.ramp_fail_streak = 0;
@@ -983,11 +988,11 @@ impl AdaptiveController {
                         self.probe_started_at = now;
                         self.last_adjustment = now;
                         let reason = format!(
-                            "Linear ramp {} -> {} (slope {:.2} Mbps >= {:.2} Mbps fair-share threshold)",
+                            "Linear ramp {} -> {} ({:.2} Mbps >= 1.03x best {:.2} Mbps)",
                             n,
                             to,
-                            slope / 1_000_000.0,
-                            continue_threshold / 1_000_000.0
+                            ewma_bps / 1_000_000.0,
+                            beat_threshold / 1_000_000.0
                         );
                         self.status_reason = reason.clone();
                         self.push_decision_log(now, &sample);
@@ -1021,9 +1026,9 @@ impl AdaptiveController {
                         self.probe_started_at = now;
                         self.last_adjustment = now;
                         let reason = format!(
-                            "Slope below threshold ({:.2} < {:.2} Mbps, fail {}/{}); confirming at {} -> {}",
-                            slope / 1_000_000.0,
-                            continue_threshold / 1_000_000.0,
+                            "Did not beat best by 3% ({:.2} < {:.2} Mbps, fail {}/{}); confirming {} -> {}",
+                            ewma_bps / 1_000_000.0,
+                            beat_threshold / 1_000_000.0,
                             self.ramp_fail_streak,
                             self.config.tuning.ramp_fail_confirm,
                             n,
@@ -1038,8 +1043,8 @@ impl AdaptiveController {
                         };
                     }
 
-                    // Stop ramping and settle at knee
-                    let knee = self.best_knee_connections(min_allowed).min(n);
+                    // Stop ramping after 4 additions in a row without 3% gain; return to best_connections
+                    let knee = self.best_connections.clamp(min_allowed, n);
                     self.search_target_knee = Some(knee);
                     self.phase = ControllerPhase::Search;
                     if knee < n {

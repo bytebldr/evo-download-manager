@@ -20,8 +20,8 @@ use super::pipeline_writer::PipelinedWriterHandle;
 use super::range_set::RangeSet;
 use super::scheduler::WorkScheduler;
 use super::types::{
-    AccelerationMode, AdaptiveConfig, AdaptiveDecision, AdaptiveTelemetry, BottleneckClass,
-    ControllerPhase, TransportProtocol,
+    AccelerationMode, AdaptiveConfig, AdaptiveDecision, AdaptiveTelemetry, ControllerPhase,
+    TransportProtocol,
 };
 use super::worker::{
     epoch_ms_now, normalize_etag, origin_key, protocol_from_version, AdaptiveWorkerEvent,
@@ -404,30 +404,71 @@ impl AdaptiveEngine {
             .get_or_build(proxy_key.as_ref(), task.config.request_timeout.as_secs())?;
         let probe_client = client_pair.probe_client();
 
-        let (resolved_url, effective_cookies, effective_referer, initial_proto) = self
-            .resolve_safe_redirects_with_client(
+        let mut probe_attempt = 0u32;
+        let max_probe_retries = 3u32;
+        let (_resolved_url, effective_cookies, effective_referer, initial_proto, probe) = loop {
+            if probe_attempt > 0 && task.cancelled.load(Ordering::Relaxed) {
+                return Err("Download cancelled by user".into());
+            }
+            let (resolved_url, effective_cookies, effective_referer, initial_proto) = self
+                .resolve_safe_redirects_with_client(
+                    &probe_client,
+                    &task.url,
+                    task.cookies.as_deref(),
+                    task.referer.as_deref(),
+                    task.user_agent.as_deref(),
+                    task.config.request_timeout,
+                )
+                .await;
+
+            match Probe::probe_url_with_headers(
                 &probe_client,
-                &task.url,
-                task.cookies.as_deref(),
-                task.referer.as_deref(),
+                &resolved_url,
+                effective_cookies.as_deref(),
+                effective_referer.as_deref(),
                 task.user_agent.as_deref(),
-                task.config.request_timeout,
             )
-            .await;
-
-        let probe = Probe::probe_url_with_headers(
-            &probe_client,
-            &resolved_url,
-            effective_cookies.as_deref(),
-            effective_referer.as_deref(),
-            task.user_agent.as_deref(),
-        )
-        .await
-        .map_err(|e| format!("Probe failed: {}", e))?;
-
-        if probe.status_code >= 400 {
-            return Err(format!("Server returned HTTP {} error", probe.status_code));
-        }
+            .await
+            {
+                Ok(p) if p.status_code >= 400 => {
+                    let transient =
+                        matches!(p.status_code, 408 | 425 | 429 | 500 | 502 | 503 | 504);
+                    if transient && probe_attempt < max_probe_retries {
+                        let backoff_ms = 500u64 << probe_attempt;
+                        probe_attempt += 1;
+                        warn!(
+                            "Task {}: Probe returned transient HTTP {} (attempt {}/{}), retrying in {}ms",
+                            task.id, p.status_code, probe_attempt, max_probe_retries, backoff_ms
+                        );
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                        continue;
+                    }
+                    return Err(format!("Server returned HTTP {} error", p.status_code));
+                }
+                Ok(p) => {
+                    break (
+                        resolved_url,
+                        effective_cookies,
+                        effective_referer,
+                        initial_proto,
+                        p,
+                    );
+                }
+                Err(e) => {
+                    if probe_attempt < max_probe_retries {
+                        let backoff_ms = 500u64 << probe_attempt;
+                        probe_attempt += 1;
+                        warn!(
+                            "Task {}: Probe failed ({}) (attempt {}/{}), retrying in {}ms",
+                            task.id, e, probe_attempt, max_probe_retries, backoff_ms
+                        );
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                        continue;
+                    }
+                    return Err(format!("Probe failed: {}", e));
+                }
+            }
+        };
 
         if is_unexpected_html_response(&task.url, &task.filename, probe.content_type.as_deref()) {
             return Err(format!(
@@ -473,7 +514,16 @@ impl AdaptiveEngine {
             && task.filename != "download.bin";
 
         let candidate_filename = if let Some(ref existing) = existing_record {
-            existing.filename.clone()
+            if existing.size_done == 0
+                && (existing.filename == "download" || existing.filename == "download.bin")
+            {
+                probe
+                    .filename
+                    .clone()
+                    .unwrap_or_else(|| existing.filename.clone())
+            } else {
+                existing.filename.clone()
+            }
         } else if is_task_name_valid {
             task.filename.clone()
         } else if let Some(ref pf) = probe.filename {
@@ -483,7 +533,8 @@ impl AdaptiveEngine {
         };
 
         let sanitized = crate::sanitizer::Sanitizer::sanitize_filename(&candidate_filename);
-        let filename = if existing_record.is_some() {
+        let should_keep_existing_name = existing_record.as_ref().is_some_and(|r| r.size_done > 0);
+        let filename = if should_keep_existing_name {
             sanitized
         } else {
             let save_dir_clone = task.save_dir.clone();
@@ -698,8 +749,8 @@ impl AdaptiveEngine {
                     &save_dir,
                     &fname,
                     total_size,
-                    2048,
-                    64 * 1024 * 1024,
+                    1024,
+                    16 * 1024 * 1024,
                 )
                 .map_err(|e| format!("Writer init failed: {}", e))
             })
@@ -958,6 +1009,9 @@ impl AdaptiveEngine {
         let mut last_probe_worker_idx: Option<u32> = None;
         let mut last_outlier_replace = Instant::now();
         let mut slow_lane_strikes: HashMap<u32, u32> = HashMap::new();
+        let mut slow_segment_cooldowns: HashMap<u64, Instant> = HashMap::new();
+        let mut last_even_update = Instant::now();
+        let mut prev_even_active_count = 0u32;
 
         loop {
             if task.cancelled.load(Ordering::Relaxed) {
@@ -1008,11 +1062,13 @@ impl AdaptiveEngine {
                             total_downloaded = range_set.total_covered_bytes();
                             sample_bytes = sample_bytes.saturating_add(bytes_read);
 
-                            // Non-blocking 2s SQLite checkpoint via tracked JoinHandle
+                            // Non-blocking 2s SQLite checkpoint via tracked JoinHandle:
+                            // flush buffered file data before saving segment positions atomically.
                             if last_checkpoint.elapsed() >= Duration::from_secs(2)
                                 && checkpoint_handle.as_ref().is_none_or(|h| h.is_finished())
                             {
                                 await_checkpoint(&mut checkpoint_handle).await;
+                                let _ = writer_tx.flush().await;
                                 let seg_records = build_checkpoint_segments(
                                     task.id,
                                     &range_set,
@@ -1511,11 +1567,16 @@ impl AdaptiveEngine {
                             error!("Worker {} failed: {}", idx, reason);
                             scheduler.on_worker_failed(idx);
                             controller.record_transient_error();
-                            scheduler.prune_worker(idx);
 
                             let is_fatal_disk_or_perm = reason.contains("Insufficient disk space")
                                 || reason.contains("expired")
                                 || reason.contains("Permanent HTTP");
+
+                            if !is_fatal_disk_or_perm {
+                                // Return uncompleted range to pending_ranges so a neighbour or new worker can continue into it
+                                scheduler.close_worker_and_requeue(idx);
+                            }
+                            scheduler.prune_worker(idx);
 
                             if is_fatal_disk_or_perm || scheduler.active_count() == 0 {
                                 if !is_fatal_disk_or_perm {
@@ -1853,29 +1914,39 @@ impl AdaptiveEngine {
                         }
                     }
 
-                    // Outlier replacement: replace persistently slow warm lanes when N >= 4 (3s+ sustained)
+                    // Outlier replacement: replace persistently slow warm lanes (<25% of median for 5s) when N >= 4
                     if is_resumable
                         && controller.current_connections() >= 4
-                        && controller.bottleneck() != BottleneckClass::LinkSaturated
                         && median_conn_bps > 0.0
                         && last_outlier_replace.elapsed()
                             >= Duration::from_secs(task.config.tuning.replace_cooldown_secs)
                     {
+                        let now_cool = Instant::now();
                         let threshold = median_conn_bps * task.config.tuning.slow_lane_ratio;
-                        let mut slow_candidate: Option<u32> = None;
+                        let mut slow_candidate: Option<(u32, u64)> = None;
                         for &(w_idx, rate, _) in &warm_rates {
                             if rate < threshold {
                                 let strikes = slow_lane_strikes.entry(w_idx).or_insert(0);
                                 *strikes += 1;
-                                if *strikes >= 12 {
-                                    slow_candidate = Some(w_idx);
+                                if *strikes >= 20 {
+                                    if let Some(w) = scheduler.workers.iter().find(|w| w.idx == w_idx) {
+                                        let seg_start = w.start;
+                                        if slow_segment_cooldowns
+                                            .get(&seg_start)
+                                            .is_none_or(|&until| now_cool >= until)
+                                        {
+                                            slow_candidate = Some((w_idx, seg_start));
+                                        }
+                                    }
                                 }
                             } else {
                                 slow_lane_strikes.remove(&w_idx);
                             }
                         }
-                        if let Some(slow_idx) = slow_candidate {
+                        if let Some((slow_idx, seg_start)) = slow_candidate {
                             slow_lane_strikes.remove(&slow_idx);
+                            slow_segment_cooldowns
+                                .insert(seg_start, now_cool + Duration::from_secs(10));
                             if scheduler.close_worker_and_requeue(slow_idx) {
                                 last_outlier_replace = Instant::now();
                                 let m_idx = pick_best_mirror(
@@ -1921,6 +1992,32 @@ impl AdaptiveEngine {
 
                     if error_count == 0 && http_429_count == 0 {
                         host_circuit.decay_if_healthy();
+                    }
+
+                    // Even mode (when enabled): apply 1.25x fair-share cap per connection once settled in Hold,
+                    // recomputed every 1s from best recent total; off while ramping/probing or when count changes.
+                    if task.config.even_mode {
+                        if controller.phase() != ControllerPhase::Hold
+                            || active_workers == 0
+                            || active_workers != prev_even_active_count
+                        {
+                            scheduler.set_even_mode_cap(0);
+                            prev_even_active_count = active_workers;
+                            last_even_update = Instant::now();
+                        } else if last_even_update.elapsed() >= Duration::from_secs(1) {
+                            let best_total_bytes_per_sec = controller
+                                .best_goodput_bps()
+                                .max(controller.rolling_throughput_bps() as f64)
+                                / 8.0;
+                            if best_total_bytes_per_sec > 0.0 {
+                                let fair_share =
+                                    best_total_bytes_per_sec / (active_workers.max(1) as f64);
+                                let cap_bytes_per_sec =
+                                    (fair_share * 1.25).round().max(1024.0) as u64;
+                                scheduler.set_even_mode_cap(cap_bytes_per_sec);
+                            }
+                            last_even_update = Instant::now();
+                        }
                     }
 
                     let rem_total = total_size

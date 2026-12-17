@@ -326,7 +326,11 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                 uploadHistory={download.uploadHistory}
                 currentSpeed={download.speed}
                 peakSpeedBps={download.peakSpeedBps}
-                isDownloading={download.state === "downloading"}
+                isDownloading={
+                  download.state === "downloading" &&
+                  download.eta !== "Finished" &&
+                  download.progress < 100
+                }
                 eta={download.eta}
                 elapsedSeconds={download.elapsedSeconds || 0}
               />

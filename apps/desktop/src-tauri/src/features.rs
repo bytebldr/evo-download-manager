@@ -225,7 +225,7 @@ pub async fn validate_and_refresh_link(
     new_url: &str,
     new_headers: Option<&HashMap<String, String>>,
 ) -> Result<DownloadRecord, String> {
-    crate::validate_url_security(new_url)?;
+    crate::services::download_manager::validate_task_url(new_url)?;
 
     let records = store.list_all_downloads().map_err(|e| e.to_string())?;
     let task = records
@@ -262,7 +262,7 @@ pub async fn validate_and_refresh_link(
         return Err(format!("New URL returned HTTP {}", status));
     }
 
-    // Check size if known
+    // Check size, ETag, and Last-Modified to verify it is the same file
     if let Some(expected_total) = task.size_total {
         if let Some(cr) = resp.headers().get(reqwest::header::CONTENT_RANGE) {
             if let Ok(cr_str) = cr.to_str() {
@@ -277,6 +277,46 @@ pub async fn validate_and_refresh_link(
                     }
                 }
             }
+        }
+    }
+
+    if let (Some(old_etag), Some(new_etag)) = (
+        task.etag.as_deref(),
+        resp.headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+    ) {
+        let norm_old = old_etag
+            .trim()
+            .trim_start_matches("W/")
+            .trim_start_matches("w/")
+            .trim_matches('"');
+        let norm_new = new_etag
+            .trim()
+            .trim_start_matches("W/")
+            .trim_start_matches("w/")
+            .trim_matches('"');
+        if !norm_old.is_empty() && !norm_new.is_empty() && norm_old != norm_new {
+            return Err(format!(
+                "ETag mismatch: expected '{}', new URL has '{}'",
+                norm_old, norm_new
+            ));
+        }
+    }
+
+    if let (Some(old_lm), Some(new_lm)) = (
+        task.last_modified.as_deref(),
+        resp.headers()
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|v| v.to_str().ok()),
+    ) {
+        if !old_lm.trim().is_empty() && !new_lm.trim().is_empty() && old_lm.trim() != new_lm.trim()
+        {
+            return Err(format!(
+                "Last-Modified mismatch: expected '{}', new URL has '{}'",
+                old_lm.trim(),
+                new_lm.trim()
+            ));
         }
     }
 

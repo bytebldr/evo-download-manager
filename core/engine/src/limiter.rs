@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct TokenBucketLimiter {
     bytes_per_sec: Arc<AtomicU64>,
+    burst_ms: u64,
     state: Arc<Mutex<BucketState>>,
 }
 
@@ -15,11 +16,16 @@ struct BucketState {
 
 impl TokenBucketLimiter {
     pub fn new(bytes_per_sec: u64) -> Self {
+        Self::with_burst(bytes_per_sec, 1000)
+    }
+
+    pub fn with_burst(bytes_per_sec: u64, burst_ms: u64) -> Self {
+        let burst = burst_ms.max(10);
         Self {
             bytes_per_sec: Arc::new(AtomicU64::new(bytes_per_sec)),
+            burst_ms: burst,
             state: Arc::new(Mutex::new(BucketState {
-                // Allow an initial 1-second burst capacity, matching classic token-bucket semantics.
-                next_available: Instant::now() - Duration::from_secs(1),
+                next_available: Instant::now() - Duration::from_millis(burst),
             })),
         }
     }
@@ -44,7 +50,7 @@ impl TokenBucketLimiter {
         let sleep_dur = {
             let mut state = self.state.lock().await;
             let now = Instant::now();
-            let burst_floor = now - Duration::from_secs(1);
+            let burst_floor = now - Duration::from_millis(self.burst_ms);
             let start_at = state.next_available.max(burst_floor);
             state.next_available = start_at + cost;
             state.next_available.saturating_duration_since(now)

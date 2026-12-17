@@ -2,6 +2,23 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.1] - 2026-12-17
+
+### Added
+- **Per-Connection Debug Telemetry**: Added `http_version`, `last_status_code`, `longest_chunk_gap_ms`, `disk_write_wait_ms`, and raw `bytes_last_250ms` logging to `WorkerTelemetry` and `WorkScheduler` (`edm_core::adaptive::conn_telemetry`).
+- **Even Mode (Opt-In Fairness Limiter)**: Added `even_mode` to `AdaptiveConfig` (default `false`) using a 100 ms-burst `TokenBucketLimiter` per worker capped at `1.25 ×` fair share once the controller settles in `Hold`, while keeping global speed limits refilled smoothly on top.
+- **Queue & Engine Acceptance Tests**: Added end-to-end queue tests (max concurrent = 1 with cookies, expired-link refresh recovery, and app restart persistence) plus stalled-connection replacement and Even-mode benchmark tests.
+
+### Changed
+- **Transport & Writer**: Reduced the `PipelinedWriterHandle` bounded channel budget to `16 MiB`, required `Content-Range` on `206` responses, and rejected `200 OK` responses on ranged requests (`start > 0 || current_pos > 0`) to prevent overwrites.
+- **Work-Stealing Scheduler**: Raised minimum split size to `1 MiB`, prioritized splitting the active segment with the most remaining bytes, immediately returned failed workers' uncompleted ranges to the pending queue, and flushed disk writes before 2 s atomic segment checkpoints.
+- **Stall Watchdog & Linear Controller**: Lowered isolated stall timeout to `3 s` when other connections are actively receiving (preserving `>= 10 s` on network-wide slowdowns), tuned slow-lane replacement to `< 25%` of median speed for `5 s` with `10 s` per-segment cooldowns, and updated `AdaptiveController` to require beating `best_goodput_bps` by `3%` within `4` steps (`30 s` reprobe interval, `2` confirmation windows).
+- **Smoothed Per-Connection UI Speed**: Smoothed `WorkerTelemetry` speed over a ~2 s EWMA window while keeping raw 250 ms samples in debug logs and surfacing reconnecting workers as stalled/reconnecting.
+
+### Fixed
+- **Queued Downloads Losing Cookies & Metadata**: Fixed `save_encrypted_cookies` running before `insert_download` (which updated 0 rows and caused queued cookie-authenticated downloads to fail with HTTP 401), persisted `selected_files` in SQLite across restarts, fixed filename conflict checks for 0-byte queued tasks, added probe retry backoff on transient errors, included HTTP `404` in `LinkExpired`, and verified `ETag`/`Last-Modified` on link refresh.
+- **Elapsed Timer & Speed Graph Ticking After Completion**: Froze `smooth.elapsedSeconds` and `SpeedChartInteractive` as soon as a download completes (`phase === "Completed"`, `eta === "Finished"`, or `100%` progress).
+
 ## [v0.2.0] - 2026-12-17
 
 ### Added

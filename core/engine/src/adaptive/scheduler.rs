@@ -22,6 +22,7 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 struct SnapshotState {
     last_bytes: u64,
     last_ms: u64,
+    smoothed_bps: f64,
 }
 
 #[derive(Debug)]
@@ -56,6 +57,7 @@ pub struct WorkScheduler {
     archived_workers: BTreeMap<u32, WorkerTelemetry>,
     pending_ranges: BTreeMap<u64, u64>,
     worker_mirrors: HashMap<u32, usize>,
+    segment_cooldowns: HashMap<u64, Instant>,
 }
 
 impl WorkScheduler {
@@ -82,6 +84,7 @@ impl WorkScheduler {
             archived_workers: BTreeMap::new(),
             pending_ranges: BTreeMap::new(),
             worker_mirrors: HashMap::new(),
+            segment_cooldowns: HashMap::new(),
         }
     }
 
@@ -322,6 +325,7 @@ impl WorkScheduler {
                 SnapshotState {
                     last_bytes: 0,
                     last_ms: now_ms,
+                    smoothed_bps: 0.0,
                 },
             );
 
@@ -460,14 +464,17 @@ impl WorkScheduler {
                     continue;
                 }
             }
-            // Rank by longest estimated remaining time so fast finished workers help slow stragglers first
-            let speed = (w.speed_bps.load(Ordering::Relaxed) as f64).max(1024.0);
-            let eta_score = (rem as f64) / speed;
+            // When min_eta_secs is None (Phase 2 work stealing), pick the segment with the most bytes remaining.
+            // Otherwise rank by longest estimated remaining time so fast finished workers help slow stragglers first.
+            let score = if min_eta_secs.is_none() {
+                rem as f64
+            } else {
+                let speed = (w.speed_bps.load(Ordering::Relaxed) as f64).max(1024.0);
+                (rem as f64) / speed
+            };
             match best {
-                None => best = Some((w.idx, rem, eta_score)),
-                Some((_, _, best_eta)) if eta_score > best_eta => {
-                    best = Some((w.idx, rem, eta_score))
-                }
+                None => best = Some((w.idx, rem, score)),
+                Some((_, _, best_score)) if score > best_score => best = Some((w.idx, rem, score)),
                 _ => {}
             }
         }
@@ -503,8 +510,8 @@ impl WorkScheduler {
     }
 
     /// Attempts dynamic work stealing within the `target_connections` budget:
-    /// prefers splitting ranges >= `2 * min_chunk_size`, and falls back seamlessly into
-    /// micro-chunk splitting (`>= 2 * 64 KiB`) so there is no deadzone below `2 * min_chunk_size`.
+    /// splits the second half of the active segment with the most bytes remaining
+    /// (minimum split 1 MiB).
     pub fn try_steal_work(
         &mut self,
         client: Client,
@@ -516,10 +523,11 @@ impl WorkScheduler {
             return None;
         }
 
-        let standard_min = self.min_chunk_size.saturating_mul(2);
+        let min_split = self.min_chunk_size.max(1024 * 1024);
+        let standard_min = min_split.saturating_mul(2);
         let candidate = self
-            .find_best_steal_candidate(standard_min, u64::MAX, Some(STEAL_MIN_VICTIM_ETA_SECS))
-            .map(|(idx, rem)| (idx, rem, self.min_chunk_size));
+            .find_best_steal_candidate(standard_min, u64::MAX, None)
+            .map(|(idx, rem)| (idx, rem, min_split));
 
         let (victim_idx, _, split_min) = candidate?;
         let (new_start, new_end) = self.claim_next_range(victim_idx, split_min)?;
@@ -815,13 +823,37 @@ impl WorkScheduler {
         event_tx: &mpsc::Sender<AdaptiveWorkerEvent>,
         is_tail_phase: bool,
     ) {
-        let timeout_secs = if is_tail_phase {
+        let now = Instant::now();
+        let active_workers_count = self
+            .workers
+            .iter()
+            .filter(|w| {
+                let s = w.get_status();
+                s != WorkerStatus::Completed
+                    && s != WorkerStatus::Failed
+                    && !w.cancelled.load(Ordering::Relaxed)
+            })
+            .count();
+
+        let other_receiving = active_workers_count > 1
+            && self.workers.iter().any(|w| {
+                let s = w.get_status();
+                s != WorkerStatus::Completed
+                    && s != WorkerStatus::Failed
+                    && !w.cancelled.load(Ordering::Relaxed)
+                    && self.runtime.get(&w.idx).is_some_and(|rt| {
+                        now.saturating_duration_since(rt.last_progress_at) < Duration::from_secs(3)
+                    })
+            });
+
+        let timeout_secs = if other_receiving {
+            3
+        } else if is_tail_phase {
             self.stall_timeout.as_secs().clamp(4, 10)
         } else {
             self.stall_timeout.as_secs().max(10)
         };
         let timeout_dur = Duration::from_secs(timeout_secs);
-        let now = Instant::now();
 
         let mut stalled_indices: Vec<u32> = Vec::new();
 
@@ -863,6 +895,11 @@ impl WorkScheduler {
             }
 
             if now.saturating_duration_since(rt.last_progress_at) > timeout_dur {
+                if let Some(&cool_until) = self.segment_cooldowns.get(&w.start) {
+                    if now < cool_until {
+                        continue;
+                    }
+                }
                 stalled_indices.push(w.idx);
             }
         }
@@ -872,6 +909,9 @@ impl WorkScheduler {
                 continue;
             };
             let w = self.workers[pos_in_vec].clone();
+            self.segment_cooldowns
+                .insert(w.start, now + Duration::from_secs(10));
+            w.is_reconnecting.store(true, Ordering::Release);
 
             w.cancelled.store(true, Ordering::SeqCst);
             if let Some(rt) = self.runtime.get_mut(&idx) {
@@ -987,6 +1027,7 @@ impl WorkScheduler {
                 last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                 status,
                 retry_count: w.retry_count.load(Ordering::Relaxed),
+                ..Default::default()
             },
         );
     }
@@ -1284,6 +1325,12 @@ impl WorkScheduler {
         archived.into_iter().map(|w| (w.idx, w)).collect()
     }
 
+    pub fn set_even_mode_cap(&self, cap_bytes_per_sec: u64) {
+        for w in &self.workers {
+            w.even_limiter.set_limit(cap_bytes_per_sec);
+        }
+    }
+
     /// Returns a monotonic, read-safe telemetry snapshot without dropping bytes on `delta_t == 0`.
     /// Includes previously completed/pruned workers that transferred data alongside active workers.
     pub fn get_telemetry_snapshot(&self) -> Vec<WorkerTelemetry> {
@@ -1300,24 +1347,65 @@ impl WorkScheduler {
             let state = snaps.entry(w.idx).or_insert(SnapshotState {
                 last_bytes: bytes,
                 last_ms: now_ms,
+                smoothed_bps: 0.0,
             });
 
+            let delta_bytes = bytes.saturating_sub(state.last_bytes);
             let delta_t = now_ms.saturating_sub(state.last_ms);
-            let speed_bps = if let Some(bps) = bytes
-                .saturating_sub(state.last_bytes)
-                .saturating_mul(8000)
-                .checked_div(delta_t)
-            {
-                state.last_bytes = bytes;
-                state.last_ms = now_ms;
-                w.speed_bps.store(bps, Ordering::Relaxed);
-                bps
-            } else {
-                // Read-safe on rapid calls within the same millisecond: keep last_bytes intact
-                w.speed_bps.load(Ordering::Relaxed)
-            };
+            let speed_bps =
+                if let Some(instant_bps) = delta_bytes.saturating_mul(8000).checked_div(delta_t) {
+                    state.last_bytes = bytes;
+                    state.last_ms = now_ms;
+                    // 2s moving average (EWMA over 250ms samples) for UI stability; raw 250ms sample stays in debug log
+                    let alpha = ((delta_t as f64) / 2000.0).clamp(0.05, 0.5);
+                    if state.smoothed_bps == 0.0 {
+                        state.smoothed_bps = instant_bps as f64;
+                    } else {
+                        state.smoothed_bps =
+                            alpha * (instant_bps as f64) + (1.0 - alpha) * state.smoothed_bps;
+                    }
+                    let avg_bps = state.smoothed_bps.round() as u64;
+                    w.speed_bps.store(avg_bps, Ordering::Relaxed);
+                    avg_bps
+                } else {
+                    // Read-safe on rapid calls within the same millisecond: keep last_bytes intact
+                    w.speed_bps.load(Ordering::Relaxed)
+                };
 
             let fbl_raw = w.first_byte_latency_ms.load(Ordering::Relaxed);
+            let http_version = match w.http_version_code.load(Ordering::Relaxed) {
+                1 => "HTTP/1.1".to_string(),
+                2 => "HTTP/2".to_string(),
+                3 => "HTTP/3".to_string(),
+                _ => "unknown".to_string(),
+            };
+            let raw_status = w.last_status_code.load(Ordering::Relaxed);
+            let last_status_code = if raw_status == 0 {
+                None
+            } else {
+                Some(raw_status as u16)
+            };
+            let longest_chunk_gap_ms = w.longest_chunk_gap_ms.load(Ordering::Relaxed);
+            let disk_write_wait_ms = w.disk_write_wait_ms.load(Ordering::Relaxed);
+            let retry_count = w.retry_count.load(Ordering::Relaxed);
+
+            tracing::debug!(
+                target: "edm_core::adaptive::conn_telemetry",
+                worker_id = w.idx,
+                range_start = start,
+                range_end = end,
+                pos = pos,
+                bytes_window = delta_bytes,
+                window_ms = delta_t,
+                http_version = %http_version,
+                ttfb_ms = ?(if fbl_raw == u64::MAX { None } else { Some(fbl_raw) }),
+                longest_gap_ms = longest_chunk_gap_ms,
+                reconnects = retry_count,
+                status = ?last_status_code,
+                disk_wait_ms = disk_write_wait_ms,
+                "conn telemetry"
+            );
+
             merged.insert(
                 w.idx,
                 WorkerTelemetry {
@@ -1335,7 +1423,12 @@ impl WorkScheduler {
                     },
                     last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status: w.get_status(),
-                    retry_count: w.retry_count.load(Ordering::Relaxed),
+                    retry_count,
+                    http_version,
+                    last_status_code,
+                    longest_chunk_gap_ms,
+                    disk_write_wait_ms,
+                    bytes_last_250ms: delta_bytes,
                 },
             );
         }
@@ -1376,6 +1469,7 @@ impl WorkScheduler {
                     last_byte_at_ms: w.last_bytes_epoch_ms.load(Ordering::Relaxed),
                     status,
                     retry_count: w.retry_count.load(Ordering::Relaxed),
+                    ..Default::default()
                 },
             );
         }

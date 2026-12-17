@@ -238,6 +238,11 @@ pub struct AdaptiveWorker {
     pub speed_bps: Arc<AtomicU64>,
     pub last_snapshot_bytes: Arc<AtomicU64>,
     pub last_snapshot_ms: Arc<AtomicU64>,
+    pub http_version_code: Arc<AtomicU8>,
+    pub last_status_code: Arc<AtomicU32>,
+    pub longest_chunk_gap_ms: Arc<AtomicU64>,
+    pub disk_write_wait_ms: Arc<AtomicU64>,
+    pub even_limiter: Arc<TokenBucketLimiter>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub total_size: Option<u64>,
@@ -285,6 +290,11 @@ impl AdaptiveWorker {
             speed_bps: Arc::new(AtomicU64::new(0)),
             last_snapshot_bytes: Arc::new(AtomicU64::new(0)),
             last_snapshot_ms: Arc::new(AtomicU64::new(now)),
+            http_version_code: Arc::new(AtomicU8::new(0)),
+            last_status_code: Arc::new(AtomicU32::new(0)),
+            longest_chunk_gap_ms: Arc::new(AtomicU64::new(0)),
+            disk_write_wait_ms: Arc::new(AtomicU64::new(0)),
+            even_limiter: Arc::new(TokenBucketLimiter::with_burst(0, 100)),
             etag,
             last_modified: None,
             total_size: None,
@@ -344,12 +354,19 @@ impl AdaptiveWorker {
     }
 
     pub fn get_status(&self) -> WorkerStatus {
-        match self.status.load(Ordering::Relaxed) {
+        let base = match self.status.load(Ordering::Relaxed) {
             0 => WorkerStatus::Connecting,
             1 => WorkerStatus::Downloading,
             2 => WorkerStatus::Stalled,
             3 => WorkerStatus::Completed,
             _ => WorkerStatus::Failed,
+        };
+        if self.is_reconnecting.load(Ordering::Relaxed)
+            && matches!(base, WorkerStatus::Connecting | WorkerStatus::Downloading)
+        {
+            WorkerStatus::Stalled
+        } else {
+            base
         }
     }
 
@@ -484,7 +501,12 @@ impl AdaptiveWorker {
         };
 
         self.is_writing_disk.store(true, Ordering::Release);
+        let disk_wait_start = Instant::now();
         let write_res = writer.write_bytes_at(write_offset, payload).await;
+        self.disk_write_wait_ms.fetch_add(
+            disk_wait_start.elapsed().as_millis() as u64,
+            Ordering::Relaxed,
+        );
         self.is_writing_disk.store(false, Ordering::Release);
         self.mark_activity();
 
@@ -756,9 +778,17 @@ impl AdaptiveWorker {
                 }
             };
 
+            let proto = protocol_from_version(resp.version());
+            self.http_version_code.store(
+                match proto {
+                    TransportProtocol::Http1 => 1,
+                    TransportProtocol::Http2 => 2,
+                    TransportProtocol::Http3 => 3,
+                },
+                Ordering::Relaxed,
+            );
             if !reported_protocol {
                 reported_protocol = true;
-                let proto = protocol_from_version(resp.version());
                 let _ = event_tx
                     .send(AdaptiveWorkerEvent::ProtocolDetected {
                         idx: self.idx,
@@ -768,6 +798,8 @@ impl AdaptiveWorker {
             }
 
             let status = resp.status();
+            self.last_status_code
+                .store(status.as_u16() as u32, Ordering::Relaxed);
 
             // Fail fast on expired links (401/403/410) and permanent 4xx (400/404/416)
             if status == StatusCode::UNAUTHORIZED
@@ -978,11 +1010,12 @@ impl AdaptiveWorker {
             }
 
             // Handle server returning 200 OK (ignoring Range)
+            // Never append or overwrite from a 200 response to a ranged request.
             if status == StatusCode::OK {
-                if self.start > 0 {
+                if self.start > 0 || current_pos > 0 {
                     warn!(
-                        "Worker {}: Server returned 200 OK instead of 206 Partial Content. Aborting secondary worker to prevent overwrite.",
-                        self.idx
+                        "Worker {}: Server returned 200 OK instead of 206 Partial Content for range start {}. Aborting to prevent overwrite.",
+                        self.idx, current_pos
                     );
                     self.set_status(WorkerStatus::Failed);
                     let _ = event_tx
@@ -1017,56 +1050,65 @@ impl AdaptiveWorker {
                 }
             }
 
-            // Validate Content-Range header (start, end, and /total vs total_size) for 206
+            // Validate Content-Range header (must be present and match request start) for 206
             if status == StatusCode::PARTIAL_CONTENT {
-                if let Some(cr_header) = resp.headers().get(reqwest::header::CONTENT_RANGE) {
-                    if let Ok(cr_str) = cr_header.to_str() {
-                        if let Some((cr_start, cr_end, cr_total)) = parse_content_range(cr_str) {
-                            if let (Some(expected_total), Some(actual_total)) =
-                                (self.total_size, cr_total)
-                            {
-                                if expected_total != actual_total {
-                                    let err_msg = format!(
-                                        "Content-Range total size mismatch (expected {}, got {})",
-                                        expected_total, actual_total
-                                    );
-                                    warn!("Worker {}: {}", self.idx, err_msg);
-                                    self.set_status(WorkerStatus::Failed);
-                                    let _ = event_tx
-                                        .send(AdaptiveWorkerEvent::Failed {
-                                            idx: self.idx,
-                                            reason: err_msg,
-                                        })
-                                        .await;
-                                    return;
-                                }
-                            }
-                            if cr_start != current_pos {
-                                warn!(
-                                    "Worker {}: Content-Range start mismatch (expected {}, got {}). Retrying.",
-                                    self.idx, current_pos, cr_start
-                                );
-                                retries += 1;
-                                self.retry_count.store(retries, Ordering::Relaxed);
-                                drop(_host_permit);
-                                if sleep_or_cancel(
-                                    &self.cancelled,
-                                    jittered_backoff(self.idx, retries),
-                                )
-                                .await
-                                {
-                                    return;
-                                }
-                                continue;
-                            }
-                            if cr_end < current_end {
-                                debug!(
-                                    "Worker {}: Server truncated range end to {}.",
-                                    self.idx, cr_end
-                                );
-                                self.end.fetch_min(cr_end, Ordering::SeqCst);
-                            }
+                let Some(cr_str) = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                else {
+                    warn!(
+                        "Worker {}: 206 Partial Content missing Content-Range header; retrying.",
+                        self.idx
+                    );
+                    retries += 1;
+                    self.retry_count.store(retries, Ordering::Relaxed);
+                    drop(_host_permit);
+                    if sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries)).await {
+                        return;
+                    }
+                    continue;
+                };
+                if let Some((cr_start, cr_end, cr_total)) = parse_content_range(cr_str) {
+                    if let (Some(expected_total), Some(actual_total)) = (self.total_size, cr_total)
+                    {
+                        if expected_total != actual_total {
+                            let err_msg = format!(
+                                "Content-Range total size mismatch (expected {}, got {})",
+                                expected_total, actual_total
+                            );
+                            warn!("Worker {}: {}", self.idx, err_msg);
+                            self.set_status(WorkerStatus::Failed);
+                            let _ = event_tx
+                                .send(AdaptiveWorkerEvent::Failed {
+                                    idx: self.idx,
+                                    reason: err_msg,
+                                })
+                                .await;
+                            return;
                         }
+                    }
+                    if cr_start != current_pos {
+                        warn!(
+                            "Worker {}: Content-Range start mismatch (expected {}, got {}). Retrying.",
+                            self.idx, current_pos, cr_start
+                        );
+                        retries += 1;
+                        self.retry_count.store(retries, Ordering::Relaxed);
+                        drop(_host_permit);
+                        if sleep_or_cancel(&self.cancelled, jittered_backoff(self.idx, retries))
+                            .await
+                        {
+                            return;
+                        }
+                        continue;
+                    }
+                    if cr_end < current_end {
+                        debug!(
+                            "Worker {}: Server truncated range end to {}.",
+                            self.idx, cr_end
+                        );
+                        self.end.fetch_min(cr_end, Ordering::SeqCst);
                     }
                 }
             }
@@ -1076,6 +1118,7 @@ impl AdaptiveWorker {
             let mut stream = resp.bytes_stream();
             let mut staging = BytesMut::with_capacity(WRITE_STAGING_THRESHOLD);
             let mut staging_since = Instant::now();
+            let mut last_chunk_at = Instant::now();
             let mut attempt_bytes = 0u64;
             let mut read_failed = false;
 
@@ -1110,10 +1153,16 @@ impl AdaptiveWorker {
                     continue;
                 }
 
+                let chunk_gap_ms = last_chunk_at.elapsed().as_millis() as u64;
+                last_chunk_at = Instant::now();
+                self.longest_chunk_gap_ms
+                    .fetch_max(chunk_gap_ms, Ordering::Relaxed);
+
                 let chunk_len = next_chunk.len() as u64;
                 if let Some(ref lim) = limiter {
                     lim.acquire(chunk_len).await;
                 }
+                self.even_limiter.acquire(chunk_len).await;
 
                 if staging.is_empty() {
                     staging_since = Instant::now();
