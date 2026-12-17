@@ -1,6 +1,6 @@
 # Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), using a certificate by the [SignPath Foundation](https://signpath.org).
+Free code signing provided by [SignPath.io](https://signpath.io), using a certificate by [SignPath Foundation](https://signpath.org).
 
 ## Scope of Signed Artifacts
 

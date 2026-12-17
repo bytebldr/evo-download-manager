@@ -191,7 +191,7 @@ Contributions are open to everyone! You are welcome to fork the repository, repo
 | Section | Details |
 | :--- | :--- |
 | **Security Architecture** | Strict URL and redirect validation with loopback/private IP blocking (SSRF guard), Windows DPAPI secret encryption, zero plaintext token storage, and isolated Native Messaging host communication. |
-| **Code Signing Policy** | Official Windows releases use free open-source code signing by SignPath.io / SignPath Foundation; see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). |
+| **Code Signing Policy** | Free code signing provided by [SignPath.io](https://signpath.io), using a certificate by [SignPath Foundation](https://signpath.org). See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). |
 | **Privacy Policy** | Zero telemetry, 100% local execution; see [PRIVACY.md](PRIVACY.md). |
 | **Vulnerability Policy** | Security concerns and responsible disclosure guidelines are documented in [SECURITY.md](docs/SECURITY.md). |
 | **Third-Party Notices** | Bundled external helpers (`FFmpeg`, `yt-dlp`, `aria2`) and open-source dependencies are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). |
