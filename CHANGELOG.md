@@ -22,7 +22,7 @@ All notable changes to **Evo Download Manager (EDM)** are documented in this fil
 ## [v0.2.0] - 2026-12-17
 
 ### Added
-- **Duplicate Download Prompt UI**: Added an in-app duplicate detection modal in the Desktop app (`Skip` / `Download Again`) when adding a URL or file that already exists in history/queue.
+- **Duplicate Download UI**: Added an in-app duplicate detection modal in the Desktop app (`Skip` / `Download Again`) when adding a URL or file that already exists in history/queue.
 - **Automatic Partial Disk Cleanup**: Deleting an incomplete download from the Desktop UI, Tray Flyout, or Browser Extension automatically removes unfinished `.part` / partial target files on disk while preserving completed files.
 - **Universal Media Frame & Stream Extraction**: Added cross-site video detection (including iframes via `all_frames: true`), first-frame canvas/poster thumbnail extraction, and `chrome.storage.session` persistence for Media tab streams.
 
