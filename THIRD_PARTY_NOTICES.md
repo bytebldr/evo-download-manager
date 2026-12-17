@@ -1,8 +1,10 @@
 # Third-Party Notices
 
-## aria2 (`aria2c`)
-- **License**: GNU General Public License v2.0 (GPL-2.0)
-- **Integration**: Invoked strictly as an external child process over localhost JSON-RPC; never linked in-process.
+## External Companion Tools (Invoked as Child Processes)
+
+- **`aria2` (`aria2c`)** — GNU General Public License v2.0 or later (`GPL-2.0-or-later`). Invoked strictly as an external child process over localhost JSON-RPC; never linked in-process.
+- **`FFmpeg` (`ffmpeg`)** — GNU Lesser General Public License v2.1+ / GNU General Public License v2.0+ (`LGPL-2.1-or-later` / `GPL-2.0-or-later`). Invoked strictly as an external child process for media transmuxing; never linked in-process.
+- **`yt-dlp`** — The Unlicense (`Unlicense`, public domain). Invoked strictly as an external child process for stream metadata and extraction; never linked in-process.
 
 
 

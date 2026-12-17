@@ -62,6 +62,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -116,6 +118,10 @@ jobs:
             find target -type f -name "EDM_*_x64-setup.exe" -exec cp {} release-dist/ \;
           fi
           (cd release-dist && sha256sum * > SHA256SUMS.txt)
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release-dist/EDM_*_x64-setup.exe'
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
