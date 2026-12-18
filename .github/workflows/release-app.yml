@@ -76,47 +76,11 @@ jobs:
       - name: Execute Unified Release Build Script
         shell: powershell
         run: .\scripts\build-release.ps1
-      - name: Stage First-Party Binaries for SignPath
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
-        shell: bash
-        run: |
-          mkdir -p signpath-unsigned
-          for dir in target/release target/x86_64-pc-windows-msvc/release; do
-            [ -f "$dir/EDM.exe" ] && cp "$dir/EDM.exe" signpath-unsigned/ || true
-            [ -f "$dir/edm-nmh.exe" ] && cp "$dir/edm-nmh.exe" signpath-unsigned/ || true
-            if [ -d "$dir/bundle/nsis" ]; then
-              find "$dir/bundle/nsis" -maxdepth 1 -type f -name "EDM_*_x64-setup.exe" -exec cp {} signpath-unsigned/ \;
-            fi
-          done
-      - name: Upload Unsigned First-Party Artifacts for SignPath
-        id: upload-unsigned
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: edm-unsigned-binaries
-          path: signpath-unsigned/
-          if-no-files-found: error
-      - name: Submit SignPath.org Signing Request
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: 'evo-download-manager'
-          signing-policy-slug: 'release-signing'
-          artifact-configuration-slug: 'edm-windows-x64'
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: 'signpath-signed'
       - name: Package App Release
         shell: bash
         run: |
           mkdir -p release-dist
-          if [ -d signpath-signed ] && ls signpath-signed/EDM_*_x64-setup.exe 1> /dev/null 2>&1; then
-            cp signpath-signed/EDM_*_x64-setup.exe release-dist/
-          else
-            find target -type f -name "EDM_*_x64-setup.exe" -exec cp {} release-dist/ \;
-          fi
+          find target -type f -name "EDM_*_x64-setup.exe" -exec cp {} release-dist/ \;
           (cd release-dist && sha256sum * > SHA256SUMS.txt)
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v2
@@ -133,15 +97,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          POLICY_FOOTER=$'\n\n---\nFree code signing provided by [SignPath.io](https://signpath.io), using a certificate by [SignPath Foundation](https://signpath.org).\n- [Code Signing Policy](https://github.com/bytebldr/evo-download-manager/blob/main/CODE_SIGNING_POLICY.md)\n- [Privacy Policy](https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md)\n'
-          if gh release view ${{ github.ref_name }} >/dev/null 2>&1; then
-            gh release upload ${{ github.ref_name }} release-dist/* --clobber
-            EXISTING_NOTES=$(gh release view ${{ github.ref_name }} --json body -q .body)
-            if ! echo "$EXISTING_NOTES" | grep -q "CODE_SIGNING_POLICY.md"; then
-              gh release edit ${{ github.ref_name }} --notes "${EXISTING_NOTES}${POLICY_FOOTER}" --latest
-            else
-              gh release edit ${{ github.ref_name }} --latest
-            fi
-          else
-            gh release create ${{ github.ref_name }} release-dist/* --title "EDM ${{ github.ref_name }}" --generate-notes --notes "$POLICY_FOOTER" --latest
-          fi
+          gh release upload ${{ github.ref_name }} release-dist/* --clobber || gh release create ${{ github.ref_name }} release-dist/* --title "EDM ${{ github.ref_name }}" --generate-notes --latest
+          gh release edit ${{ github.ref_name }} --latest
