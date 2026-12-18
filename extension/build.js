@@ -64,6 +64,15 @@ function copyCommonAssets(targetDir, includeYtMain) {
       fs.copyFileSync(builtPath, path.join(targetDir, script));
     }
   }
+
+  const iconsSrcDir = path.join(root, 'icons');
+  const iconsTargetDir = path.join(targetDir, 'icons');
+  if (fs.existsSync(iconsSrcDir)) {
+    fs.mkdirSync(iconsTargetDir, { recursive: true });
+    for (const iconFile of fs.readdirSync(iconsSrcDir)) {
+      fs.copyFileSync(path.join(iconsSrcDir, iconFile), path.join(iconsTargetDir, iconFile));
+    }
+  }
 }
 
 function computeHashes(targetDir, manifestVersion, filesList) {
@@ -88,10 +97,17 @@ function computeHashes(targetDir, manifestVersion, filesList) {
 function zipDirectory(sourceDir, outZipPath) {
   if (fs.existsSync(outZipPath)) fs.unlinkSync(outZipPath);
   if (process.platform === 'win32') {
-    execSync(
-      `powershell -NoProfile -Command "Compress-Archive -Path '${sourceDir}\\*' -DestinationPath '${outZipPath}' -Force"`,
-      { stdio: 'ignore' }
-    );
+    const psScript = [
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+      `$src = (Resolve-Path '${sourceDir}').Path`,
+      `$zip = [System.IO.Compression.ZipFile]::Open('${outZipPath}', 'Create')`,
+      "Get-ChildItem -Path $src -Recurse -File | ForEach-Object {",
+      "  $rel = $_.FullName.Substring($src.Length + 1).Replace([char]92, [char]47)",
+      "  [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $rel) | Out-Null",
+      "}",
+      "$zip.Dispose()"
+    ].join('; ');
+    execSync(`powershell -NoProfile -Command "${psScript}"`, { stdio: 'ignore' });
   } else {
     execSync(`cd "${sourceDir}" && zip -r "${outZipPath}" ./*`, { stdio: 'ignore' });
   }
@@ -104,7 +120,8 @@ copyCommonAssets(distChromium, true);
 
 const allChromiumFiles = [
   'manifest.json', 'background.js', 'content.js', 'social-buttons.js', 'popup.html',
-  'popup.css', 'popup.js', 'options.html', 'options.js', 'yt-main.js', 'logo.png'
+  'popup.css', 'popup.js', 'options.html', 'options.js', 'yt-main.js', 'logo.png',
+  'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/icon-128.png'
 ];
 const chromiumHashes = computeHashes(distChromium, chromiumManifest.version, allChromiumFiles);
 
@@ -123,7 +140,9 @@ for (const dir of syncTargets) {
   for (const file of [...allChromiumFiles, 'hashes.json']) {
     const srcFile = path.join(distChromium, file);
     if (fs.existsSync(srcFile)) {
-      fs.copyFileSync(srcFile, path.join(dir, file));
+      const destFile = path.join(dir, file);
+      fs.mkdirSync(path.dirname(destFile), { recursive: true });
+      fs.copyFileSync(srcFile, destFile);
     }
   }
 }

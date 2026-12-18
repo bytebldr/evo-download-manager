@@ -1185,8 +1185,20 @@ function safeDownloadResume(downloadId: number): Promise<void> {
   });
 }
 
-// 7. Download Interception Engine (MV3 downloads.onDeterminingFilename)
-chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+// 7. Download Interception Engine (MV3 downloads.onDeterminingFilename, Chromium-only)
+const onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename") as
+  | {
+      addListener: (
+        cb: (
+          item: chrome.downloads.DownloadItem,
+          suggest: (options?: { filename?: string; conflictAction?: string }) => void
+        ) => boolean | void
+      ) => void;
+    }
+  | undefined;
+
+if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
+  onDeterminingFilenameApi.addListener((item, suggest) => {
   let suggested = false;
   const safeSuggest = (options?: { filename?: string; conflictAction?: string }) => {
     if (!suggested) {
@@ -1390,7 +1402,8 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 
   // Return true to indicate asynchronous suggest() invocation
   return true;
-});
+  });
+}
 
 function syncExtensionPowerBadge(enabled: boolean) {
   try {
@@ -1731,8 +1744,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.action === "check_update") {
     const currentVer = chrome.runtime.getManifest().version;
+    const requestUpdateCheckFn = Reflect.get(chrome.runtime, "requestUpdateCheck") as
+      | ((cb: (status: string, details?: { version?: string }) => void) => void)
+      | undefined;
+    if (typeof requestUpdateCheckFn !== "function") {
+      chrome.storage.local.set({
+        expected_extension_version: currentVer,
+        edm_update_status: "latest",
+      });
+      sendResponse({ ok: true, status: "no_update", version: currentVer });
+      return true;
+    }
     try {
-      chrome.runtime.requestUpdateCheck((status, details) => {
+      requestUpdateCheckFn.call(chrome.runtime, (status, details) => {
         if (chrome.runtime.lastError) {
           chrome.storage.local.set({
             expected_extension_version: currentVer,

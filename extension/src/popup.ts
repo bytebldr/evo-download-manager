@@ -3,6 +3,18 @@
 import { compareVersions } from "./utils/version";
 import { autoDetectToken } from "./utils/token";
 
+function setSafeHtml(el: Element, html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  el.replaceChildren(...Array.from(doc.body.childNodes));
+}
+
+function appendSvgMarkup(el: Element, svgMarkup: string) {
+  const svgEl = new DOMParser().parseFromString(svgMarkup, "image/svg+xml").documentElement;
+  if (svgEl && svgEl.tagName.toLowerCase() === "svg") {
+    el.appendChild(document.importNode(svgEl, true));
+  }
+}
+
 interface DownloadItem {
   id: string;
   url: string;
@@ -281,7 +293,7 @@ class PopupController {
             if (this.activeTab === "settings") {
               const diagCard = document.getElementById("settings-diagnostics-card");
               if (diagCard) {
-                diagCard.innerHTML = this.renderDiagnosticsTab();
+                setSafeHtml(diagCard, this.renderDiagnosticsTab());
                 this.attachDiagnosticsEvents();
               }
             }
@@ -294,7 +306,7 @@ class PopupController {
           if (this.activeTab === "settings") {
             const diagCard = document.getElementById("settings-diagnostics-card");
             if (diagCard) {
-              diagCard.innerHTML = this.renderDiagnosticsTab();
+              setSafeHtml(diagCard, this.renderDiagnosticsTab());
               this.attachDiagnosticsEvents();
             }
           }
@@ -356,10 +368,11 @@ class PopupController {
     // Aggregate strip
     const strip = document.querySelector(".aggregate-strip");
     if (strip) {
-      strip.innerHTML = `
-        <span>Active: <span style="color: var(--accent); font-weight:600;">${activeDownloads.length}</span> · Completed: ${completedCount}</span>
-        <span class="aggregate-speed">${formatSpeed(aggSpeed)} Total</span>
-      `;
+      setSafeHtml(
+        strip,
+        `<span>Active: <span style="color: var(--accent); font-weight:600;">${activeDownloads.length}</span> · Completed: ${completedCount}</span>
+         <span class="aggregate-speed">${formatSpeed(aggSpeed)} Total</span>`
+      );
     }
   }
 
@@ -746,14 +759,14 @@ class PopupController {
     const savedScrollTop = app.scrollTop;
 
     if (this.activeTab === "tasks") {
-      app.innerHTML = this.renderTasksTab() + this.renderBatchModal();
+      setSafeHtml(app, this.renderTasksTab() + this.renderBatchModal());
       this.attachTasksEvents();
       this.attachBatchModalEvents();
     } else if (this.activeTab === "media") {
-      app.innerHTML = this.renderMediaTab();
+      setSafeHtml(app, this.renderMediaTab());
       this.attachMediaEvents();
     } else {
-      app.innerHTML = this.renderSettingsTab();
+      setSafeHtml(app, this.renderSettingsTab());
       this.attachSettingsEvents();
       this.attachDiagnosticsEvents();
     }
@@ -1476,20 +1489,23 @@ class PopupController {
 
       const actionsEl = card.querySelector(".card-actions-cluster");
       if (actionsEl) {
-        actionsEl.innerHTML = this.getCardActionsHtml(
-          item,
-          isDownloading,
-          isPaused,
-          isQueued,
-          isCompleted,
-          isFailed
+        setSafeHtml(
+          actionsEl,
+          this.getCardActionsHtml(
+            item,
+            isDownloading,
+            isPaused,
+            isQueued,
+            isCompleted,
+            isFailed
+          )
         );
         this.attachCardActions();
       }
     }
 
     // 2. Update Telemetry text in .card-meta-row
-    const metaEl = card.querySelector(".card-meta-row");
+    const metaEl = card.querySelector<HTMLElement>(".card-meta-row");
     if (metaEl) {
       const newMeta = this.getCardMetaHtml(
         item,
@@ -1501,8 +1517,9 @@ class PopupController {
         done,
         pct
       );
-      if (metaEl.innerHTML !== newMeta) {
-        metaEl.innerHTML = newMeta;
+      if (metaEl.dataset.metaHtml !== newMeta) {
+        metaEl.dataset.metaHtml = newMeta;
+        setSafeHtml(metaEl, newMeta);
       }
     }
 
@@ -1511,7 +1528,9 @@ class PopupController {
     if (trackEl) {
       if (isQueued && pct === 0) {
         if (!trackEl.querySelector(".sweep-zinc") || trackEl.querySelector(".card-progress-fill")) {
-          trackEl.innerHTML = `<div class="card-progress-sweep sweep-zinc"></div>`;
+          const sweepEl = document.createElement("div");
+          sweepEl.className = "card-progress-sweep sweep-zinc";
+          trackEl.replaceChildren(sweepEl);
         }
       } else {
         const fillColorClass = isCompleted
@@ -1526,8 +1545,10 @@ class PopupController {
 
         let fillEl = trackEl.querySelector<HTMLElement>(".card-progress-fill");
         if (!fillEl) {
-          trackEl.innerHTML = `<div class="card-progress-fill ${fillColorClass}" style="width:${targetWidth};"></div>`;
-          fillEl = trackEl.querySelector<HTMLElement>(".card-progress-fill");
+          fillEl = document.createElement("div");
+          fillEl.className = `card-progress-fill ${fillColorClass}`;
+          fillEl.style.width = targetWidth;
+          trackEl.replaceChildren(fillEl);
         } else {
           if (!fillEl.classList.contains(fillColorClass)) {
             fillEl.classList.remove("fill-emerald", "fill-amber", "fill-rose", "fill-accent");
@@ -1545,7 +1566,9 @@ class PopupController {
           if (!sweepWin) {
             sweepWin = document.createElement("div");
             sweepWin.className = "card-sweep-window";
-            sweepWin.innerHTML = `<div class="card-progress-sweep ${sweepClass}"></div>`;
+            const sweepInner = document.createElement("div");
+            sweepInner.className = `card-progress-sweep ${sweepClass}`;
+            sweepWin.replaceChildren(sweepInner);
             trackEl.appendChild(sweepWin);
           } else {
             const sweepInner = sweepWin.querySelector<HTMLElement>(".card-progress-sweep");
@@ -1767,7 +1790,7 @@ class PopupController {
     // Structural mutation (tasks added/removed or filter/search changed):
     // Synchronously preserve and restore scroll position.
     const savedScrollTop = app ? app.scrollTop : 0;
-    container.innerHTML = this.renderTasksListHtml();
+    setSafeHtml(container, this.renderTasksListHtml());
     this.attachCardActions();
     if (app && savedScrollTop > 0) {
       app.scrollTop = savedScrollTop;
@@ -1880,13 +1903,14 @@ class PopupController {
         document.querySelectorAll(".inline-action-bar").forEach((el) => el.remove());
         const bar = document.createElement("div");
         bar.className = "inline-action-bar";
-        bar.innerHTML = `
-          <span class="inline-action-label">Cancel this download?</span>
+        setSafeHtml(
+          bar,
+          `<span class="inline-action-label">Cancel this download?</span>
           <div class="inline-action-btns">
             <button type="button" class="inline-btn inline-btn-danger" data-inline="confirm">Confirm</button>
             <button type="button" class="inline-btn" data-inline="dismiss">Keep</button>
-          </div>
-        `;
+          </div>`
+        );
         bar.addEventListener("click", (ev) => ev.stopPropagation());
         bar.querySelector('[data-inline="confirm"]')?.addEventListener("click", () => {
           bar.remove();
@@ -1935,9 +1959,9 @@ class PopupController {
         const url = btn.getAttribute("data-url");
         if (url) {
           navigator.clipboard.writeText(url);
-          const orig = btn.innerHTML;
-          btn.innerHTML = "✓";
-          setTimeout(() => { btn.innerHTML = orig; }, 1200);
+          const origNodes = Array.from(btn.childNodes).map((n) => n.cloneNode(true));
+          btn.textContent = "✓";
+          setTimeout(() => { btn.replaceChildren(...origNodes); }, 1200);
         }
       });
     });
@@ -1953,13 +1977,14 @@ class PopupController {
         document.querySelectorAll(".inline-action-bar").forEach((el) => el.remove());
         const bar = document.createElement("div");
         bar.className = "inline-action-bar inline-action-refresh";
-        bar.innerHTML = `
-          <input type="url" class="inline-url-input" placeholder="https://... (new download URL)" />
+        setSafeHtml(
+          bar,
+          `<input type="url" class="inline-url-input" placeholder="https://... (new download URL)" />
           <div class="inline-action-btns">
             <button type="button" class="inline-btn inline-btn-primary" data-inline="submit">Update</button>
             <button type="button" class="inline-btn" data-inline="dismiss">Cancel</button>
-          </div>
-        `;
+          </div>`
+        );
         bar.addEventListener("click", (ev) => ev.stopPropagation());
         const urlInput = bar.querySelector(".inline-url-input") as HTMLInputElement;
         const submitRefresh = () => {
@@ -2071,7 +2096,7 @@ class PopupController {
           it.setAttribute("aria-selected", String(isSel));
           const existingSvg = it.querySelector("svg");
           if (existingSvg) existingSvg.remove();
-          if (isSel) it.insertAdjacentHTML("beforeend", checkSvg);
+          if (isSel) appendSvgMarkup(it, checkSvg);
         });
         closeAll();
         await onSelect(val);

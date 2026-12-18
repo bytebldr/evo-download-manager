@@ -669,25 +669,30 @@
       item.style.setProperty("box-sizing", "border-box", "important");
       item.style.setProperty("min-width", "0", "important");
       item.style.setProperty("overflow", "hidden", "important");
-      item.innerHTML = `
-      <div style="width: 26px; height: 26px; border-radius: 6px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-        ${iconSvg}
-      </div>
-      <div class="edm-yt-item-text" style="flex: 1 1 0%; min-width: 0; max-width: 228px; overflow: hidden; box-sizing: border-box;">
-        <span class="edm-yt-item-title" style="display: block; font-size: 12px; font-weight: 600; color: #f4f4f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px;"></span>
-        <span class="edm-yt-item-subtitle" style="display: block; font-size: 10px; color: #8fa0be; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px; margin-top: 1px;"></span>
-      </div>
-    `;
-      const titleEl = item.querySelector(".edm-yt-item-title");
-      if (titleEl) {
-        titleEl.textContent = title;
-        titleEl.title = title;
+      const iconBox = document.createElement("div");
+      iconBox.setAttribute("style", "width: 26px; height: 26px; border-radius: 6px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; flex-shrink: 0;");
+      try {
+        const parsedSvg = new DOMParser().parseFromString(iconSvg, "image/svg+xml").documentElement;
+        if (parsedSvg && parsedSvg.tagName.toLowerCase() === "svg") {
+          iconBox.appendChild(document.importNode(parsedSvg, true));
+        }
+      } catch {
       }
-      const subtitleEl = item.querySelector(".edm-yt-item-subtitle");
-      if (subtitleEl) {
-        subtitleEl.textContent = subtitle;
-        subtitleEl.title = subtitle;
-      }
+      const textBox = document.createElement("div");
+      textBox.className = "edm-yt-item-text";
+      textBox.setAttribute("style", "flex: 1 1 0%; min-width: 0; max-width: 228px; overflow: hidden; box-sizing: border-box;");
+      const titleEl = document.createElement("span");
+      titleEl.className = "edm-yt-item-title";
+      titleEl.setAttribute("style", "display: block; font-size: 12px; font-weight: 600; color: #f4f4f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px;");
+      titleEl.textContent = title;
+      titleEl.title = title;
+      const subtitleEl = document.createElement("span");
+      subtitleEl.className = "edm-yt-item-subtitle";
+      subtitleEl.setAttribute("style", "display: block; font-size: 10px; color: #8fa0be; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px; margin-top: 1px;");
+      subtitleEl.textContent = subtitle;
+      subtitleEl.title = subtitle;
+      textBox.append(titleEl, subtitleEl);
+      item.append(iconBox, textBox);
       item.addEventListener("click", (e) => {
         e.stopPropagation();
         onClick();
@@ -695,7 +700,7 @@
       return item;
     }
     function renderMenuContent(streamData) {
-      menu.innerHTML = "";
+      menu.replaceChildren();
       const header = document.createElement("div");
       header.className = "edm-yt-header";
       header.style.setProperty("width", "100%", "important");

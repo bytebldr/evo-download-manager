@@ -83,6 +83,16 @@
   }
 
   // src/popup.ts
+  function setSafeHtml(el, html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    el.replaceChildren(...Array.from(doc.body.childNodes));
+  }
+  function appendSvgMarkup(el, svgMarkup) {
+    const svgEl = new DOMParser().parseFromString(svgMarkup, "image/svg+xml").documentElement;
+    if (svgEl && svgEl.tagName.toLowerCase() === "svg") {
+      el.appendChild(document.importNode(svgEl, true));
+    }
+  }
   var SVG_ICONS = {
     play: `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>`,
     pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>`,
@@ -292,7 +302,7 @@
               if (this.activeTab === "settings") {
                 const diagCard = document.getElementById("settings-diagnostics-card");
                 if (diagCard) {
-                  diagCard.innerHTML = this.renderDiagnosticsTab();
+                  setSafeHtml(diagCard, this.renderDiagnosticsTab());
                   this.attachDiagnosticsEvents();
                 }
               }
@@ -305,7 +315,7 @@
             if (this.activeTab === "settings") {
               const diagCard = document.getElementById("settings-diagnostics-card");
               if (diagCard) {
-                diagCard.innerHTML = this.renderDiagnosticsTab();
+                setSafeHtml(diagCard, this.renderDiagnosticsTab());
                 this.attachDiagnosticsEvents();
               }
             }
@@ -348,10 +358,11 @@
       if (pillFailed) pillFailed.textContent = `Failed${failedCount > 0 ? ` (${failedCount})` : ""}`;
       const strip = document.querySelector(".aggregate-strip");
       if (strip) {
-        strip.innerHTML = `
-        <span>Active: <span style="color: var(--accent); font-weight:600;">${activeDownloads.length}</span> \xB7 Completed: ${completedCount}</span>
-        <span class="aggregate-speed">${formatSpeed(aggSpeed)} Total</span>
-      `;
+        setSafeHtml(
+          strip,
+          `<span>Active: <span style="color: var(--accent); font-weight:600;">${activeDownloads.length}</span> \xB7 Completed: ${completedCount}</span>
+         <span class="aggregate-speed">${formatSpeed(aggSpeed)} Total</span>`
+        );
       }
     }
     sendTaskAction(id, action, deleteFile = false) {
@@ -711,14 +722,14 @@
       if (!app) return;
       const savedScrollTop = app.scrollTop;
       if (this.activeTab === "tasks") {
-        app.innerHTML = this.renderTasksTab() + this.renderBatchModal();
+        setSafeHtml(app, this.renderTasksTab() + this.renderBatchModal());
         this.attachTasksEvents();
         this.attachBatchModalEvents();
       } else if (this.activeTab === "media") {
-        app.innerHTML = this.renderMediaTab();
+        setSafeHtml(app, this.renderMediaTab());
         this.attachMediaEvents();
       } else {
-        app.innerHTML = this.renderSettingsTab();
+        setSafeHtml(app, this.renderSettingsTab());
         this.attachSettingsEvents();
         this.attachDiagnosticsEvents();
       }
@@ -1291,13 +1302,16 @@
         if (expectedClass) card.classList.add(expectedClass);
         const actionsEl = card.querySelector(".card-actions-cluster");
         if (actionsEl) {
-          actionsEl.innerHTML = this.getCardActionsHtml(
-            item,
-            isDownloading,
-            isPaused,
-            isQueued,
-            isCompleted,
-            isFailed
+          setSafeHtml(
+            actionsEl,
+            this.getCardActionsHtml(
+              item,
+              isDownloading,
+              isPaused,
+              isQueued,
+              isCompleted,
+              isFailed
+            )
           );
           this.attachCardActions();
         }
@@ -1314,15 +1328,18 @@
           done,
           pct
         );
-        if (metaEl.innerHTML !== newMeta) {
-          metaEl.innerHTML = newMeta;
+        if (metaEl.dataset.metaHtml !== newMeta) {
+          metaEl.dataset.metaHtml = newMeta;
+          setSafeHtml(metaEl, newMeta);
         }
       }
       const trackEl = card.querySelector(".card-progress-track");
       if (trackEl) {
         if (isQueued && pct === 0) {
           if (!trackEl.querySelector(".sweep-zinc") || trackEl.querySelector(".card-progress-fill")) {
-            trackEl.innerHTML = `<div class="card-progress-sweep sweep-zinc"></div>`;
+            const sweepEl = document.createElement("div");
+            sweepEl.className = "card-progress-sweep sweep-zinc";
+            trackEl.replaceChildren(sweepEl);
           }
         } else {
           const fillColorClass = isCompleted ? "fill-emerald" : isPaused ? "fill-amber" : isFailed ? "fill-rose" : "fill-accent";
@@ -1330,8 +1347,10 @@
           const targetWidth = `${targetPct}%`;
           let fillEl = trackEl.querySelector(".card-progress-fill");
           if (!fillEl) {
-            trackEl.innerHTML = `<div class="card-progress-fill ${fillColorClass}" style="width:${targetWidth};"></div>`;
-            fillEl = trackEl.querySelector(".card-progress-fill");
+            fillEl = document.createElement("div");
+            fillEl.className = `card-progress-fill ${fillColorClass}`;
+            fillEl.style.width = targetWidth;
+            trackEl.replaceChildren(fillEl);
           } else {
             if (!fillEl.classList.contains(fillColorClass)) {
               fillEl.classList.remove("fill-emerald", "fill-amber", "fill-rose", "fill-accent");
@@ -1348,7 +1367,9 @@
             if (!sweepWin) {
               sweepWin = document.createElement("div");
               sweepWin.className = "card-sweep-window";
-              sweepWin.innerHTML = `<div class="card-progress-sweep ${sweepClass}"></div>`;
+              const sweepInner = document.createElement("div");
+              sweepInner.className = `card-progress-sweep ${sweepClass}`;
+              sweepWin.replaceChildren(sweepInner);
               trackEl.appendChild(sweepWin);
             } else {
               const sweepInner = sweepWin.querySelector(".card-progress-sweep");
@@ -1599,7 +1620,7 @@
         return;
       }
       const savedScrollTop = app ? app.scrollTop : 0;
-      container.innerHTML = this.renderTasksListHtml();
+      setSafeHtml(container, this.renderTasksListHtml());
       this.attachCardActions();
       if (app && savedScrollTop > 0) {
         app.scrollTop = savedScrollTop;
@@ -1692,13 +1713,14 @@
           document.querySelectorAll(".inline-action-bar").forEach((el) => el.remove());
           const bar = document.createElement("div");
           bar.className = "inline-action-bar";
-          bar.innerHTML = `
-          <span class="inline-action-label">Cancel this download?</span>
+          setSafeHtml(
+            bar,
+            `<span class="inline-action-label">Cancel this download?</span>
           <div class="inline-action-btns">
             <button type="button" class="inline-btn inline-btn-danger" data-inline="confirm">Confirm</button>
             <button type="button" class="inline-btn" data-inline="dismiss">Keep</button>
-          </div>
-        `;
+          </div>`
+          );
           bar.addEventListener("click", (ev) => ev.stopPropagation());
           bar.querySelector('[data-inline="confirm"]')?.addEventListener("click", () => {
             bar.remove();
@@ -1739,10 +1761,10 @@
           const url = btn.getAttribute("data-url");
           if (url) {
             navigator.clipboard.writeText(url);
-            const orig = btn.innerHTML;
-            btn.innerHTML = "\u2713";
+            const origNodes = Array.from(btn.childNodes).map((n) => n.cloneNode(true));
+            btn.textContent = "\u2713";
             setTimeout(() => {
-              btn.innerHTML = orig;
+              btn.replaceChildren(...origNodes);
             }, 1200);
           }
         });
@@ -1756,13 +1778,14 @@
           document.querySelectorAll(".inline-action-bar").forEach((el) => el.remove());
           const bar = document.createElement("div");
           bar.className = "inline-action-bar inline-action-refresh";
-          bar.innerHTML = `
-          <input type="url" class="inline-url-input" placeholder="https://... (new download URL)" />
+          setSafeHtml(
+            bar,
+            `<input type="url" class="inline-url-input" placeholder="https://... (new download URL)" />
           <div class="inline-action-btns">
             <button type="button" class="inline-btn inline-btn-primary" data-inline="submit">Update</button>
             <button type="button" class="inline-btn" data-inline="dismiss">Cancel</button>
-          </div>
-        `;
+          </div>`
+          );
           bar.addEventListener("click", (ev) => ev.stopPropagation());
           const urlInput = bar.querySelector(".inline-url-input");
           const submitRefresh = () => {
@@ -1860,7 +1883,7 @@
             it.setAttribute("aria-selected", String(isSel));
             const existingSvg = it.querySelector("svg");
             if (existingSvg) existingSvg.remove();
-            if (isSel) it.insertAdjacentHTML("beforeend", checkSvg);
+            if (isSel) appendSvgMarkup(it, checkSvg);
           });
           closeAll();
           await onSelect(val);

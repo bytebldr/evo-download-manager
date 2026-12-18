@@ -1,17 +1,21 @@
 {
   "version": "0.2.0",
-  "generated_at": "2026-12-18T12:38:04.383Z",
+  "generated_at": "2026-12-18T13:04:17.751Z",
   "files": {
-    "manifest.json": "sha256:b2ac8b8aab6a4ef9ec4b9bd48551f9796287e86e4371180ee203166f9200a8f7",
-    "background.js": "sha256:e3be13238217df6a07405e7e7996d200c0798c316fb9399c61e7ebeb83ad632b",
-    "content.js": "sha256:68157f371c304a28bab7e156b10c504ab975df3cb4d25483225a75e1460319a6",
+    "manifest.json": "sha256:df340a1fb7798522c1b636617560bba70442c8e1cbdb29d2f13e6cfa00d69895",
+    "background.js": "sha256:26313a67e6e738f74046769687cbf49c4027c3edb8756250bdf531fad194f6c7",
+    "content.js": "sha256:9bfd63f9184e879f40c69edbca52f8f7ec2ab59a02064e6a0d7caa90a86f9001",
     "social-buttons.js": "sha256:2c0e27f2c188badeedec8ecd2ebe56bca03a12dc6db9ba23b232d42dae184d3c",
     "popup.html": "sha256:7514d1fc47bafda8ae4d7425593d5e46ba832da92ae518fa5664c0aa27f56af0",
     "popup.css": "sha256:098298ef1ee47e5a4b0c016898ee56df45000c1f20d1708a8f1b6877d05a8fb1",
-    "popup.js": "sha256:bb8cb3f15557af3060aa2fbbdb29219b41b3f48da67295c9665d003d83b76257",
+    "popup.js": "sha256:13c935bef5ceb230a9c5ec016c63694030168e533f71e692f612cfb73b28dc32",
     "options.html": "sha256:3c367809a41d51baaece79f88a5020600d57f8355b3b5973629a47a83c960120",
     "options.js": "sha256:734217fb3bc47ea1829da2010f1b445f6ef854ef9fc48f1fa25a17638d8ca7ea",
     "yt-main.js": "sha256:89062dae26b40f6164a7aafb9c328d80c6b5d264f3dd348ce28589d7b4a51772",
-    "logo.png": "sha256:a1ef0493c77c51d93b59cae7dabcfdcf596375769de518770583f0dc59efb2e6"
+    "logo.png": "sha256:a1ef0493c77c51d93b59cae7dabcfdcf596375769de518770583f0dc59efb2e6",
+    "icons/icon-16.png": "sha256:88351e053688c1cd347d06d50034206eaf28ba7db2eb87445880de1f8fdb1a7d",
+    "icons/icon-32.png": "sha256:84e10be3ea335ac8391b12f4fb2662b3f25941e39f9e1f37a078a49f834b6d3c",
+    "icons/icon-48.png": "sha256:287a755b9d4bdc0a163d7970b3ba3befefc954f3332f9147de7c24052298e17e",
+    "icons/icon-128.png": "sha256:2e4ff10ba947ec72fa257009376dcd0f31109c0058a0893d1c55155c46db48e9"
   }
 }
