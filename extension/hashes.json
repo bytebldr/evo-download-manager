@@ -1,6 +1,6 @@
 {
   "version": "0.2.0",
-  "generated_at": "2026-12-17T08:17:45.445Z",
+  "generated_at": "2026-12-18T12:38:04.383Z",
   "files": {
     "manifest.json": "sha256:b2ac8b8aab6a4ef9ec4b9bd48551f9796287e86e4371180ee203166f9200a8f7",
     "background.js": "sha256:e3be13238217df6a07405e7e7996d200c0798c316fb9399c61e7ebeb83ad632b",
@@ -12,6 +12,6 @@
     "options.html": "sha256:3c367809a41d51baaece79f88a5020600d57f8355b3b5973629a47a83c960120",
     "options.js": "sha256:734217fb3bc47ea1829da2010f1b445f6ef854ef9fc48f1fa25a17638d8ca7ea",
     "yt-main.js": "sha256:89062dae26b40f6164a7aafb9c328d80c6b5d264f3dd348ce28589d7b4a51772",
-    "logo.png": "sha256:96a0c2bd1531a265bccf9b552886ffc167679806e0cb7e21fa82932964e9e8fa"
+    "logo.png": "sha256:a1ef0493c77c51d93b59cae7dabcfdcf596375769de518770583f0dc59efb2e6"
   }
 }
