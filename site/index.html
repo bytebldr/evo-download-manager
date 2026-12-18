@@ -1,17 +1,17 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Evo Download Manager (EDM) — Fast, Open-Source Windows Download Accelerator</title>
-  <meta name="description" content="Evo Download Manager (EDM) is a fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive 1–64 stream acceleration, BitTorrent, media downloads, and browser integration." />
+  <meta name="description" content="Evo Download Manager (EDM) is a fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive 1–64 stream HTTP 206 acceleration, BitTorrent, media downloads, and browser integration." />
   <meta name="keywords" content="Evo Download Manager, EDM, Windows download manager, open source download accelerator, IDM alternative, FDM alternative, BitTorrent, Rust, Tauri" />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/" />
 
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Evo Download Manager (EDM) — Open-Source Windows Download Accelerator" />
-  <meta property="og:description" content="Fast, lightweight, low-memory, privacy-focused open-source download manager for Windows. Adaptive multi-connection acceleration, BitTorrent, media capture, and browser extensions." />
+  <meta property="og:description" content="Fast, lightweight, low-memory, privacy-focused open-source download manager for Windows. Adaptive 1–64 stream acceleration, BitTorrent, media capture, and browser extensions." />
   <meta property="og:url" content="https://bytebldr.github.io/evo-download-manager/" />
   <meta property="og:site_name" content="Evo Download Manager" />
   <meta property="og:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
@@ -32,7 +32,7 @@
     "softwareVersion": "0.2.1",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://bytebldr.github.io/evo-download-manager/",
-    "downloadUrl": "https://github.com/bytebldr/evo-download-manager/releases/latest",
+    "downloadUrl": "https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe",
     "codeRepository": "https://github.com/bytebldr/evo-download-manager",
     "author": {
       "@type": "Person",
@@ -44,126 +44,2362 @@
       "price": "0",
       "priceCurrency": "USD"
     },
-    "description": "Fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive multi-connection acceleration, integrated BitTorrent, media downloads, and browser integration."
+    "description": "Fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive 1-64 stream HTTP 206 acceleration, integrated BitTorrent, media downloads, and browser integration."
   }
   </script>
 
+  <!-- Google Fonts: Bricolage Grotesque, Instrument Serif, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Lenis Smooth Scroll -->
+  <script src="https://unpkg.com/lenis@1.1.18/dist/lenis.min.js"></script>
+
   <style>
     :root {
-      color-scheme: dark;
-      --bg: #0b0d12;
-      --surface: #131722;
-      --border: #232a3b;
-      --text: #eef2ff;
-      --muted: #9aa6c1;
-      --accent: #38bdf8;
-      --accent-2: #818cf8;
+      --bg-canvas: #F3F1EB;
+      --bg-surface: #ECE9E0;
+      --border-hairline: #D6D2C7;
+      --ink-primary: #0E0E11;
+      --ink-muted: #5E5D58;
+
+      --edm-bg: #09090D;
+      --edm-surface: #0E0E14;
+      --edm-surface-2: #14141C;
+      --edm-border: #22222E;
+      --edm-violet: #8B5CF6;
+      --edm-violet-bright: #9D74FF;
+      --edm-emerald: #10B981;
+      --edm-cyan: #38BDF8;
+      --edm-amber: #D97706;
     }
-    * { box-sizing: border-box; }
+
+    /* Smooth Darkroom Mode Transition for Stage 04 */
+    body.darkroom-active {
+      --bg-canvas: #07070A;
+      --bg-surface: #0E0E14;
+      --border-hairline: #1C1C24;
+      --ink-primary: #F3F1EB;
+      --ink-muted: #8E8D99;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html.lenis, html.lenis body {
+      height: auto;
+    }
+
+    .lenis.lenis-smooth {
+      scroll-behavior: auto !important;
+    }
+
+    .lenis.lenis-smooth [data-lenis-prevent] {
+      overscroll-behavior: contain;
+    }
+
+    .lenis.lenis-stopped {
+      overflow: hidden;
+    }
+
+    html {
+      background-color: var(--bg-canvas);
+    }
+
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.6;
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: 'Bricolage Grotesque', -apple-system, sans-serif;
+      transition: background-color 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+                  color 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 960px; margin: 0 auto; padding: 48px 20px 64px; }
-    header { text-align: center; margin-bottom: 40px; }
-    h1 { font-size: clamp(2rem, 4vw, 2.8rem); margin: 0 0 12px; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 1.1rem; max-width: 700px; margin: 0 auto 24px; }
-    .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-    .btn {
-      display: inline-block;
-      padding: 12px 20px;
-      border-radius: 10px;
-      font-weight: 600;
-      text-decoration: none;
-      border: 1px solid var(--border);
-      color: var(--text);
-      background: var(--surface);
+
+    .font-display {
+      font-family: 'Bricolage Grotesque', sans-serif;
+      letter-spacing: -0.04em;
     }
-    .btn.primary {
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #060913;
-      border-color: transparent;
+
+    .font-serif-editorial {
+      font-family: 'Instrument Serif', Georgia, serif;
+      letter-spacing: -0.01em;
     }
-    .hero-img {
-      width: 100%;
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hairline-b {
+      border-bottom: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-t {
+      border-top: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-r {
+      border-right: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-l {
+      border-left: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-all {
+      border: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+
+    .text-ink { color: var(--ink-primary); transition: color 0.65s ease; }
+    .text-muted { color: var(--ink-muted); transition: color 0.65s ease; }
+    .bg-canvas { background-color: var(--bg-canvas); transition: background-color 0.65s ease; }
+    .bg-surface { background-color: var(--bg-surface); transition: background-color 0.65s ease; }
+
+    /* Authentic EDM App Elevation & Surfaces */
+    .edm-window {
+      background: #0A0A0F;
+      border: 1px solid #232330;
       border-radius: 14px;
-      border: 1px solid var(--border);
-      margin-top: 28px;
-      display: block;
+      color: #F4F4F6;
+      box-shadow:
+        0 32px 70px -16px rgba(0, 0, 0, 0.42),
+        0 12px 24px -8px rgba(0, 0, 0, 0.32),
+        0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      font-family: 'Bricolage Grotesque', sans-serif;
     }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px;
-      margin: 36px 0;
+
+    body.darkroom-active .edm-window {
+      box-shadow:
+        0 36px 90px -16px rgba(0, 0, 0, 0.9),
+        0 0 0 1px rgba(139, 92, 246, 0.22),
+        0 0 60px -20px rgba(139, 92, 246, 0.18);
     }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px 20px;
-    }
-    .card h2 { font-size: 1.05rem; margin: 0 0 8px; }
-    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-    footer {
-      border-top: 1px solid var(--border);
-      padding-top: 20px;
-      margin-top: 40px;
+
+    /* Scrollytelling Stage Transitions */
+    .stage-panel {
+      position: absolute;
+      inset: 0;
       display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      color: var(--muted);
-      font-size: 0.9rem;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(0, 28px, 0) scale(0.96);
+      transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
     }
-    footer a { color: var(--accent); text-decoration: none; }
+
+    .stage-panel.is-active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+
+    .stage-panel.is-past {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(0, -24px, 0) scale(0.97);
+    }
+
+    /* Flytray Shimmer Pulse (Screenshot 3 faithful detail) */
+    @keyframes flytrayShimmer {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(360%); }
+    }
+
+    .flytray-shimmer {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 32%;
+      background: linear-gradient(90deg, transparent, rgba(157, 116, 255, 0.85), rgba(255, 255, 255, 0.75), rgba(157, 116, 255, 0.6), transparent);
+      animation: flytrayShimmer 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
+    }
+
+    .pulse-dot {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+
+    /* Custom Range Slider for Simulator */
+    input[type="range"].swiss-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 2px;
+      background: var(--border-hairline);
+      outline: none;
+    }
+
+    input[type="range"].swiss-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--ink-primary);
+      border: 2px solid var(--bg-canvas);
+      cursor: pointer;
+      box-shadow: 0 0 0 1px var(--ink-primary);
+    }
+
+    /* Live Demo Flytray Toast in bottom-right of browser viewport */
+    #live-flytray-toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      width: min(390px, calc(100vw - 32px));
+      z-index: 90;
+      transform: translate3d(0, 140%, 0);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.35s ease;
+    }
+
+    #live-flytray-toast.is-open {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Reduced motion accessibility */
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .flytray-shimmer, .pulse-dot { animation: none; }
+      .stage-panel { transition: opacity 0.2s ease; transform: none !important; }
+    }
+
+    /* Mobile responsive adjustments for scrollytelling */
+    @media (max-width: 1023px) {
+      .stage-panel {
+        position: relative;
+        inset: auto;
+        opacity: 1;
+        pointer-events: auto;
+        transform: none !important;
+        display: none;
+      }
+      .stage-panel.is-active {
+        display: flex;
+      }
+    }
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <header>
-      <h1>Evo Download Manager (EDM)</h1>
-      <p class="sub">
-        A fast, lightweight, low-memory, privacy-focused open-source download manager for Windows.
-        Adaptive 1–64 stream acceleration, integrated BitTorrent, media capture, and browser extensions.
-      </p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/bytebldr/evo-download-manager/releases/latest">Download for Windows (v0.2.1)</a>
-        <a class="btn" href="https://github.com/bytebldr/evo-download-manager">View Source on GitHub</a>
+
+  <!-- ===================================================================== -->
+  <!-- 0. PERSISTENT SCROLL-LINKED TELEMETRY BAR (TOP EDGE)                  -->
+  <!-- ===================================================================== -->
+  <header class="fixed top-0 left-0 right-0 z-50 h-12 bg-canvas/90 backdrop-blur-md hairline-b">
+    <div class="max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+      <!-- Left: Brand & Version -->
+      <a href="#top" class="flex items-center gap-2.5 shrink-0 group">
+        <!-- Authentic EDM Isometric Tray + Downward Arrow SVG -->
+        <svg width="22" height="22" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="edmGradTop" x1="6" y1="3" x2="26" y2="22" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#38BDF8"/>
+              <stop offset="55%" stop-color="#6366F1"/>
+              <stop offset="100%" stop-color="#8B5CF6"/>
+            </linearGradient>
+            <linearGradient id="edmGradBase" x1="4" y1="16" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1E293B"/>
+              <stop offset="100%" stop-color="#0F172A"/>
+            </linearGradient>
+          </defs>
+          <!-- Isometric Tray Base -->
+          <path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="url(#edmGradBase)" stroke="#334155" stroke-width="1.2"/>
+          <!-- Layered Blue-to-Violet Sheet -->
+          <path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="url(#edmGradTop)"/>
+          <path d="M6 15L16 20.5L26 15" stroke="#8B5CF6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Crisp White Downward Arrow -->
+          <path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="font-mono-tech text-[11px] sm:text-xs font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="hidden sm:inline-block font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30">v0.2.1</span>
+      </a>
+
+      <!-- Center: Live Scroll-Linked Byte-Offset & Segmented Violet Progress Bar -->
+      <div class="hidden md:flex flex-col items-center justify-center flex-1 max-w-md px-4">
+        <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
+          <span id="nav-byte-offset">0x00000000</span>
+          <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
+        </div>
+        <div id="nav-segments" class="w-full h-[3px] grid grid-cols-8 gap-1">
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="0"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="1"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="2"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="3"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="4"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="5"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="6"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="7"></div></div>
+        </div>
       </div>
-      <img class="hero-img" src="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" alt="Evo Download Manager interface preview" loading="lazy" />
-    </header>
 
-    <section class="grid" aria-label="Key Features">
-      <article class="card">
-        <h2>Adaptive 1–64 Stream Acceleration</h2>
-        <p>Linearly scales parallel HTTP/1.1 byte-range connections with dynamic work stealing, stall recovery, and crash-safe SQLite WAL checkpointing.</p>
-      </article>
-      <article class="card">
-        <h2>Ultra-Low Memory Footprint</h2>
-        <p>Uses ~10–15 MB during background downloads, ~1–3 MB when idle, exits cleanly when no tasks remain, and wakes on demand via Native Messaging Host.</p>
-      </article>
-      <article class="card">
-        <h2>Privacy-First &amp; Open Source</h2>
-        <p>100% local execution with zero telemetry, Windows DPAPI encrypted cookie storage, and GPL-3.0 open-source transparency.</p>
-      </article>
-      <article class="card">
-        <h2>BitTorrent, Media &amp; Browser Extensions</h2>
-        <p>Integrated BitTorrent/Magnet support, HLS/DASH &amp; media downloads, plus companion extensions for Chrome, Edge, Brave, and Firefox.</p>
-      </article>
-    </section>
+      <!-- Right: Quick Stage Links + Inverted Get EDM CTA -->
+      <div class="flex items-center gap-4 sm:gap-5 shrink-0">
+        <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
+          <a href="#top" data-lenis-link class="hover:text-ink transition-colors">Overview</a>
+          <a href="#pipeline" data-lenis-link class="hover:text-ink transition-colors">Interface</a>
+          <a href="#simulator" data-lenis-link class="hover:text-ink transition-colors">Workbench</a>
+          <a href="#manifest" data-lenis-link class="hover:text-ink transition-colors">Specs</a>
+        </nav>
+        <button type="button" data-trigger-flytray class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity cursor-pointer">
+          Get EDM
+        </button>
+      </div>
+    </div>
+  </header>
 
-    <footer>
-      <span>GPL-3.0 Open Source &bull; Built by <a href="https://github.com/bytebldr">bytebldr</a></span>
-      <span>
-        <a href="https://github.com/bytebldr/evo-download-manager/releases">Releases</a> &bull;
-        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md">Privacy Policy</a> &bull;
-        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/LICENSE">License</a>
-      </span>
-    </footer>
-  </main>
+  <!-- ===================================================================== -->
+  <!-- 1. EDITORIAL HERO SECTION                                             -->
+  <!-- ===================================================================== -->
+  <section id="top" class="pt-12 min-h-[94vh] flex flex-col justify-between hairline-b relative">
+    <div class="max-w-[1440px] w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12">
+      <!-- Left/Center Asymmetrical Editorial Column -->
+      <div class="lg:col-span-8 px-6 sm:px-10 lg:px-14 py-14 sm:py-20 lg:py-24 flex flex-col justify-center lg:hairline-r">
+        <div class="inline-flex items-center gap-2 font-mono-tech text-[11px] tracking-[0.12em] uppercase text-muted mb-7 shrink-0">
+          <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
+          <span>UP TO 64 PARALLEL HTTP 206 STREAMS · WINDOWS &amp; BROWSER BRIDGE</span>
+        </div>
+
+        <h1 class="font-display text-5xl sm:text-6xl lg:text-[5rem] font-bold leading-[1.05] text-ink max-w-4xl shrink-0">
+          Downloads, engineered down to the
+          <span class="font-serif-editorial italic font-normal text-[#8B5CF6] tracking-normal">byte range.</span>
+        </h1>
+
+        <p class="mt-8 text-base sm:text-lg text-muted max-w-xl leading-relaxed font-normal shrink-0">
+          Adaptive parallel scaling up to <strong class="text-ink font-semibold">64 simultaneous streams</strong> when supported by the host server, real-time WebSocket browser capture, crash-safe WAL checkpointing, and zero-clutter desktop telemetry.
+        </p>
+
+        <div class="mt-10 flex flex-wrap items-center gap-3.5 shrink-0">
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-6 py-3.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
+            <span>Download EDM v0.2.1</span>
+            <span class="opacity-60">Windows x64</span>
+          </a>
+          <a href="https://github.com/bytebldr/evo-download-manager" class="px-6 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors">
+            GitHub Source
+          </a>
+          <button type="button" data-trigger-flytray class="px-5 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors cursor-pointer">
+            Demo Flytray
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Visual Anchor: Interactive Swiss Adaptive Stream Chronometer -->
+      <div class="lg:col-span-4 px-6 sm:px-8 py-10 lg:py-14 flex flex-col justify-between bg-surface/40">
+        <div>
+          <div class="flex items-center justify-between font-mono-tech text-[10px] uppercase tracking-wider text-muted pb-3 hairline-b">
+            <span>FIG 00 — ADAPTIVE STREAM DIAL</span>
+            <span id="hero-dial-mode-badge" class="text-[#10B981] font-semibold">● 64-STREAM MODE</span>
+          </div>
+          <p class="mt-3 font-mono-tech text-[11px] text-muted leading-relaxed">
+            Switch concurrency presets below or scroll to accelerate parallel HTTP 206 byte ingestion in real time.
+          </p>
+        </div>
+
+        <!-- Obsidian Hardware-Style Telemetry Chronometer -->
+        <div class="my-6 rounded-xl overflow-hidden bg-[#0A0A0F] border border-[#22222E] p-4 shadow-xl">
+          <!-- Instrument Header & Concurrency Switcher -->
+          <div class="flex items-center justify-between gap-2 pb-3 border-b border-[#1A1A24]">
+            <span class="font-mono-tech text-[10px] text-[#8E8D99] tracking-wider">HTTP/2 · RANGE 206</span>
+            <div class="flex items-center gap-1 p-0.5 rounded-md bg-[#12121A] border border-[#222230]">
+              <button type="button" data-hero-streams="1" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded text-[#8E8D99] hover:text-white transition-colors cursor-pointer">1×</button>
+              <button type="button" data-hero-streams="16" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded text-[#8E8D99] hover:text-white transition-colors cursor-pointer">16×</button>
+              <button type="button" data-hero-streams="64" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded bg-[#8B5CF6] text-white font-semibold transition-colors cursor-pointer">64×</button>
+            </div>
+          </div>
+
+          <!-- Polar Chronometer Canvas with Crisp Overlaid Digital Readout -->
+          <div class="relative my-2 flex items-center justify-center">
+            <canvas id="hero-dial-canvas" class="w-full h-[230px] block cursor-crosshair"></canvas>
+            <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+              <div class="font-mono-tech text-[9px] uppercase tracking-[0.16em] text-[#71717A] mb-0.5">THROUGHPUT</div>
+              <div id="hero-velocity-readout" class="font-display tabular-nums text-3xl sm:text-[2.15rem] font-bold text-white leading-none tracking-tight">248.4</div>
+              <div class="font-mono-tech text-[10px] text-[#9D74FF] font-semibold mt-1">MB/s</div>
+              <div id="hero-workers-readout" class="mt-2 px-2 py-0.5 rounded-full bg-[#10B981]/10 border border-[#10B981]/30 font-mono-tech text-[9px] text-[#10B981]">
+                64 ACTIVE WORKERS
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Live Byte-Range Telemetry Footer -->
+          <div class="pt-3 border-t border-[#1A1A24] flex items-center justify-between font-mono-tech text-[10px]">
+            <span class="text-[#71717A]">OFFSET <span id="hero-dial-offset" class="text-[#D4D4D8]">0x4A20F800</span></span>
+            <span class="text-[#10B981]">WAL SYNCED</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-3 hairline-t font-mono-tech text-[10px]">
+          <div>
+            <div class="text-muted">TARGET ARTIFACT</div>
+            <div class="text-ink font-medium mt-0.5 truncate">ubuntu-26.04.1-live-server</div>
+          </div>
+          <div class="text-right">
+            <div class="text-muted">ALLOCATION</div>
+            <div class="text-ink font-medium mt-0.5">NTFS SPARSE · 2.7 GB</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Metadata Strip -->
+    <div class="hairline-t">
+      <div class="max-w-[1440px] mx-auto px-6 sm:px-10 py-3.5 grid grid-cols-2 md:grid-cols-4 gap-3 font-mono-tech text-[10px] sm:text-[11px] tracking-wider uppercase text-muted">
+        <div class="flex items-center gap-2"><span class="text-[#8B5CF6]">■</span> UP TO 64 PARALLEL STREAMS</div>
+        <div class="flex items-center gap-2"><span class="text-[#10B981]">■</span> WAL CHECKPOINTING</div>
+        <div class="flex items-center gap-2"><span class="text-[#38BDF8]">■</span> NTFS SPARSE ALLOCATION</div>
+        <div class="flex items-center gap-2"><span class="text-[#D97706]">■</span> WS EXTENSION BRIDGE</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 2. THE CENTERPIECE: 5-STAGE SCROLL-DRIVEN INTERACTIVE SHOWCASE        -->
+  <!-- ===================================================================== -->
+  <section id="pipeline" class="relative hairline-b">
+    <!-- Sticky 5-Stage Stepper / Scrubber Header -->
+    <div class="sticky top-12 z-40 bg-canvas/95 backdrop-blur-md hairline-b">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-8 py-2.5 flex items-center justify-between gap-3 overflow-x-auto">
+        <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted shrink-0 hidden xl:block">
+          CONTINUOUS TRANSFER STORY · UBUNTU-26.04.1.ISO (2.7 GB)
+        </div>
+        <div class="flex items-center gap-1.5 sm:gap-2 mx-auto xl:mx-0">
+          <button type="button" data-jump-stage="0" class="stage-step-btn font-mono-tech text-[11px] px-2.5 py-1 rounded transition-colors cursor-pointer whitespace-nowrap">01 Extension</button>
+          <span class="text-muted text-[10px]">·</span>
+          <button type="button" data-jump-stage="1" class="stage-step-btn font-mono-tech text-[11px] px-2.5 py-1 rounded transition-colors cursor-pointer whitespace-nowrap">02 Add Popup</button>
+          <span class="text-muted text-[10px]">·</span>
+          <button type="button" data-jump-stage="2" class="stage-step-btn font-mono-tech text-[11px] px-2.5 py-1 rounded transition-colors cursor-pointer whitespace-nowrap">03 Main App</button>
+          <span class="text-muted text-[10px]">·</span>
+          <button type="button" data-jump-stage="3" class="stage-step-btn font-mono-tech text-[11px] px-2.5 py-1 rounded transition-colors cursor-pointer whitespace-nowrap">04 Telemetry</button>
+          <span class="text-muted text-[10px]">·</span>
+          <button type="button" data-jump-stage="4" class="stage-step-btn font-mono-tech text-[11px] px-2.5 py-1 rounded transition-colors cursor-pointer whitespace-nowrap">05 Flytray</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main 2-Column Scrollytelling Container -->
+    <div class="max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-12 relative">
+      <!-- LEFT: Editorial Narrative Column (5 Scroll Triggers) -->
+      <div class="lg:col-span-4 px-6 sm:px-10 lg:hairline-r">
+        <!-- Trigger 01 -->
+        <article class="stage-trigger py-14 lg:min-h-[92vh] flex flex-col justify-center" data-stage="0">
+          <div class="font-mono-tech text-[11px] text-[#8B5CF6] tracking-widest uppercase mb-3">STAGE 01 / BROWSER COMPANION</div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
+            Zero-latency <span class="font-serif-editorial italic font-normal">WebSocket</span> interception.
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            The lightweight browser companion sits quietly in your toolbar, syncing active queues, media probes, and link handoffs over <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">ws://127.0.0.1:14370</code>.
+          </p>
+          <div class="mt-6 font-mono-tech text-[11px] text-muted space-y-1.5 hairline-t pt-4">
+            <div>→ Try clicking <span class="text-ink font-medium">Tasks / Media / Settings</span> tabs</div>
+            <div>→ Toggle the purple <span class="text-ink font-medium">Pause</span> control live</div>
+          </div>
+        </article>
+
+        <!-- Trigger 02 -->
+        <article class="stage-trigger py-14 lg:min-h-[92vh] flex flex-col justify-center hairline-t" data-stage="1">
+          <div class="font-mono-tech text-[11px] text-[#8B5CF6] tracking-widest uppercase mb-3">STAGE 02 / INGESTION &amp; PROBE</div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
+            Inspect headers before a <span class="font-serif-editorial italic font-normal">single byte</span> lands.
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            Paste any URL or drop a <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">.torrent</code> file. EDM probes <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">Accept-Ranges</code>, auto-categorizes archives, and selects adaptive stream scaling automatically.
+          </p>
+          <div class="mt-6 font-mono-tech text-[11px] text-muted space-y-1.5 hairline-t pt-4">
+            <div>→ Click <span class="text-ink font-medium">Probe</span> to inspect live HTTP 200 headers</div>
+            <div>→ Change <span class="text-ink font-medium">Stream Scaling</span> or click <span class="text-ink font-medium">Download</span></div>
+          </div>
+        </article>
+
+        <!-- Trigger 03 -->
+        <article class="stage-trigger py-14 lg:min-h-[92vh] flex flex-col justify-center hairline-t" data-stage="2">
+          <div class="font-mono-tech text-[11px] text-[#8B5CF6] tracking-widest uppercase mb-3">STAGE 03 / DESKTOP COMMAND</div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
+            High-density queue control, <span class="font-serif-editorial italic font-normal">zero chrome bloat.</span>
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            Every active transfer displays exact byte progress, ETA, instantaneous throughput, and active thread count—with one-click bandwidth throttling and scheduling built into the status bar.
+          </p>
+          <div class="mt-6 font-mono-tech text-[11px] text-muted space-y-1.5 hairline-t pt-4">
+            <div>→ Click <span class="text-ink font-medium">∞ Unlimited</span> in the footer to cycle caps</div>
+            <div>→ Click the <span class="text-ink font-medium">Layers</span> icon to inspect deep telemetry</div>
+          </div>
+        </article>
+
+        <!-- Trigger 04 (Darkroom Mode!) -->
+        <article class="stage-trigger py-14 lg:min-h-[105vh] flex flex-col justify-center hairline-t" data-stage="3">
+          <div class="font-mono-tech text-[11px] text-[#9D74FF] tracking-widest uppercase mb-3">STAGE 04 / DEEP ENGINE TELEMETRY</div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
+            Laboratory-grade <span class="font-serif-editorial italic font-normal text-[#9D74FF]">worker visibility.</span>
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            Watch all parallel HTTP 206 byte ranges fill concurrently with crash-safe checkpointing, real-time 60fps throughput splines, NTFS sparse allocation, and per-worker telemetry.
+          </p>
+          <div class="mt-6 font-mono-tech text-[11px] text-muted space-y-1.5 hairline-t pt-4">
+            <div>→ Live 60fps bezier throughput spline</div>
+            <div>→ Click <span class="text-ink font-medium">Pause</span> to freeze workers &amp; chart</div>
+          </div>
+        </article>
+
+        <!-- Trigger 05 -->
+        <article class="stage-trigger py-14 lg:min-h-[92vh] flex flex-col justify-center hairline-t" data-stage="4">
+          <div class="font-mono-tech text-[11px] text-[#8B5CF6] tracking-widest uppercase mb-3">STAGE 05 / DESKTOP CORNER FLYTRAY</div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
+            Quietly present, <span class="font-serif-editorial italic font-normal">one click away.</span>
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            Minimize the main window and keep working. The corner Flytray glides up on demand with live transfer velocity, shimmer progress feedback, and instant pause controls.
+          </p>
+          <div class="mt-6 font-mono-tech text-[11px] text-muted space-y-1.5 hairline-t pt-4">
+            <div>→ Scroll to watch progress complete to 100%</div>
+            <div>→ Click <span class="text-ink font-medium">Open EDM</span> or test the live demo toast</div>
+          </div>
+        </article>
+      </div>
+
+      <!-- RIGHT: Sticky Interactive Viewport (All 5 Pixel-Faithful EDM UIs) -->
+      <div class="lg:col-span-8 px-4 sm:px-8 pb-16 lg:pb-0">
+        <div class="lg:sticky lg:top-[104px] lg:h-[calc(100vh-124px)] flex items-center justify-center relative">
+
+          <!-- =============================================================== -->
+          <!-- STAGE 01: BROWSER COMPANION EXTENSION (Matches Screenshot 2)    -->
+          <!-- =============================================================== -->
+          <div class="stage-panel is-active" data-panel="0">
+            <div class="w-full max-w-[390px]">
+              <!-- Minimal Browser Extension Anchor Bar -->
+              <div class="flex items-center justify-between px-3 py-2 mb-2 rounded-lg bg-[#16161E] border border-[#262634] font-mono-tech text-[10px] text-[#8E8D99]">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[#3F3F46]"></span>
+                  <span class="w-2 h-2 rounded-full bg-[#3F3F46]"></span>
+                  <span class="ml-1 text-[#A1A1AA]">releases.ubuntu.com/26.04.1/</span>
+                </div>
+                <div class="px-1.5 py-0.5 rounded bg-[#8B5CF6]/20 text-[#9D74FF] border border-[#8B5CF6]/40">EDM</div>
+              </div>
+
+              <!-- Extension Popup Window -->
+              <div class="edm-window p-4">
+                <!-- Header -->
+                <div class="flex items-center justify-between pb-3 border-b border-[#1C1C26]">
+                  <div class="flex items-center gap-2">
+                    <svg width="20" height="20" viewBox="0 0 32 32" fill="none"><path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/><path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/><path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span class="font-bold text-sm tracking-tight text-white">EDM</span>
+                    <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded-full bg-[#8B5CF6]/20 text-[#A78BFA] border border-[#8B5CF6]/35">v0.2.0</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-jump-stage="2" class="text-[11px] font-medium px-2.5 py-1 rounded-md bg-[#16161F] hover:bg-[#1E1E2B] border border-[#282836] text-[#E4E4E7] transition-colors cursor-pointer">Open EDM</button>
+                    <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-[#10B981]/10 border border-[#10B981]/30 text-[#10B981]">
+                      <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>Connected
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Segmented Navigation Tabs -->
+                <div class="mt-3 p-1 rounded-lg bg-[#0E0E15] border border-[#1D1D28] grid grid-cols-3 gap-1 text-xs">
+                  <button type="button" data-ext-tab="tasks" class="ext-tab-btn py-1.5 rounded-md bg-[#1D1D28] text-white font-medium flex items-center justify-center gap-1.5 cursor-pointer">
+                    Tasks <span class="text-[10px] px-1.5 rounded-full bg-[#8B5CF6]/30 text-[#C4B5FD]">1</span>
+                  </button>
+                  <button type="button" data-ext-tab="media" class="ext-tab-btn py-1.5 rounded-md text-[#8E8D99] hover:text-white font-medium cursor-pointer">Media</button>
+                  <button type="button" data-ext-tab="settings" class="ext-tab-btn py-1.5 rounded-md text-[#8E8D99] hover:text-white font-medium cursor-pointer">Settings</button>
+                </div>
+
+                <!-- TAB 1: TASKS -->
+                <div id="ext-pane-tasks" class="mt-3">
+                  <!-- Filter Chips + Add -->
+                  <div class="flex items-center justify-between gap-1.5">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <button type="button" data-ext-filter="all" class="ext-filter-btn text-[11px] px-2.5 py-1 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/60 text-[#C4B5FD] cursor-pointer">All (1)</button>
+                      <button type="button" data-ext-filter="active" class="ext-filter-btn text-[11px] px-2.5 py-1 rounded-full bg-[#14141C] border border-[#242432] text-[#A1A1AA] hover:text-white cursor-pointer">Active (1)</button>
+                      <button type="button" data-ext-filter="done" class="ext-filter-btn text-[11px] px-2.5 py-1 rounded-full bg-[#14141C] border border-[#242432] text-[#A1A1AA] hover:text-white cursor-pointer">Done (0)</button>
+                      <button type="button" data-ext-filter="failed" class="ext-filter-btn text-[11px] px-2.5 py-1 rounded-full bg-[#14141C] border border-[#242432] text-[#A1A1AA] hover:text-white cursor-pointer">Failed</button>
+                    </div>
+                    <button type="button" data-jump-stage="1" title="Add Download" class="w-7 h-7 rounded-lg bg-[#16161F] border border-[#282836] text-[#A78BFA] hover:bg-[#8B5CF6]/20 flex items-center justify-center text-sm cursor-pointer">+</button>
+                  </div>
+
+                  <!-- Search Input -->
+                  <div class="mt-2.5">
+                    <input type="text" placeholder="Search files or links..." class="w-full px-3 py-2 rounded-lg bg-[#0E0E14] border border-[#1E1E2A] text-xs text-white placeholder-[#6B6B78] focus:outline-none focus:border-[#8B5CF6]/60" />
+                  </div>
+
+                  <!-- Telemetry Strip -->
+                  <div class="mt-3 flex items-center justify-between font-mono-tech text-[11px] pb-2.5 border-b border-[#1A1A24]">
+                    <span class="text-[#8E8D99]">Active: <span class="text-[#A78BFA] font-semibold">1</span> · Completed: <span class="text-white">0</span></span>
+                    <span id="ext-total-speed" class="text-[#10B981] font-semibold">26.4 MB/s Total</span>
+                  </div>
+
+                  <!-- Active Task Row -->
+                  <div id="ext-task-row" class="mt-3 p-2.5 rounded-xl bg-[#0E0E15] border border-[#1C1C26] flex items-center gap-3">
+                    <!-- Amber Archive Icon -->
+                    <div class="w-10 h-10 rounded-lg bg-[#D97706]/10 border border-[#D97706]/40 flex items-center justify-center shrink-0 text-[#D97706]">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+                    </div>
+
+                    <!-- File Info + Progress -->
+                    <div class="flex-1 min-w-0">
+                      <div class="text-xs font-semibold text-white truncate">ubuntu-26.04.1-live-server-amd64.iso</div>
+                      <div class="mt-1.5 w-full h-1.5 rounded-full bg-[#1C1C28] overflow-hidden">
+                        <div id="ext-progress-bar" class="h-full bg-[#8B5CF6] rounded-full transition-all duration-150" style="width: 12%"></div>
+                      </div>
+                      <div id="ext-meta-text" class="mt-1.5 font-mono-tech text-[10px] text-[#8E8D99] truncate">
+                        157.3 MB / 2.7 GB (6%) • <span class="text-[#9D74FF]">26.4 MB/s</span> • 1m 40s
+                      </div>
+                    </div>
+
+                    <!-- Pause + Action Pill -->
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" id="ext-pause-btn" class="w-8 h-8 rounded-full bg-[#8B5CF6]/20 hover:bg-[#8B5CF6]/35 border border-[#8B5CF6]/40 text-[#C4B5FD] flex items-center justify-center cursor-pointer" title="Pause / Resume">
+                        <span id="ext-pause-icon" class="font-mono-tech text-[10px] font-bold">||</span>
+                      </button>
+                      <div class="hidden sm:flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-[#14141D] border border-[#242432] text-[#8E8D99] text-[10px]">
+                        <span class="text-rose-400">×</span>
+                        <span>⧉</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 2: MEDIA (Interactive) -->
+                <div id="ext-pane-media" class="mt-3 hidden">
+                  <div class="p-3 rounded-lg bg-[#0E0E15] border border-[#1E1E2A] font-mono-tech text-[11px] space-y-2.5">
+                    <div class="flex items-center justify-between text-[#8E8D99]">
+                      <span>PROBED STREAMS ON PAGE</span>
+                      <span class="text-[#10B981]">2 DETECTED</span>
+                    </div>
+                    <div class="p-2 rounded bg-[#14141E] border border-[#242434] flex items-center justify-between">
+                      <div>
+                        <div class="text-white font-medium">master_1080p60.m3u8</div>
+                        <div class="text-[10px] text-[#8E8D99]">HLS · 8.4 Mbps · AAC 192k</div>
+                      </div>
+                      <button type="button" data-jump-stage="1" class="px-2 py-1 rounded bg-[#8B5CF6]/20 text-[#C4B5FD] text-[10px] cursor-pointer">Grab</button>
+                    </div>
+                    <div class="p-2 rounded bg-[#14141E] border border-[#242434] flex items-center justify-between">
+                      <div>
+                        <div class="text-white font-medium">release_notes_4k.webm</div>
+                        <div class="text-[10px] text-[#8E8D99]">VP9 · 412 MB · Byte-Range</div>
+                      </div>
+                      <button type="button" data-jump-stage="1" class="px-2 py-1 rounded bg-[#8B5CF6]/20 text-[#C4B5FD] text-[10px] cursor-pointer">Grab</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 3: SETTINGS (Interactive) -->
+                <div id="ext-pane-settings" class="mt-3 hidden">
+                  <div class="p-3 rounded-lg bg-[#0E0E15] border border-[#1E1E2A] font-mono-tech text-[11px] space-y-3">
+                    <div>
+                      <div class="text-[10px] text-[#8E8D99] mb-1">LOCAL WEBSOCKET BRIDGE</div>
+                      <div class="px-2.5 py-1.5 rounded bg-[#0A0A0F] border border-[#222230] text-[#10B981]">ws://127.0.0.1:14370</div>
+                    </div>
+                    <label class="flex items-center justify-between cursor-pointer">
+                      <span class="text-[#D4D4D8]">Auto-capture large archives (&gt;10 MB)</span>
+                      <input type="checkbox" checked class="accent-[#8B5CF6]" />
+                    </label>
+                    <label class="flex items-center justify-between cursor-pointer">
+                      <span class="text-[#D4D4D8]">Intercept .torrent magnet links</span>
+                      <input type="checkbox" checked class="accent-[#8B5CF6]" />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- STAGE 02: ADD DOWNLOAD MODAL (Matches Screenshot 1)             -->
+          <!-- =============================================================== -->
+          <div class="stage-panel" data-panel="1">
+            <div class="edm-window w-full max-w-[560px] overflow-hidden">
+              <!-- Modal Header -->
+              <div class="px-5 py-3.5 border-b border-[#1D1D28] flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <svg width="18" height="18" viewBox="0 0 32 32" fill="none"><path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/><path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/><path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="text-sm font-semibold text-white">Add Download</span>
+                </div>
+                <span class="text-[#6E6E7C] text-base">×</span>
+              </div>
+
+              <!-- Modal Body -->
+              <div class="p-5 space-y-4 text-xs">
+                <!-- Source URL -->
+                <div>
+                  <div class="flex items-center justify-between mb-1.5">
+                    <label class="text-[#A1A1AA] font-medium">Source URL</label>
+                    <button type="button" id="modal-torrent-btn" class="text-[#A1A1AA] hover:text-white flex items-center gap-1 font-mono-tech text-[11px] cursor-pointer">
+                      <span>📄</span> .torrent File
+                    </button>
+                  </div>
+                  <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <input type="text" readonly value="https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-white font-mono-tech text-[11px] truncate" />
+                    <button type="button" id="modal-probe-btn" class="px-3.5 py-2 rounded-lg bg-[#16161F] hover:bg-[#1F1F2D] border border-[#2A2A38] text-[#E4E4E7] font-medium cursor-pointer shrink-0">Probe</button>
+                    <button type="button" id="modal-probe-media-btn" class="px-3.5 py-2 rounded-lg bg-[#16161F] hover:bg-[#8B5CF6]/15 border border-[#2A2A38] text-[#A78BFA] font-medium flex items-center gap-1.5 cursor-pointer shrink-0">
+                      <span>🎞</span> Probe Media
+                    </button>
+                  </div>
+                  <!-- Live Probe Feedback Banner -->
+                  <div id="modal-probe-result" class="mt-2 hidden px-3 py-1.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 font-mono-tech text-[10px] text-[#10B981]">
+                    HTTP 200 OK · 2.7 GB (2,899,102,924 B) · Accept-Ranges: bytes
+                  </div>
+                </div>
+
+                <!-- File Name -->
+                <div>
+                  <label class="block text-[#A1A1AA] font-medium mb-1.5">File Name</label>
+                  <input type="text" readonly value="ubuntu-26.04.1-live-server-amd64.iso" class="w-full px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-white font-semibold text-xs" />
+                </div>
+
+                <!-- 2-Column Dropdowns -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[#A1A1AA] font-medium mb-1.5">Category</label>
+                    <select class="w-full px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-white text-xs focus:outline-none focus:border-[#8B5CF6]">
+                      <option>Auto-Detect from Extension</option>
+                      <option>Archives (.iso, .zip)</option>
+                      <option>Media (.mp4, .mkv)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[#A1A1AA] font-medium mb-1.5">Stream Scaling</label>
+                    <select id="modal-stream-select" class="w-full px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-white text-xs focus:outline-none focus:border-[#8B5CF6]">
+                      <option>Auto (Adaptive — up to 64 streams)</option>
+                      <option>8 Streams (Balanced)</option>
+                      <option>16 Streams (High Throughput)</option>
+                      <option>32 Streams (Fiber / CDN)</option>
+                      <option>64 Streams (Max Parallel)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Schedule / Queue -->
+                <div>
+                  <label class="block text-[#A1A1AA] font-medium mb-1.5">Schedule / Queue</label>
+                  <select class="w-full px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-white text-xs focus:outline-none">
+                    <option>Immediate (Download now)</option>
+                    <option>Queue — Off-Peak (02:00 AM)</option>
+                  </select>
+                </div>
+
+                <!-- Destination Directory -->
+                <div>
+                  <label class="block text-[#A1A1AA] font-medium mb-1.5">Destination Directory</label>
+                  <div class="flex items-center gap-2">
+                    <input type="text" readonly value="C:\Users\Dev\Downloads\Archives" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#07070A] border border-[#22222E] text-[#D4D4D8] font-mono-tech text-[11px]" />
+                    <button type="button" class="px-3.5 py-2 rounded-lg bg-[#16161F] border border-[#2A2A38] text-[#D4D4D8] flex items-center gap-1.5 cursor-pointer">
+                      <span class="text-[#8B5CF6]">📁</span> Browse
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Modal Footer -->
+              <div class="px-5 py-3.5 bg-[#0C0C12] border-t border-[#1D1D28] flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <button type="button" class="px-4 py-2 rounded-lg bg-[#181822] hover:bg-[#222230] border border-[#2A2A38] text-[#E4E4E7] text-xs font-medium cursor-pointer">Add</button>
+                  <button type="button" id="modal-download-btn" class="px-5 py-2 rounded-lg bg-white hover:bg-[#E4E4E7] text-[#09090D] text-xs font-bold transition-colors cursor-pointer">Download</button>
+                </div>
+                <button type="button" class="px-4 py-2 rounded-lg bg-[#14141C] border border-[#262634] text-[#A1A1AA] text-xs font-medium cursor-pointer">Cancel</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- STAGE 03: FULL DESKTOP APPLICATION WINDOW (Matches Screenshot 4)-->
+          <!-- =============================================================== -->
+          <div class="stage-panel" data-panel="2">
+            <div class="edm-window w-full max-w-[740px] overflow-hidden flex flex-col">
+              <!-- Top Titlebar -->
+              <div class="px-4 py-2.5 border-b border-[#1B1B26] flex items-center justify-between gap-3 bg-[#0C0C12]">
+                <div class="flex items-center gap-2 shrink-0">
+                  <svg width="18" height="18" viewBox="0 0 32 32" fill="none"><path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/><path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/><path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="font-bold text-xs tracking-wide text-white">EDM</span>
+                </div>
+
+                <!-- Centered Search + Action Buttons -->
+                <div class="flex items-center gap-2 flex-1 max-w-sm">
+                  <div class="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#14141D] border border-[#242432] text-[#71717A] text-xs">
+                    <span>⌕</span>
+                    <span>Search</span>
+                  </div>
+                  <button type="button" data-jump-stage="1" class="w-7 h-7 rounded-lg bg-[#8B5CF6]/20 border border-[#8B5CF6]/40 text-[#C4B5FD] flex items-center justify-center text-sm cursor-pointer" title="Add Download">+</button>
+                  <button type="button" class="w-7 h-7 rounded-lg bg-[#14141D] border border-[#242432] text-[#A1A1AA] flex items-center justify-center text-xs cursor-pointer" title="Scheduler">📅</button>
+                </div>
+
+                <!-- Windows Controls -->
+                <div class="hidden sm:flex items-center gap-3 text-[#71717A] text-xs font-mono-tech">
+                  <span>—</span><span>□</span><span>×</span>
+                </div>
+              </div>
+
+              <!-- Body: Left Rail + Main Table -->
+              <div class="flex min-h-[290px]">
+                <!-- Left Vertical Icon Rail -->
+                <div class="w-12 border-r border-[#1B1B26] py-3 flex flex-col items-center justify-between bg-[#0B0B10] shrink-0">
+                  <div class="flex flex-col items-center gap-2.5">
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg bg-[#8B5CF6]/20 text-[#A78BFA] flex items-center justify-center text-xs cursor-pointer" title="Downloading">↓</button>
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg text-[#71717A] hover:text-white flex items-center justify-center text-xs cursor-pointer" title="Completed">✓</button>
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg text-[#71717A] hover:text-white flex items-center justify-center text-xs cursor-pointer" title="Paused">||</button>
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg text-[#71717A] hover:text-white flex items-center justify-center text-xs cursor-pointer" title="Scheduled">🕒</button>
+                  </div>
+                  <div class="flex flex-col items-center gap-2.5">
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg text-[#71717A] hover:text-white flex items-center justify-center text-xs cursor-pointer" title="Settings">⚙</button>
+                    <button type="button" class="rail-btn w-8 h-8 rounded-lg text-[#71717A] hover:text-white flex items-center justify-center text-xs cursor-pointer" title="Info">i</button>
+                  </div>
+                </div>
+
+                <!-- Main Table Area -->
+                <div class="flex-1 p-3 sm:p-4 overflow-x-auto">
+                  <div class="min-w-[540px]">
+                    <!-- Table Header -->
+                    <div class="grid grid-cols-12 gap-2 px-3 py-2 text-[11px] font-medium text-[#71717A] border-b border-[#1A1A24]">
+                      <div class="col-span-4">File Name</div>
+                      <div class="col-span-1">Size</div>
+                      <div class="col-span-3">Progress</div>
+                      <div class="col-span-2">Speed</div>
+                      <div class="col-span-2 text-right">Actions</div>
+                    </div>
+
+                    <!-- Active Download Row -->
+                    <div class="mt-2 grid grid-cols-12 gap-2 items-center px-3 py-3 rounded-xl bg-[#0F0F16] border border-[#1E1E2B]">
+                      <div class="col-span-4 flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-lg bg-[#D97706]/10 border border-[#D97706]/40 flex items-center justify-center text-[#D97706] shrink-0 text-xs">📦</div>
+                        <div class="min-w-0">
+                          <div class="text-xs font-semibold text-white truncate">ubuntu-26.04.1-live-server-amd64...</div>
+                          <div class="text-[10px] text-[#71717A] font-mono-tech truncate">releases.ubuntu.com • ETA: 3m 40s</div>
+                        </div>
+                      </div>
+
+                      <div class="col-span-1 font-mono-tech text-[11px] text-[#D4D4D8]">2.7 GB</div>
+
+                      <div class="col-span-3">
+                        <div class="flex items-center justify-between font-mono-tech text-[10px] mb-1">
+                          <span class="text-white font-semibold flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]"></span>
+                            <span id="app-pct-text">26%</span>
+                          </span>
+                          <span id="app-bytes-text" class="text-[#8E8D99]">731.5 MB / 2.7 GB</span>
+                        </div>
+                        <div class="w-full h-1.5 rounded-full bg-[#1D1D29] overflow-hidden">
+                          <div id="app-progress-bar" class="h-full bg-[#8B5CF6] rounded-full transition-all duration-150" style="width: 26%"></div>
+                        </div>
+                      </div>
+
+                      <div class="col-span-2 font-mono-tech text-[11px] text-[#9D74FF] font-semibold">⚡ 14.6 MB/s</div>
+
+                      <div class="col-span-2 flex items-center justify-end gap-1.5">
+                        <button type="button" class="w-7 h-7 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/40 text-[#C4B5FD] text-[10px] font-mono-tech cursor-pointer">||</button>
+                        <div class="flex items-center gap-1 px-2 py-1 rounded-full bg-[#15151F] border border-[#252534] text-[#A1A1AA] text-[11px]">
+                          <button type="button" data-jump-stage="3" title="Inspect Segment Telemetry" class="hover:text-[#9D74FF] cursor-pointer">⧉</button>
+                          <span class="opacity-40">|</span>
+                          <span class="hover:text-rose-400 cursor-pointer">🗑</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Bottom Status Bar -->
+              <div class="px-4 py-2 bg-[#0B0B10] border-t border-[#1B1B26] flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px]">
+                <div class="flex items-center gap-3 text-[#A1A1AA]">
+                  <span>📅 Scheduler</span>
+                  <span class="text-[#2E2E3E]">|</span>
+                  <button type="button" id="app-speed-cap-btn" class="hover:text-white cursor-pointer text-[#E4E4E7]">∞ Unlimited ⌄</button>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="text-[#9D74FF] font-semibold">↓ 14.6 MB/s</span>
+                  <span class="text-[#71717A]">↑ 0 B/s</span>
+                  <span class="text-[#2E2E3E]">|</span>
+                  <span class="text-[#A1A1AA]">Active Threads: <span class="text-white">16</span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- STAGE 04: DEEP ENGINE TELEMETRY MODAL (Matches Screenshot 5)    -->
+          <!-- =============================================================== -->
+          <div class="stage-panel" data-panel="3">
+            <div class="edm-window w-full max-w-[680px] overflow-hidden">
+              <!-- Modal Header -->
+              <div class="px-5 py-3 border-b border-[#1E1E2A] flex items-center justify-between">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <svg width="18" height="18" viewBox="0 0 32 32" fill="none" class="shrink-0"><path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/><path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/><path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="text-xs sm:text-sm font-semibold text-white truncate">Download Status — ubuntu-26.04.1-live-server-amd64.iso</span>
+                </div>
+                <span class="text-[#6E6E7C] text-base">×</span>
+              </div>
+
+              <div class="p-4 sm:p-5 space-y-4">
+                <!-- 4-Column Top Telemetry Strip -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pb-3.5 border-b border-[#1B1B26]">
+                  <div>
+                    <div class="text-[10px] text-[#71717A] mb-1">Status</div>
+                    <div class="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <span id="tel-status-dot" class="w-2 h-2 rounded-full bg-[#8B5CF6] pulse-dot"></span>
+                      <span id="tel-status-text">Downloading</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[#71717A] mb-1">File size</div>
+                    <div class="text-xs font-semibold text-white font-mono-tech">2.7 GB</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[#71717A] mb-1">Transfer rate</div>
+                    <div id="tel-rate-top" class="text-xs font-semibold text-[#9D74FF] font-mono-tech">22.4 MB/s</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[#71717A] mb-1">Resume capable</div>
+                    <div class="text-xs font-semibold text-[#10B981] flex items-center gap-1">✓ Byte-Range</div>
+                  </div>
+                </div>
+
+                <!-- Segment Progress by Connections (8 Parallel Chunks) -->
+                <div>
+                  <div class="flex items-center justify-between text-[11px] mb-2">
+                    <span class="text-[#D4D4D8] font-medium">Segment progress by connections</span>
+                    <span id="tel-seg-summary" class="font-mono-tech text-white font-semibold">46% <span class="text-[#71717A] font-normal">(1.3 GB / 2.7 GB)</span></span>
+                  </div>
+                  <div id="tel-segment-bar" class="w-full h-2.5 rounded-full bg-[#15151F] p-0.5 grid grid-cols-8 gap-1">
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 72%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 58%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 64%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 49%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 42%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 81%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 55%"></div></div>
+                    <div class="h-full rounded-full bg-[#1D1D2B] overflow-hidden"><div class="h-full bg-[#8B5CF6] rounded-full" style="width: 63%"></div></div>
+                  </div>
+                  <div class="mt-1.5 flex items-center justify-between font-mono-tech text-[10px] text-[#71717A]">
+                    <span>0x00000000</span>
+                    <span>Crash-safe checkpointing</span>
+                    <span>2.7 GB</span>
+                  </div>
+                </div>
+
+                <!-- Live 60fps Throughput Bezier Chart -->
+                <div class="p-3 rounded-xl bg-[#07070B] border border-[#1B1B26]">
+                  <canvas id="telemetry-chart-canvas" class="w-full h-[126px] block"></canvas>
+                  <div class="mt-2.5 pt-2.5 border-t border-[#181822] flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px]">
+                    <div class="flex items-center gap-3">
+                      <span class="flex items-center gap-1.5">
+                        <span class="px-1 py-0.5 rounded bg-[#8B5CF6]/25 text-[#C4B5FD] text-[9px]">↓</span>
+                        <span class="text-[#A1A1AA]">Download</span>
+                        <span id="tel-dl-speed" class="text-[#10B981] font-semibold">22.4 MB/s</span>
+                        <span class="text-[#71717A] text-[10px] hidden sm:inline">(32.4 MB/s Peak)</span>
+                      </span>
+                      <span class="flex items-center gap-1.5">
+                        <span class="px-1 py-0.5 rounded bg-[#8B5CF6]/20 text-[#C4B5FD] text-[9px]">↑</span>
+                        <span class="text-[#71717A]">0 B/s</span>
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-3 text-[10px]">
+                      <span class="text-[#71717A]">Elapsed: <span id="tel-elapsed" class="text-white">38s</span></span>
+                      <span class="text-[#71717A]">Time left: <span id="tel-remaining" class="text-[#38BDF8] font-semibold">50s</span></span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Worker Thread Telemetry Table -->
+                <div>
+                  <div class="flex items-center justify-between text-[11px] mb-1.5">
+                    <span class="text-[#D4D4D8] font-medium">Worker thread telemetry</span>
+                    <span class="font-mono-tech text-[10px] text-[#71717A]">4 active streams</span>
+                  </div>
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left font-mono-tech text-[10px] min-w-[460px]">
+                      <thead class="text-[#71717A] border-b border-[#1B1B26]">
+                        <tr>
+                          <th class="py-1.5 font-medium">Connection</th>
+                          <th class="py-1.5 font-medium">Byte range</th>
+                          <th class="py-1.5 font-medium">Progress</th>
+                          <th class="py-1.5 font-medium">Throughput</th>
+                          <th class="py-1.5 font-medium">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tel-workers-body" class="divide-y divide-[#15151E] text-[#D4D4D8]">
+                        <tr>
+                          <td class="py-1.5 text-white font-semibold">Worker #1</td>
+                          <td class="py-1.5 text-[#8E8D99]">0 B – 349.0 MB</td>
+                          <td class="py-1.5">39% (135.5 MB)</td>
+                          <td class="py-1.5 text-[#9D74FF]">6.8 MB/s</td>
+                          <td class="py-1.5 text-[#8E8D99]">Receiving chunk (HTTP 206)...</td>
+                        </tr>
+                        <tr>
+                          <td class="py-1.5 text-white font-semibold">Worker #2</td>
+                          <td class="py-1.5 text-[#8E8D99]">349.0 MB – 698.0 MB</td>
+                          <td class="py-1.5">54% (188.4 MB)</td>
+                          <td class="py-1.5 text-[#9D74FF]">5.9 MB/s</td>
+                          <td class="py-1.5 text-[#8E8D99]">Receiving chunk (HTTP 206)...</td>
+                        </tr>
+                        <tr>
+                          <td class="py-1.5 text-white font-semibold">Worker #3</td>
+                          <td class="py-1.5 text-[#8E8D99]">698.0 MB – 1.05 GB</td>
+                          <td class="py-1.5">48% (167.5 MB)</td>
+                          <td class="py-1.5 text-[#9D74FF]">5.1 MB/s</td>
+                          <td class="py-1.5 text-[#8E8D99]">Receiving chunk (HTTP 206)...</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Footer -->
+              <div class="px-5 py-3 bg-[#0C0C12] border-t border-[#1D1D28] flex items-center justify-between gap-2">
+                <span class="font-mono-tech text-[10px] text-[#71717A]">NTFS sparse allocation • Mark-of-the-Web attached</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="tel-pause-btn" class="px-3.5 py-1.5 rounded-lg bg-[#181822] hover:bg-[#242434] border border-[#2A2A38] text-white text-xs font-medium cursor-pointer">Pause</button>
+                  <button type="button" data-jump-stage="2" class="px-3.5 py-1.5 rounded-lg bg-[#14141C] border border-[#262634] text-[#A1A1AA] text-xs font-medium cursor-pointer">Close</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- STAGE 05: DESKTOP CORNER FLYTRAY (Matches Screenshot 3)         -->
+          <!-- =============================================================== -->
+          <div class="stage-panel" data-panel="4">
+            <div class="w-full max-w-[540px] rounded-2xl hairline-all bg-surface/60 p-6 sm:p-8 flex flex-col justify-end min-h-[340px] relative overflow-hidden">
+              <div class="absolute top-4 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
+                DESKTOP CORNER · TRAY FLYOUT
+              </div>
+
+              <!-- Flytray Card Gliding Out From Bottom-Right -->
+              <div class="edm-window w-full max-w-[390px] ml-auto overflow-hidden">
+                <!-- Header -->
+                <div class="px-4 py-3 border-b border-[#1C1C26] flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <svg width="16" height="16" viewBox="0 0 32 32" fill="none"><path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/><path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/><path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span class="text-xs font-bold text-white">EDM <span class="text-[#71717A] font-normal">(1)</span></span>
+                  </div>
+                  <span class="text-[#6E6E7C] text-sm">×</span>
+                </div>
+
+                <!-- Content -->
+                <div class="p-4">
+                  <div class="flex items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="w-2 h-2 rounded-full bg-[#8B5CF6] shrink-0"></span>
+                      <span class="text-xs font-semibold text-white truncate">ubuntu-26.04.1-live-server-amd64.iso</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-[#15151F] border border-[#252534] text-[10px] text-[#A78BFA] font-mono-tech shrink-0">
+                      <span>||</span>
+                      <span class="text-[#71717A]">×</span>
+                    </div>
+                  </div>
+
+                  <!-- Progress Bar with Shimmer Pulse -->
+                  <div class="relative w-full h-2 rounded-full bg-[#1A1A26] overflow-hidden">
+                    <div id="stage5-flytray-bar" class="h-full bg-[#8B5CF6] rounded-full transition-all duration-150" style="width: 78%"></div>
+                    <div class="flytray-shimmer"></div>
+                  </div>
+
+                  <!-- Meta Row -->
+                  <div class="mt-2.5 flex items-center justify-between font-mono-tech text-[11px]">
+                    <span id="stage5-flytray-meta" class="text-[#8E8D99]">2.11 GB / 2.7 GB • 18.4 MB/s • 32s</span>
+                    <span id="stage5-flytray-pct" class="text-white font-semibold">78%</span>
+                  </div>
+                </div>
+
+                <!-- Footer -->
+                <div class="px-4 py-2.5 bg-[#0C0C12] border-t border-[#1C1C26] flex items-center justify-between">
+                  <div class="flex items-center gap-3 font-mono-tech text-[11px]">
+                    <span class="text-[#9D74FF] font-semibold">↓ 18.4 MB/s</span>
+                    <span class="text-[#71717A]">↑ 0 B/s</span>
+                  </div>
+                  <button type="button" data-jump-stage="2" class="px-3 py-1 rounded-lg bg-[#161620] hover:bg-[#222230] border border-[#282838] text-white text-[11px] font-medium cursor-pointer">
+                    ↗ Open EDM
+                  </button>
+                </div>
+              </div>
+
+              <!-- Stylized Windows Taskbar Strip -->
+              <div class="mt-4 pt-3 hairline-t flex items-center justify-end gap-4 font-mono-tech text-[10px] text-muted">
+                <span>ENG</span>
+                <span>10:24 PM</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 3. INTERACTIVE MULTI-STREAM BYTE-RANGE SIMULATOR (UP TO 64 STREAMS)   -->
+  <!-- ===================================================================== -->
+  <section id="simulator" class="py-20 sm:py-28 hairline-b">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10">
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-10 hairline-b">
+        <div>
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-3">
+            INTERACTIVE WORKBENCH · UP TO 64 PARALLEL HTTP 206 STREAMS
+          </div>
+          <h2 class="font-display text-4xl sm:text-5xl font-bold text-ink leading-tight">
+            Byte-Range <span class="font-serif-editorial italic font-normal">Concurrency</span> Workbench.
+          </h2>
+        </div>
+        <p class="text-sm sm:text-base text-muted max-w-md">
+          Scale up to 64 parallel HTTP 206 workers, test server concurrency caps, and trigger a simulated network drop to watch WAL checkpointing preserve every byte.
+        </p>
+      </div>
+
+      <!-- Controls Bar -->
+      <div class="py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end hairline-b">
+        <!-- Slider + Presets -->
+        <div class="lg:col-span-5">
+          <div class="flex items-center justify-between font-mono-tech text-xs mb-2">
+            <span class="text-muted">REQUESTED PARALLEL STREAMS</span>
+            <span id="sim-threads-label" class="text-ink font-semibold">16 Streams</span>
+          </div>
+          <input id="sim-threads-slider" type="range" min="1" max="64" value="16" class="swiss-slider" />
+          <div class="mt-3 flex flex-wrap items-center gap-1.5">
+            <button type="button" data-sim-preset="1" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">1</button>
+            <button type="button" data-sim-preset="4" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">4</button>
+            <button type="button" data-sim-preset="8" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">8</button>
+            <button type="button" data-sim-preset="16" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded bg-[#8B5CF6] text-white font-semibold cursor-pointer">16</button>
+            <button type="button" data-sim-preset="32" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">32</button>
+            <button type="button" data-sim-preset="64" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">64</button>
+          </div>
+        </div>
+
+        <!-- Server Policy Selector -->
+        <div class="lg:col-span-3">
+          <label for="sim-server-policy" class="block font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-2">SERVER CONCURRENCY POLICY</label>
+          <select id="sim-server-policy" class="w-full px-3 py-2.5 rounded-md hairline-all bg-surface text-ink font-mono-tech text-xs focus:outline-none focus:border-[#8B5CF6]">
+            <option value="64">CDN / Full Range (Up to 64)</option>
+            <option value="16">Standard Mirror (Cap 16)</option>
+            <option value="4">Rate-Limited Host (Cap 4)</option>
+          </select>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="lg:col-span-4 flex flex-wrap items-center lg:justify-end gap-2.5">
+          <button type="button" id="sim-start-btn" class="px-4 py-2.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium cursor-pointer hover:opacity-90">
+            Start Simulation
+          </button>
+          <button type="button" id="sim-drop-btn" class="px-4 py-2.5 rounded-md border border-rose-500/60 text-rose-500 font-mono-tech text-xs font-medium cursor-pointer hover:bg-rose-500/10">
+            ⚡ Network Drop
+          </button>
+          <button type="button" id="sim-reset-btn" class="px-3.5 py-2.5 rounded-md hairline-all text-muted hover:text-ink font-mono-tech text-xs font-medium cursor-pointer">
+            Reset
+          </button>
+        </div>
+      </div>
+
+      <!-- Server Cap Notice Badge (Shown dynamically when requested > serverMax) -->
+      <div id="sim-cap-notice" class="hidden mt-4 px-4 py-2.5 rounded-md bg-[#D97706]/10 border border-[#D97706]/40 font-mono-tech text-[11px] text-[#D97706] flex items-center justify-between gap-3">
+        <span id="sim-cap-notice-text">Host server capped concurrency — EDM automatically negotiated active workers.</span>
+        <span class="uppercase tracking-wider text-[10px] font-semibold">ADAPTIVE NEGOTIATION</span>
+      </div>
+
+      <!-- Side-by-Side Race Cards -->
+      <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Lane 1: Standard Browser (1 Stream) -->
+        <div class="lg:col-span-5 p-6 rounded-xl hairline-all bg-surface/50 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between font-mono-tech text-xs mb-1">
+              <span class="font-semibold text-ink">STANDARD BROWSER (1 STREAM)</span>
+              <span id="sim-browser-status" class="text-muted">IDLE</span>
+            </div>
+            <div class="font-mono-tech text-[10px] text-muted mb-4">ubuntu-26.04.1-live-server-amd64.iso · 2,700.0 MB</div>
+
+            <div class="w-full h-3.5 rounded-full bg-[var(--border-hairline)] overflow-hidden">
+              <div id="sim-browser-bar" class="h-full bg-[#5E5D58] rounded-full" style="width: 0%"></div>
+            </div>
+            <div class="mt-3 flex items-center justify-between font-mono-tech text-xs text-muted">
+              <span id="sim-browser-bytes">0.0 MB / 2,700.0 MB (0.0%)</span>
+              <span id="sim-browser-speed" class="font-semibold">0.0 MB/s</span>
+            </div>
+          </div>
+
+          <div class="mt-6 pt-3 hairline-t space-y-1.5 font-mono-tech text-[11px]">
+            <div class="flex items-center justify-between text-muted">
+              <span>Elapsed</span>
+              <span id="sim-browser-elapsed" class="text-ink">0.0s</span>
+            </div>
+            <div id="sim-browser-log" class="text-muted">
+              Ready. Single TCP connection without WAL checkpointing.
+            </div>
+          </div>
+        </div>
+
+        <!-- Lane 2: EDM Adaptive Engine (Up to 64 Streams) -->
+        <div class="lg:col-span-7 p-6 rounded-xl bg-[#0A0A0F] border border-[#242432] text-white flex flex-col justify-between">
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-xs mb-1">
+              <span class="font-semibold text-white">EDM ENGINE (<span id="sim-edm-stream-count">16</span> ACTIVE STREAMS)</span>
+              <span id="sim-edm-status" class="text-[#10B981]">READY</span>
+            </div>
+            <div class="flex items-center justify-between font-mono-tech text-[10px] text-[#71717A] mb-3">
+              <span>Hover any segment cell to inspect worker byte range</span>
+              <span id="sim-hover-inspector" class="text-[#C4B5FD]">Worker #01 · 0x00000000 – 0x0A8C0000 · 0.0%</span>
+            </div>
+
+            <!-- Adaptive 1-to-64 Segment Matrix -->
+            <div id="sim-segment-map" class="w-full rounded-lg bg-[#14141F] border border-[#222232] p-1.5 grid gap-1">
+              <!-- Populated dynamically by JS -->
+            </div>
+
+            <div class="mt-2.5 flex items-center justify-between font-mono-tech text-[11px] text-[#8E8D99]">
+              <span id="sim-edm-bytes" class="text-white font-semibold">0.0 MB / 2,700.0 MB (0.0%)</span>
+              <span id="sim-edm-speed" class="text-[#9D74FF] font-semibold">0.0 MB/s</span>
+            </div>
+          </div>
+
+          <!-- Live Telemetry Strip -->
+          <div class="mt-5 pt-4 border-t border-[#1D1D28] grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tech text-[10px]">
+            <div>
+              <div class="text-[#71717A]">ACTIVE WORKERS</div>
+              <div id="sim-stat-workers" class="text-white font-semibold mt-0.5">0 / 16</div>
+            </div>
+            <div>
+              <div class="text-[#71717A]">SPEEDUP VS BROWSER</div>
+              <div id="sim-stat-speedup" class="text-[#10B981] font-semibold mt-0.5">1.0x</div>
+            </div>
+            <div>
+              <div class="text-[#71717A]">ELAPSED TIME</div>
+              <div id="sim-stat-elapsed" class="text-white font-semibold mt-0.5">0.0s</div>
+            </div>
+            <div>
+              <div class="text-[#71717A]">CHECKPOINT</div>
+              <div id="sim-stat-wal" class="text-[#9D74FF] font-semibold mt-0.5">WAL Armed</div>
+            </div>
+          </div>
+
+          <div id="sim-edm-log" class="mt-3 pt-2.5 border-t border-[#161620] font-mono-tech text-[11px] text-[#10B981]">
+            Standby. Crash-safe WAL checkpointing armed across all byte ranges.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 4. TECHNICAL SPECIFICATIONS & DOWNLOAD MANIFEST                       -->
+  <!-- ===================================================================== -->
+  <section id="manifest" class="py-20 sm:py-28 hairline-b">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 pb-12 hairline-b">
+        <div class="lg:col-span-5">
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-3">
+            SYSTEM ARCHITECTURE · v0.2.1 MANIFEST
+          </div>
+          <h2 class="font-display text-4xl sm:text-5xl font-bold text-ink leading-tight">
+            Engineered for <span class="font-serif-editorial italic font-normal">predictable</span> saturation.
+          </h2>
+          <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+            Zero telemetry bloat, native OS file allocation, and deterministic recovery under unstable connections.
+          </p>
+        </div>
+
+        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#8B5CF6] mb-1.5">01 · CONCURRENCY</div>
+            <div class="font-display text-lg font-bold text-ink">1–64 Adaptive HTTP 206 Streams</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">
+              Probes <code class="font-mono-tech">Accept-Ranges</code> and dynamically scales parallel workers up to 64 streams with automatic host cap negotiation and work-stealing.
+            </p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#10B981] mb-1.5">02 · DURABILITY</div>
+            <div class="font-display text-lg font-bold text-ink">WAL Crash-Safe Checkpointing</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">
+              Every completed byte range commits to a write-ahead log so Wi-Fi handoffs, sleep cycles, and process restarts resume with zero wasted bandwidth.
+            </p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#38BDF8] mb-1.5">03 · STORAGE I/O</div>
+            <div class="font-display text-lg font-bold text-ink">NTFS Sparse Allocation + MotW</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">
+              Pre-allocates exact file extents without zero-fill disk stalls while preserving Windows Mark-of-the-Web security metadata.
+            </p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#D97706] mb-1.5">04 · BROWSER BRIDGE</div>
+            <div class="font-display text-lg font-bold text-ink">Local WebSocket Companion</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">
+              Sub-millisecond capture over <code class="font-mono-tech">ws://127.0.0.1:14370</code> with HLS/DASH media probing and one-click Flytray monitoring.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Download CTA Strip -->
+      <div class="pt-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div class="font-mono-tech text-xs space-y-1">
+          <div class="text-ink font-semibold">EVO DOWNLOAD MANAGER · RELEASE v0.2.1</div>
+          <div class="text-muted">Windows 10/11 x64 · Chromium &amp; Firefox Bridge · SHA-256 Verified · GPL-3.0</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-6 py-3 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium hover:opacity-90 transition-opacity">
+            Download EDM v0.2.1 (Windows x64)
+          </a>
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/latest" class="px-5 py-3 rounded-md hairline-all text-ink font-mono-tech text-xs hover:bg-surface transition-colors">
+            All Releases &amp; Extensions
+          </a>
+          <button type="button" data-trigger-flytray class="px-5 py-3 rounded-md hairline-all text-ink font-mono-tech text-xs hover:bg-surface transition-colors cursor-pointer">
+            Demo Flytray
+          </button>
+          <a href="#top" data-lenis-link class="px-5 py-3 rounded-md hairline-all text-ink font-mono-tech text-xs hover:bg-surface transition-colors">
+            Back to Top ↑
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Minimal Industrial Footer -->
+  <footer class="py-8">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
+      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
+      <div class="flex items-center gap-4 flex-wrap">
+        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-ink transition-colors">Releases</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
+        <span>·</span>
+        <span>v0.2.1</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- 5. LIVE INTERACTIVE FLYTRAY DEMO TOAST (BOTTOM-RIGHT VIEWPORT)        -->
+  <!-- ===================================================================== -->
+  <div id="live-flytray-toast" role="status" aria-live="polite">
+    <div class="edm-window overflow-hidden">
+      <!-- Header -->
+      <div class="px-4 py-2.5 border-b border-[#1C1C26] flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <svg width="16" height="16" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M5 17.5L16 23.5L27 17.5V23.5L16 29.5L5 23.5V17.5Z" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+            <path d="M7.5 11.5L16 6.5L24.5 11.5L16 16.5L7.5 11.5Z" fill="#6366F1"/>
+            <path d="M16 7.5V17.5M16 17.5L12 13.5M16 17.5L20 13.5" stroke="#FFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="text-xs font-bold text-white">EDM <span class="text-[#71717A] font-normal">(1)</span></span>
+          <span id="toast-state-badge" class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/20 text-[#C4B5FD] border border-[#8B5CF6]/35">HTTP 206 · 8 Streams</span>
+        </div>
+        <button type="button" id="toast-close-btn" class="text-[#71717A] hover:text-white text-base leading-none px-1 cursor-pointer" aria-label="Close Flytray">&times;</button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4">
+        <div class="flex items-center justify-between gap-2 mb-2.5">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-[#8B5CF6] pulse-dot shrink-0"></span>
+            <span class="text-xs font-semibold text-white truncate">EDM_0.2.1_x64-setup.exe</span>
+          </div>
+          <button type="button" id="toast-pause-btn" class="px-2.5 py-1 rounded-full bg-[#15151F] hover:bg-[#222232] border border-[#252534] text-[10px] text-[#C4B5FD] font-mono-tech cursor-pointer shrink-0">||</button>
+        </div>
+
+        <div class="relative w-full h-2 rounded-full bg-[#1A1A26] overflow-hidden">
+          <div id="toast-progress-bar" class="h-full bg-[#8B5CF6] rounded-full transition-all duration-100" style="width: 0%"></div>
+          <div id="toast-shimmer" class="flytray-shimmer"></div>
+        </div>
+
+        <div class="mt-2 flex items-center justify-between font-mono-tech text-[10px]">
+          <span id="toast-meta" class="text-[#8E8D99]">0.0 MB / 18.4 MB • 24.2 MB/s</span>
+          <span id="toast-pct" class="text-white font-semibold">0%</span>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="px-4 py-2 bg-[#0C0C12] border-t border-[#1C1C26] flex items-center justify-between font-mono-tech text-[11px]">
+        <span id="toast-speed" class="text-[#9D74FF] font-semibold">↓ 24.2 MB/s</span>
+        <span class="text-[#71717A] text-[10px]">Live Flytray Demo</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT: LENIS, SCROLL ENGINE, CANVASES, 64-STREAM SIMULATOR       -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      /* -------------------------------------------------------------------
+       * 0. LENIS SMOOTH SCROLL INITIALIZATION (WITH GRACEFUL FALLBACK)
+       * ------------------------------------------------------------------- */
+      let lenis = null;
+      if (typeof window.Lenis === 'function' && !reducedMotion) {
+        lenis = new window.Lenis({
+          duration: 1.25,
+          easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+          smoothWheel: true,
+          wheelMultiplier: 0.95
+        });
+      }
+
+      function smoothScrollTo(target, offset = -60) {
+        if (lenis) {
+          lenis.scrollTo(target, { offset });
+        } else {
+          const el = typeof target === 'string' ? document.querySelector(target) : target;
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      document.querySelectorAll('[data-lenis-link]').forEach((link) => {
+        link.addEventListener('click', (e) => {
+          const href = link.getAttribute('href');
+          if (href && href.startsWith('#')) {
+            e.preventDefault();
+            smoothScrollTo(href, -48);
+          }
+        });
+      });
+
+      /* -------------------------------------------------------------------
+       * 1. SCROLL-LINKED TELEMETRY BAR & 5-STAGE SCROLLYTELLING
+       * ------------------------------------------------------------------- */
+      const navByteOffset = document.getElementById('nav-byte-offset');
+      const navBytePct = document.getElementById('nav-byte-pct');
+      const navSegments = Array.from(document.querySelectorAll('[data-nav-seg]'));
+      const stageTriggers = Array.from(document.querySelectorAll('.stage-trigger'));
+      const stagePanels = Array.from(document.querySelectorAll('.stage-panel'));
+      const stageStepBtns = Array.from(document.querySelectorAll('.stage-step-btn'));
+
+      const extBar = document.getElementById('ext-progress-bar');
+      const appBar = document.getElementById('app-progress-bar');
+      const appPctText = document.getElementById('app-pct-text');
+      const appBytesText = document.getElementById('app-bytes-text');
+      const stage5Bar = document.getElementById('stage5-flytray-bar');
+      const stage5Pct = document.getElementById('stage5-flytray-pct');
+      const stage5Meta = document.getElementById('stage5-flytray-meta');
+
+      let currentStage = 0;
+      let targetScrollRatio = 0;
+      let lerpedScrollRatio = 0;
+      let scrollVelocity = 0;
+      let lastScrollY = window.scrollY;
+
+      function setActiveStage(index) {
+        currentStage = index;
+
+        // Darkroom mode exclusively on Stage 04 (index 3)
+        if (index === 3) {
+          document.body.classList.add('darkroom-active');
+        } else {
+          document.body.classList.remove('darkroom-active');
+        }
+
+        stagePanels.forEach((panel, i) => {
+          panel.classList.remove('is-active', 'is-past');
+          if (i === index) panel.classList.add('is-active');
+          else if (i < index) panel.classList.add('is-past');
+        });
+
+        stageStepBtns.forEach((btn, i) => {
+          if (i === index) {
+            btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.remove('text-muted');
+          } else {
+            btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.add('text-muted');
+          }
+        });
+      }
+
+      // Clickable stage jump links
+      document.querySelectorAll('[data-jump-stage]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const idx = parseInt(el.getAttribute('data-jump-stage'), 10);
+          setActiveStage(idx);
+          if (window.innerWidth >= 1024 && stageTriggers[idx]) {
+            smoothScrollTo(stageTriggers[idx], -110);
+          } else {
+            smoothScrollTo('#pipeline', -56);
+          }
+        });
+      });
+
+      function updateScrollState(scrollY) {
+        const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+        targetScrollRatio = docHeight > 0 ? Math.min(1, Math.max(0, scrollY / docHeight)) : 0;
+
+        const delta = Math.abs(scrollY - lastScrollY);
+        scrollVelocity = Math.min(45, scrollVelocity + delta * 0.22);
+        lastScrollY = scrollY;
+
+        // Detect active stage on desktop via viewport midpoint
+        if (window.innerWidth >= 1024) {
+          const mid = window.innerHeight * 0.48;
+          let activeIdx = currentStage;
+          stageTriggers.forEach((el, idx) => {
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= mid && rect.bottom >= mid) {
+              activeIdx = idx;
+            }
+          });
+          const pipelineRect = document.getElementById('pipeline').getBoundingClientRect();
+          if (pipelineRect.bottom < window.innerHeight * 0.35 || pipelineRect.top > window.innerHeight * 0.7) {
+            document.body.classList.remove('darkroom-active');
+          } else if (activeIdx !== currentStage) {
+            setActiveStage(activeIdx);
+          } else if (activeIdx === 3) {
+            document.body.classList.add('darkroom-active');
+          }
+        }
+      }
+
+      if (lenis) {
+        lenis.on('scroll', (e) => updateScrollState(e.animatedScroll));
+      } else {
+        window.addEventListener('scroll', () => updateScrollState(window.scrollY), { passive: true });
+      }
+      setActiveStage(0);
+
+      /* -------------------------------------------------------------------
+       * 2. HERO ADAPTIVE STREAM CHRONOMETER DIAL (INTERACTIVE 1x / 16x / 64x)
+       * ------------------------------------------------------------------- */
+      const dialCanvas = document.getElementById('hero-dial-canvas');
+      const dialCtx = dialCanvas.getContext('2d');
+      const heroVelocityReadout = document.getElementById('hero-velocity-readout');
+      const heroWorkersReadout = document.getElementById('hero-workers-readout');
+      const heroDialModeBadge = document.getElementById('hero-dial-mode-badge');
+      const heroDialOffset = document.getElementById('hero-dial-offset');
+      const heroStreamBtns = Array.from(document.querySelectorAll('.hero-stream-btn'));
+
+      let heroActiveStreams = 64;
+      let heroCurrentSpeed = 248.4;
+      let heroDialPhase = 0;
+      let heroDialHover = false;
+      let heroByteCounter = 0x4A20F800;
+
+      // 64 radial stream slots with subtle independent pulse phases
+      const dialSlots = Array.from({ length: 64 }, (_, i) => ({
+        angle: (i / 64) * Math.PI * 2 - Math.PI / 2,
+        pulse: (i * 0.17) % 1,
+        speed: 0.45 + ((i * 29) % 35) / 100
+      }));
+
+      function setHeroStreamMode(count) {
+        heroActiveStreams = count;
+        if (heroWorkersReadout) {
+          heroWorkersReadout.textContent = `${count} ${count === 1 ? 'ACTIVE WORKER' : 'ACTIVE WORKERS'}`;
+        }
+        if (heroDialModeBadge) {
+          heroDialModeBadge.textContent = `● ${count}-STREAM MODE`;
+        }
+        heroStreamBtns.forEach((btn) => {
+          const val = parseInt(btn.getAttribute('data-hero-streams'), 10);
+          if (val === count) {
+            btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.remove('text-[#8E8D99]');
+          } else {
+            btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.add('text-[#8E8D99]');
+          }
+        });
+      }
+
+      heroStreamBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setHeroStreamMode(parseInt(btn.getAttribute('data-hero-streams'), 10));
+        });
+      });
+
+      if (dialCanvas) {
+        dialCanvas.addEventListener('mouseenter', () => { heroDialHover = true; });
+        dialCanvas.addEventListener('mouseleave', () => { heroDialHover = false; });
+      }
+
+      function drawHeroDial(dt) {
+        const w = dialCanvas.clientWidth;
+        const h = dialCanvas.clientHeight;
+        if (!w || !h) return;
+
+        dialCtx.clearRect(0, 0, w, h);
+
+        const cx = w / 2;
+        const cy = h / 2;
+        const radius = Math.min(w, h) * 0.43;
+        const innerRadius = radius * 0.68;
+
+        // Calculate target velocity based on active stream preset + scroll boost + hover boost
+        const baseSpeed = heroActiveStreams === 1 ? 8.6 : (heroActiveStreams === 16 ? 114.2 : 248.4);
+        const scrollBoost = 1 + scrollVelocity * 0.014;
+        const hoverBoost = heroDialHover ? 1.12 : 1;
+        const wave = 1 + Math.sin(heroDialPhase * 1.9) * 0.035;
+        const targetSpeed = baseSpeed * scrollBoost * hoverBoost * wave;
+
+        heroCurrentSpeed += (targetSpeed - heroCurrentSpeed) * Math.min(1, dt * 6);
+        if (!reducedMotion) {
+          heroDialPhase += dt * (1 + scrollVelocity * 0.08);
+          heroByteCounter = (heroByteCounter + Math.floor(heroCurrentSpeed * dt * 1048576)) % 0xA8C00000;
+        }
+
+        if (heroVelocityReadout) heroVelocityReadout.textContent = heroCurrentSpeed.toFixed(1);
+        if (heroDialOffset) {
+          heroDialOffset.textContent = '0x' + heroByteCounter.toString(16).toUpperCase().padStart(8, '0');
+        }
+
+        // Subtle inner architectural guide rings
+        dialCtx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+        dialCtx.lineWidth = 1;
+        dialCtx.beginPath();
+        dialCtx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
+        dialCtx.stroke();
+
+        dialCtx.strokeStyle = 'rgba(139, 92, 246, 0.12)';
+        dialCtx.setLineDash([2, 4]);
+        dialCtx.beginPath();
+        dialCtx.arc(cx, cy, radius * 0.84, 0, Math.PI * 2);
+        dialCtx.stroke();
+        dialCtx.setLineDash([]);
+
+        // Saturation sweep arc (normalized against 300 MB/s scale)
+        const fillRatio = Math.min(1, heroCurrentSpeed / 300);
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + fillRatio * Math.PI * 2;
+
+        dialCtx.strokeStyle = 'rgba(139, 92, 246, 0.25)';
+        dialCtx.lineWidth = 2.5;
+        dialCtx.beginPath();
+        dialCtx.arc(cx, cy, innerRadius, startAngle, endAngle);
+        dialCtx.stroke();
+
+        // Crisp tip marker on saturation arc
+        const tipX = cx + Math.cos(endAngle) * innerRadius;
+        const tipY = cy + Math.sin(endAngle) * innerRadius;
+        dialCtx.fillStyle = '#C4B5FD';
+        dialCtx.beginPath();
+        dialCtx.arc(tipX, tipY, 3, 0, Math.PI * 2);
+        dialCtx.fill();
+
+        // 64 Outer Precision Chronometer Ticks + Inward Converging Byte Pulses
+        const stride = heroActiveStreams === 64 ? 1 : (heroActiveStreams === 16 ? 4 : 64);
+
+        for (let i = 0; i < 64; i++) {
+          const slot = dialSlots[i];
+          const isActive = (i % stride === 0) && (heroActiveStreams === 64 || (i / stride) < heroActiveStreams);
+          const cos = Math.cos(slot.angle);
+          const sin = Math.sin(slot.angle);
+
+          const isMajor = i % 8 === 0;
+          const rOuter = radius;
+          const rInner = radius - (isMajor ? 10 : 6);
+
+          if (isActive) {
+            if (!reducedMotion) {
+              slot.pulse = (slot.pulse + dt * slot.speed * (1 + scrollVelocity * 0.08)) % 1;
+            }
+            const glow = 0.45 + 0.55 * Math.sin(slot.pulse * Math.PI);
+            dialCtx.strokeStyle = i % 6 === 0
+              ? `rgba(56, 189, 248, ${glow.toFixed(2)})`
+              : `rgba(157, 116, 255, ${glow.toFixed(2)})`;
+            dialCtx.lineWidth = isMajor ? 2 : 1.5;
+          } else {
+            dialCtx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
+            dialCtx.lineWidth = 1;
+          }
+
+          dialCtx.beginPath();
+          dialCtx.moveTo(cx + cos * rInner, cy + sin * rInner);
+          dialCtx.lineTo(cx + cos * rOuter, cy + sin * rOuter);
+          dialCtx.stroke();
+
+          // Draw converging data pulse dot moving inward from tick to inner ring
+          if (isActive && (heroActiveStreams <= 16 || i % 2 === 0)) {
+            const pRadius = rInner - 2 - slot.pulse * (rInner - innerRadius - 4);
+            const px = cx + cos * pRadius;
+            const py = cy + sin * pRadius;
+            const alpha = Math.sin(slot.pulse * Math.PI) * 0.9;
+            dialCtx.fillStyle = i % 6 === 0
+              ? `rgba(56, 189, 248, ${alpha.toFixed(2)})`
+              : `rgba(196, 181, 253, ${alpha.toFixed(2)})`;
+            dialCtx.beginPath();
+            dialCtx.arc(px, py, 1.5, 0, Math.PI * 2);
+            dialCtx.fill();
+          }
+        }
+      }
+
+      function resizeCanvas(canvas) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          canvas.width = rect.width * dpr;
+          canvas.height = rect.height * dpr;
+          canvas.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+      }
+
+      /* -------------------------------------------------------------------
+       * 3. STAGE 04 LIVE 60FPS THROUGHPUT BEZIER CHART
+       * ------------------------------------------------------------------- */
+      const telCanvas = document.getElementById('telemetry-chart-canvas');
+      const telCtx = telCanvas.getContext('2d');
+      const telRateTop = document.getElementById('tel-rate-top');
+      const telDlSpeed = document.getElementById('tel-dl-speed');
+      const telPauseBtn = document.getElementById('tel-pause-btn');
+      const telStatusText = document.getElementById('tel-status-text');
+      const telStatusDot = document.getElementById('tel-status-dot');
+
+      let telPaused = false;
+      const chartPoints = Array.from({ length: 42 }, (_, i) => 16 + Math.sin(i * 0.45) * 5 + Math.cos(i * 0.9) * 3.2);
+      let chartTick = 0;
+
+      telPauseBtn.addEventListener('click', () => {
+        telPaused = !telPaused;
+        telPauseBtn.textContent = telPaused ? 'Resume' : 'Pause';
+        telStatusText.textContent = telPaused ? 'Paused' : 'Downloading';
+        telStatusDot.classList.toggle('pulse-dot', !telPaused);
+      });
+
+      function drawTelemetryChart() {
+        const w = telCanvas.clientWidth;
+        const h = telCanvas.clientHeight;
+        if (!w || !h) return;
+
+        telCtx.clearRect(0, 0, w, h);
+
+        // Dashed top gridline
+        telCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+        telCtx.setLineDash([3, 4]);
+        telCtx.beginPath();
+        telCtx.moveTo(28, 14);
+        telCtx.lineTo(w - 8, 14);
+        telCtx.stroke();
+        telCtx.setLineDash([]);
+
+        // Y-axis label
+        telCtx.fillStyle = '#71717A';
+        telCtx.font = '10px "JetBrains Mono", monospace';
+        telCtx.save();
+        telCtx.translate(10, h / 2 + 12);
+        telCtx.rotate(-Math.PI / 2);
+        telCtx.fillText('MB/s', 0, 0);
+        telCtx.restore();
+
+        // X-axis markers
+        const labels = ['3s', '11s', '19s', '27s', '35s', '43s', '51s', '59s'];
+        labels.forEach((lbl, idx) => {
+          const x = 32 + (idx / (labels.length - 1)) * (w - 46);
+          telCtx.fillText(lbl, x - 8, h - 4);
+        });
+
+        const plotH = h - 24;
+        const plotW = w - 38;
+        const startX = 28;
+
+        // Bezier spline path
+        telCtx.beginPath();
+        chartPoints.forEach((val, i) => {
+          const x = startX + (i / (chartPoints.length - 1)) * plotW;
+          const y = plotH - (val / 35) * (plotH - 16);
+          if (i === 0) telCtx.moveTo(x, y);
+          else {
+            const prevX = startX + ((i - 1) / (chartPoints.length - 1)) * plotW;
+            const prevY = plotH - (chartPoints[i - 1] / 35) * (plotH - 16);
+            const cx = (prevX + x) / 2;
+            telCtx.bezierCurveTo(cx, prevY, cx, y, x, y);
+          }
+        });
+
+        // Stroke curve
+        telCtx.strokeStyle = '#8B5CF6';
+        telCtx.lineWidth = 2;
+        telCtx.stroke();
+
+        // Area gradient fill
+        telCtx.lineTo(startX + plotW, plotH);
+        telCtx.lineTo(startX, plotH);
+        telCtx.closePath();
+        const grad = telCtx.createLinearGradient(0, 12, 0, plotH);
+        grad.addColorStop(0, 'rgba(139, 92, 246, 0.38)');
+        grad.addColorStop(1, 'rgba(139, 92, 246, 0.0)');
+        telCtx.fillStyle = grad;
+        telCtx.fill();
+      }
+
+      /* -------------------------------------------------------------------
+       * 4. MAIN ANIMATION LOOP (UNIFIED 60FPS: LENIS + CANVASES + SIM)
+       * ------------------------------------------------------------------- */
+      let lastFrameTime = performance.now();
+
+      function animate(now) {
+        const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
+        lastFrameTime = now;
+
+        if (lenis) lenis.raf(now);
+
+        // Step the 64-Stream Workbench Simulation if running
+        stepSimulation(dt);
+
+        // Lerp scroll progress
+        lerpedScrollRatio += (targetScrollRatio - lerpedScrollRatio) * (reducedMotion ? 1 : 0.12);
+        scrollVelocity *= 0.92;
+
+        // Update Top Telemetry Bar
+        const maxBytes = 2899102924; // 2.70 GB
+        const curBytes = Math.floor(lerpedScrollRatio * maxBytes);
+        navByteOffset.textContent = '0x' + curBytes.toString(16).toUpperCase().padStart(8, '0');
+        navBytePct.textContent = `${(lerpedScrollRatio * 100).toFixed(1)}% · ${(lerpedScrollRatio * 2.7).toFixed(2)} GB / 2.70 GB`;
+
+        navSegments.forEach((seg, idx) => {
+          const localFill = Math.min(1, Math.max(0, (lerpedScrollRatio * 1.15) - idx * 0.03)) * 100;
+          seg.style.width = `${localFill}%`;
+        });
+
+        // Sync Stage 01, 03, 05 progress subtly with scroll
+        const p1 = Math.round(6 + lerpedScrollRatio * 22);
+        if (extBar) extBar.style.width = `${p1}%`;
+
+        const p3 = Math.round(24 + lerpedScrollRatio * 34);
+        if (appBar) {
+          appBar.style.width = `${p3}%`;
+          appPctText.textContent = `${p3}%`;
+          appBytesText.textContent = `${((p3 / 100) * 2.7).toFixed(2)} GB / 2.7 GB`;
+        }
+
+        const p5 = Math.min(100, Math.round(52 + lerpedScrollRatio * 48));
+        if (stage5Bar) {
+          stage5Bar.style.width = `${p5}%`;
+          stage5Pct.textContent = `${p5}%`;
+          stage5Meta.textContent = `${((p5 / 100) * 2.7).toFixed(2)} GB / 2.7 GB • ${p5 === 100 ? 'Complete' : '18.4 MB/s • ' + Math.max(1, Math.round((100 - p5) * 0.9)) + 's'}`;
+        }
+
+        // Draw Hero Adaptive Stream Chronometer Dial
+        drawHeroDial(dt);
+
+        // Update Stage 04 Telemetry Chart
+        if (!telPaused && !reducedMotion) {
+          chartTick++;
+          if (chartTick % 12 === 0) {
+            const nextVal = Math.max(11, Math.min(32, 21 + Math.sin(chartTick * 0.08) * 6 + (Math.random() - 0.5) * 5));
+            chartPoints.shift();
+            chartPoints.push(nextVal);
+            const speedStr = `${nextVal.toFixed(1)} MB/s`;
+            telRateTop.textContent = speedStr;
+            telDlSpeed.textContent = speedStr;
+          }
+        }
+        drawTelemetryChart();
+
+        requestAnimationFrame(animate);
+      }
+
+      window.addEventListener('resize', () => {
+        resizeCanvas(dialCanvas);
+        resizeCanvas(telCanvas);
+      });
+
+      /* -------------------------------------------------------------------
+       * 5. INTERACTIVE UI CONTROLS INSIDE THE 5 MOCKUPS
+       * ------------------------------------------------------------------- */
+      // Stage 01: Extension Tabs
+      document.querySelectorAll('.ext-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-ext-tab');
+          document.querySelectorAll('.ext-tab-btn').forEach((b) => {
+            b.classList.remove('bg-[#1D1D28]', 'text-white');
+            b.classList.add('text-[#8E8D99]');
+          });
+          btn.classList.add('bg-[#1D1D28]', 'text-white');
+          btn.classList.remove('text-[#8E8D99]');
+
+          ['tasks', 'media', 'settings'].forEach((pane) => {
+            document.getElementById(`ext-pane-${pane}`).classList.toggle('hidden', pane !== target);
+          });
+        });
+      });
+
+      // Stage 01: Pause button
+      let extPaused = false;
+      document.getElementById('ext-pause-btn').addEventListener('click', () => {
+        extPaused = !extPaused;
+        document.getElementById('ext-pause-icon').textContent = extPaused ? '▶' : '||';
+        document.getElementById('ext-total-speed').textContent = extPaused ? '0.0 MB/s Paused' : '26.4 MB/s Total';
+      });
+
+      // Stage 02: Probe & Download buttons
+      const probeResult = document.getElementById('modal-probe-result');
+      document.getElementById('modal-probe-btn').addEventListener('click', () => {
+        probeResult.classList.remove('hidden');
+        probeResult.textContent = 'Probing headers...';
+        setTimeout(() => {
+          probeResult.textContent = 'HTTP 200 OK · 2.70 GB · HTTP 206 Supported · Up to 64 streams available';
+        }, 360);
+      });
+
+      document.getElementById('modal-download-btn').addEventListener('click', () => {
+        setActiveStage(2);
+        if (window.innerWidth >= 1024 && stageTriggers[2]) {
+          smoothScrollTo(stageTriggers[2], -110);
+        }
+      });
+
+      // Stage 03: Speed Cap Cycler
+      const speedCaps = ['∞ Unlimited ⌄', '25 MB/s Cap ⌄', '10 MB/s Cap ⌄'];
+      let capIdx = 0;
+      document.getElementById('app-speed-cap-btn').addEventListener('click', (e) => {
+        capIdx = (capIdx + 1) % speedCaps.length;
+        e.currentTarget.textContent = speedCaps[capIdx];
+      });
+
+      /* -------------------------------------------------------------------
+       * 6. 64-STREAM BYTE-RANGE CONCURRENCY WORKBENCH (DELTA-TIME ENGINE)
+       * ------------------------------------------------------------------- */
+      const TOTAL_MB = 2700;
+      const TOTAL_BYTES = 2831155200; // 2,700 MiB exact
+
+      const simSlider = document.getElementById('sim-threads-slider');
+      const simThreadsLabel = document.getElementById('sim-threads-label');
+      const simServerPolicy = document.getElementById('sim-server-policy');
+      const simCapNotice = document.getElementById('sim-cap-notice');
+      const simCapNoticeText = document.getElementById('sim-cap-notice-text');
+      const simPresetBtns = Array.from(document.querySelectorAll('.sim-preset-btn'));
+
+      const simEdmCount = document.getElementById('sim-edm-stream-count');
+      const simSegMap = document.getElementById('sim-segment-map');
+      const simHoverInspector = document.getElementById('sim-hover-inspector');
+      const simStartBtn = document.getElementById('sim-start-btn');
+      const simDropBtn = document.getElementById('sim-drop-btn');
+      const simResetBtn = document.getElementById('sim-reset-btn');
+
+      const simBrowserBar = document.getElementById('sim-browser-bar');
+      const simBrowserBytes = document.getElementById('sim-browser-bytes');
+      const simBrowserSpeed = document.getElementById('sim-browser-speed');
+      const simBrowserStatus = document.getElementById('sim-browser-status');
+      const simBrowserElapsed = document.getElementById('sim-browser-elapsed');
+      const simBrowserLog = document.getElementById('sim-browser-log');
+
+      const simEdmBytes = document.getElementById('sim-edm-bytes');
+      const simEdmSpeed = document.getElementById('sim-edm-speed');
+      const simEdmStatus = document.getElementById('sim-edm-status');
+      const simEdmLog = document.getElementById('sim-edm-log');
+
+      const simStatWorkers = document.getElementById('sim-stat-workers');
+      const simStatSpeedup = document.getElementById('sim-stat-speedup');
+      const simStatElapsed = document.getElementById('sim-stat-elapsed');
+      const simStatWal = document.getElementById('sim-stat-wal');
+
+      let requestedStreams = 16;
+      let serverMaxStreams = 64;
+      let effectiveStreams = 16;
+
+      // Simulation state
+      let simState = 'idle'; // 'idle' | 'running' | 'paused' | 'dropping' | 'done'
+      let dropTimer = 0;
+      let simElapsed = 0;
+      let browserDoneMB = 0;
+      let browserFinishedTime = null;
+      let edmFinishedTime = null;
+      let hoveredSegmentIdx = 0;
+
+      // Segment objects: { startByte, endByte, targetMB, doneMB, jitter, fillEl }
+      let segments = [];
+
+      function formatHex(bytes) {
+        return '0x' + Math.floor(bytes).toString(16).toUpperCase().padStart(8, '0');
+      }
+
+      // Realistic aggregate EDM throughput curve (MB/s) for 1..64 streams
+      function getTargetAggregateSpeed(n) {
+        if (n <= 1) return 8.5;
+        return 8.5 + (n - 1) * (258 / (63 + (n - 1) * 0.35)) * 1.32;
+      }
+
+      function updatePresetHighlights() {
+        simPresetBtns.forEach((btn) => {
+          const val = parseInt(btn.getAttribute('data-sim-preset'), 10);
+          if (val === requestedStreams) {
+            btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.remove('text-muted', 'hairline-all');
+          } else {
+            btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.add('text-muted', 'hairline-all');
+          }
+        });
+      }
+
+      function updateHoverReadout(idx) {
+        const seg = segments[idx];
+        if (!seg) return;
+        const pct = Math.min(100, (seg.doneMB / seg.targetMB) * 100);
+        const idStr = String(idx + 1).padStart(2, '0');
+        simHoverInspector.textContent = `Worker #${idStr} · ${formatHex(seg.startByte)} – ${formatHex(seg.endByte)} · ${pct.toFixed(1)}%`;
+      }
+
+      function buildSimSegments() {
+        effectiveStreams = Math.min(requestedStreams, serverMaxStreams);
+        simEdmCount.textContent = effectiveStreams;
+
+        // Show adaptive server cap notice if requested > serverMax
+        if (requestedStreams > serverMaxStreams) {
+          simCapNotice.classList.remove('hidden');
+          simCapNoticeText.textContent = `Requested ${requestedStreams} streams, but host server enforces a ${serverMaxStreams}-connection cap — EDM automatically negotiated ${effectiveStreams} active workers.`;
+        } else {
+          simCapNotice.classList.add('hidden');
+        }
+
+        // Responsive grid layout: 1-16 wide bars, 17-32 -> 8 cols, 33-64 -> 16 cols (or 8 on mobile)
+        const cols = effectiveStreams <= 16 ? effectiveStreams : (effectiveStreams <= 32 ? 8 : 16);
+        const cellHeight = effectiveStreams <= 16 ? 'h-7' : (effectiveStreams <= 32 ? 'h-4' : 'h-3');
+        simSegMap.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+        simSegMap.innerHTML = '';
+
+        segments = [];
+        const segTargetMB = TOTAL_MB / effectiveStreams;
+        const segBytes = TOTAL_BYTES / effectiveStreams;
+
+        for (let i = 0; i < effectiveStreams; i++) {
+          const track = document.createElement('div');
+          track.className = `${cellHeight} rounded-[3px] bg-[#202030] overflow-hidden cursor-crosshair relative`;
+
+          const fill = document.createElement('div');
+          fill.className = 'h-full bg-[#8B5CF6]';
+          fill.style.width = '0%';
+          track.appendChild(fill);
+
+          const idx = i;
+          track.addEventListener('mouseenter', () => {
+            hoveredSegmentIdx = idx;
+            updateHoverReadout(idx);
+          });
+
+          simSegMap.appendChild(track);
+          segments.push({
+            startByte: Math.floor(i * segBytes),
+            endByte: i === effectiveStreams - 1 ? TOTAL_BYTES : Math.floor((i + 1) * segBytes),
+            targetMB: segTargetMB,
+            doneMB: 0,
+            jitter: 0.82 + ((i * 37) % 36) / 100, // deterministic varied worker speeds
+            fillEl: fill
+          });
+        }
+
+        hoveredSegmentIdx = 0;
+        updateHoverReadout(0);
+      }
+
+      function resetSimulation() {
+        simState = 'idle';
+        dropTimer = 0;
+        simElapsed = 0;
+        browserDoneMB = 0;
+        browserFinishedTime = null;
+        edmFinishedTime = null;
+
+        buildSimSegments();
+
+        simStartBtn.textContent = 'Start Simulation';
+        simBrowserBar.style.width = '0%';
+        simBrowserBar.className = 'h-full bg-[#5E5D58] rounded-full';
+        simBrowserBytes.textContent = '0.0 MB / 2,700.0 MB (0.0%)';
+        simBrowserSpeed.textContent = '0.0 MB/s';
+        simBrowserStatus.textContent = 'IDLE';
+        simBrowserStatus.className = 'text-muted';
+        simBrowserElapsed.textContent = '0.0s';
+        simBrowserLog.textContent = 'Ready. Single TCP connection without WAL checkpointing.';
+
+        simEdmBytes.textContent = '0.0 MB / 2,700.0 MB (0.0%)';
+        simEdmSpeed.textContent = '0.0 MB/s';
+        simEdmStatus.textContent = 'READY';
+        simEdmStatus.className = 'text-[#10B981]';
+        simStatWorkers.textContent = `0 / ${effectiveStreams}`;
+        simStatSpeedup.textContent = '1.0x';
+        simStatElapsed.textContent = '0.0s';
+        simStatWal.textContent = 'WAL Armed';
+        simEdmLog.textContent = 'Standby. Crash-safe WAL checkpointing armed across all byte ranges.';
+      }
+
+      function stepSimulation(dt) {
+        if (simState !== 'running' && simState !== 'dropping') return;
+
+        simElapsed += dt;
+
+        // Handle 1.8s Network Drop Recovery Window
+        if (simState === 'dropping') {
+          dropTimer -= dt;
+          simBrowserElapsed.textContent = `${simElapsed.toFixed(1)}s`;
+          if (edmFinishedTime === null) simStatElapsed.textContent = `${simElapsed.toFixed(1)}s`;
+
+          if (dropTimer <= 0) {
+            simState = 'running';
+            // Browser loses all progress on drop!
+            if (browserFinishedTime === null) {
+              browserDoneMB = 0;
+              simBrowserBar.style.width = '0%';
+              simBrowserBar.className = 'h-full bg-[#5E5D58] rounded-full';
+              simBrowserStatus.textContent = 'RESTARTED (0%)';
+              simBrowserStatus.className = 'text-rose-500';
+              simBrowserLog.textContent = 'Connection restored — single stream restarted from 0.0 MB.';
+            }
+            // EDM resumes with 0 bytes lost!
+            if (edmFinishedTime === null) {
+              simEdmStatus.textContent = 'RESUMED (HTTP 206)';
+              simEdmStatus.className = 'text-[#10B981]';
+              simStatWal.textContent = 'HTTP 206 Resumed';
+              simEdmLog.textContent = `WAL checkpoint restored — all ${effectiveStreams} streams resumed with 0 bytes lost.`;
+            }
+          }
+          return;
+        }
+
+        // 1. Advance Standard Browser (1 Stream ~ 8.5 MB/s)
+        let curBrowserSpeed = 0;
+        if (browserFinishedTime === null) {
+          curBrowserSpeed = 8.2 + Math.sin(simElapsed * 2.3) * 0.7;
+          browserDoneMB = Math.min(TOTAL_MB, browserDoneMB + curBrowserSpeed * dt);
+          const bPct = (browserDoneMB / TOTAL_MB) * 100;
+          simBrowserBar.style.width = `${bPct}%`;
+          simBrowserBytes.textContent = `${browserDoneMB.toFixed(1)} MB / 2,700.0 MB (${bPct.toFixed(1)}%)`;
+          simBrowserElapsed.textContent = `${simElapsed.toFixed(1)}s`;
+
+          if (browserDoneMB >= TOTAL_MB) {
+            browserFinishedTime = simElapsed;
+            curBrowserSpeed = 0;
+            simBrowserSpeed.textContent = '0.0 MB/s';
+            simBrowserStatus.textContent = 'COMPLETED';
+            simBrowserStatus.className = 'text-[#10B981]';
+            simBrowserLog.textContent = `Completed single-stream transfer in ${browserFinishedTime.toFixed(1)}s.`;
+          } else {
+            simBrowserSpeed.textContent = `${curBrowserSpeed.toFixed(1)} MB/s`;
+          }
+        }
+
+        // 2. Advance EDM Adaptive Engine (1..64 Parallel Streams with Work-Stealing)
+        let curEdmSpeed = 0;
+        if (edmFinishedTime === null) {
+          const targetTotalSpeed = getTargetAggregateSpeed(effectiveStreams);
+          const unfinished = segments.filter((s) => s.doneMB < s.targetMB);
+          const activeCount = unfinished.length;
+
+          if (activeCount > 0) {
+            // Dynamic work-stealing: as faster workers finish, remaining workers absorb spare bandwidth
+            const perWorkerBase = targetTotalSpeed / activeCount;
+            let totalDoneMB = 0;
+
+            for (let i = 0; i < segments.length; i++) {
+              const seg = segments[i];
+              if (seg.doneMB < seg.targetMB) {
+                const wave = 0.92 + Math.sin(simElapsed * 3.1 + i * 0.7) * 0.14;
+                const workerSpeed = perWorkerBase * seg.jitter * wave;
+                seg.doneMB = Math.min(seg.targetMB, seg.doneMB + workerSpeed * dt);
+                curEdmSpeed += workerSpeed;
+
+                const segPct = (seg.doneMB / seg.targetMB) * 100;
+                seg.fillEl.style.width = `${segPct}%`;
+
+                if (seg.doneMB >= seg.targetMB) {
+                  seg.fillEl.style.backgroundColor = '#10B981'; // Emerald on segment completion
+                }
+              }
+              totalDoneMB += seg.doneMB;
+            }
+
+            const edmPct = Math.min(100, (totalDoneMB / TOTAL_MB) * 100);
+            simEdmBytes.textContent = `${totalDoneMB.toFixed(1)} MB / 2,700.0 MB (${edmPct.toFixed(1)}%)`;
+            simEdmSpeed.textContent = `${curEdmSpeed.toFixed(1)} MB/s`;
+            simStatWorkers.textContent = `${activeCount} / ${effectiveStreams}`;
+            simStatElapsed.textContent = `${simElapsed.toFixed(1)}s`;
+            simStatSpeedup.textContent = `${(curEdmSpeed / 8.5).toFixed(1)}x`;
+            updateHoverReadout(hoveredSegmentIdx);
+
+            // Check if all segments reached 100%
+            if (segments.every((s) => s.doneMB >= s.targetMB)) {
+              edmFinishedTime = simElapsed;
+              simEdmBytes.textContent = `2,700.0 MB / 2,700.0 MB (100.0%)`;
+              simEdmSpeed.textContent = '0.0 MB/s';
+              simEdmStatus.textContent = 'COMPLETED';
+              simEdmStatus.className = 'text-[#10B981]';
+              simStatWorkers.textContent = `0 / ${effectiveStreams}`;
+              simStatWal.textContent = 'Verified OK';
+              simEdmLog.textContent = `All ${effectiveStreams} byte ranges verified in ${edmFinishedTime.toFixed(1)}s. NTFS sparse file finalized.`;
+              updateHoverReadout(hoveredSegmentIdx);
+            }
+          }
+        }
+
+        // If both lanes finished, conclude cleanly
+        if (edmFinishedTime !== null && browserFinishedTime !== null) {
+          simState = 'done';
+          simStartBtn.textContent = 'Restart Simulation';
+        }
+      }
+
+      // Wire Controls
+      function setRequestedStreams(val) {
+        requestedStreams = Math.max(1, Math.min(64, val));
+        simSlider.value = requestedStreams;
+        simThreadsLabel.textContent = `${requestedStreams} ${requestedStreams === 1 ? 'Stream' : 'Streams'}`;
+        updatePresetHighlights();
+        if (simState === 'idle' || simState === 'done') {
+          resetSimulation();
+        }
+      }
+
+      simSlider.addEventListener('input', () => setRequestedStreams(parseInt(simSlider.value, 10)));
+      simPresetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setRequestedStreams(parseInt(btn.getAttribute('data-sim-preset'), 10)));
+      });
+
+      simServerPolicy.addEventListener('change', () => {
+        serverMaxStreams = parseInt(simServerPolicy.value, 10);
+        resetSimulation();
+      });
+
+      simStartBtn.addEventListener('click', () => {
+        if (simState === 'idle' || simState === 'done') {
+          resetSimulation();
+          simState = 'running';
+          simStartBtn.textContent = 'Pause';
+          simBrowserStatus.textContent = 'DOWNLOADING';
+          simBrowserLog.textContent = 'Single TCP stream active...';
+          simEdmStatus.textContent = 'STREAMING';
+          simStatWal.textContent = 'WAL Active';
+          simEdmLog.textContent = `HTTP 206 active across ${effectiveStreams} parallel byte ranges.`;
+        } else if (simState === 'running') {
+          simState = 'paused';
+          simStartBtn.textContent = 'Resume';
+          simBrowserStatus.textContent = 'PAUSED';
+          simEdmStatus.textContent = 'PAUSED';
+          simBrowserSpeed.textContent = '0.0 MB/s';
+          simEdmSpeed.textContent = '0.0 MB/s';
+        } else if (simState === 'paused') {
+          simState = 'running';
+          simStartBtn.textContent = 'Pause';
+          if (browserFinishedTime === null) simBrowserStatus.textContent = 'DOWNLOADING';
+          if (edmFinishedTime === null) simEdmStatus.textContent = 'STREAMING';
+        }
+      });
+
+      simDropBtn.addEventListener('click', () => {
+        if (simState === 'idle' || simState === 'done') {
+          simStartBtn.click();
+        }
+        if (simState === 'dropping') return;
+        simState = 'dropping';
+        dropTimer = 1.8;
+
+        if (browserFinishedTime === null) {
+          simBrowserStatus.textContent = 'ERR_NETWORK_CHANGED';
+          simBrowserStatus.className = 'text-rose-500 font-semibold';
+          simBrowserBar.className = 'h-full bg-rose-500 rounded-full';
+          simBrowserSpeed.textContent = '0.0 MB/s';
+          simBrowserLog.textContent = 'Connection lost — single stream failed and will restart from 0.0 MB.';
+        }
+
+        if (edmFinishedTime === null) {
+          simEdmStatus.textContent = 'CHECKPOINTING WAL';
+          simEdmStatus.className = 'text-[#D97706]';
+          simEdmSpeed.textContent = '0.0 MB/s';
+          simStatWal.textContent = 'WAL Saved';
+          simEdmLog.textContent = `Connection lost — Checkpointing ${effectiveStreams} streams to WAL... reconnecting in 1.8s.`;
+        }
+      });
+
+      simResetBtn.addEventListener('click', resetSimulation);
+
+      // Initialize Workbench
+      updatePresetHighlights();
+      resetSimulation();
+
+      /* -------------------------------------------------------------------
+       * 7. LIVE INTERACTIVE FLYTRAY DEMO TOAST (TRIGGERED BY DOWNLOAD CTAs)
+       * ------------------------------------------------------------------- */
+      const toast = document.getElementById('live-flytray-toast');
+      const toastBar = document.getElementById('toast-progress-bar');
+      const toastPct = document.getElementById('toast-pct');
+      const toastMeta = document.getElementById('toast-meta');
+      const toastSpeed = document.getElementById('toast-speed');
+      const toastState = document.getElementById('toast-state-badge');
+      const toastPauseBtn = document.getElementById('toast-pause-btn');
+      const toastCloseBtn = document.getElementById('toast-close-btn');
+      const toastShimmer = document.getElementById('toast-shimmer');
+
+      let toastTimer = null;
+      let toastProgress = 0;
+      let toastPaused = false;
+
+      function launchFlytrayDemo() {
+        if (!toast || !toastBar || !toastPct || !toastMeta || !toastSpeed || !toastState || !toastPauseBtn || !toastShimmer) return;
+        clearInterval(toastTimer);
+        toastProgress = 0;
+        toastPaused = false;
+        toastPauseBtn.textContent = '||';
+        toastShimmer.classList.remove('hidden');
+        toastState.textContent = 'HTTP 206 · 8 Streams';
+        toast.classList.add('is-open');
+
+        toastTimer = setInterval(() => {
+          if (toastPaused) return;
+          toastProgress = Math.min(100, toastProgress + 2.4);
+          const mb = ((toastProgress / 100) * 18.4).toFixed(1);
+          toastBar.style.width = `${toastProgress}%`;
+          toastPct.textContent = `${Math.round(toastProgress)}%`;
+          toastMeta.textContent = `${mb} MB / 18.4 MB • ${toastProgress >= 100 ? 'Ready to install' : '24.2 MB/s'}`;
+          toastSpeed.textContent = toastProgress >= 100 ? '✓ Verified' : '↓ 24.2 MB/s';
+
+          if (toastProgress >= 100) {
+            clearInterval(toastTimer);
+            toastShimmer.classList.add('hidden');
+            toastState.textContent = 'Completed · SHA-256 OK';
+          }
+        }, 90);
+      }
+
+      document.querySelectorAll('[data-trigger-flytray]').forEach((btn) => {
+        btn.addEventListener('click', launchFlytrayDemo);
+      });
+
+      if (toastPauseBtn) {
+        toastPauseBtn.addEventListener('click', () => {
+          toastPaused = !toastPaused;
+          toastPauseBtn.textContent = toastPaused ? '▶' : '||';
+          if (toastSpeed) toastSpeed.textContent = toastPaused ? 'Paused' : '↓ 24.2 MB/s';
+        });
+      }
+
+      if (toastCloseBtn) {
+        toastCloseBtn.addEventListener('click', () => {
+          if (toast) toast.classList.remove('is-open');
+          clearInterval(toastTimer);
+        });
+      }
+
+      /* -------------------------------------------------------------------
+       * INIT ON LOAD (SAFE EVEN IF LOAD EVENT ALREADY FIRED)
+       * ------------------------------------------------------------------- */
+      let started = false;
+      function startEngine() {
+        if (started) return;
+        started = true;
+        resizeCanvas(dialCanvas);
+        resizeCanvas(telCanvas);
+        lastFrameTime = performance.now();
+        requestAnimationFrame(animate);
+      }
+
+      if (document.readyState === 'complete') {
+        startEngine();
+      } else {
+        window.addEventListener('load', startEngine);
+      }
+    })();
+  </script>
 </body>
 </html>
