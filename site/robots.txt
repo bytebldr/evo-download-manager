@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bytebldr.github.io/evo-download-manager/sitemap.xml

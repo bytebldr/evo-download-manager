@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/bytebldr/evo-download-manager/releases/latest"><img src="https://img.shields.io/github/v/release/bytebldr/evo-download-manager?color=00f2fe&style=for-the-badge&logo=github&logoColor=white" alt="Release" /></a>
-  <a href="https://github.com/bytebldr/evo-download-manager/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bytebldr/evo-download-manager/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white" alt="CI" /></a>
+  <a href="https://github.com/bytebldr/evo-download-manager/actions/workflows/engine-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bytebldr/evo-download-manager/engine-ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white" alt="CI" /></a>
   <a href="https://github.com/bytebldr/evo-download-manager/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge" alt="License" /></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 | 11" />
   <img src="https://img.shields.io/badge/Adaptive%20Streams-Up%20to%2064-7c3aed?style=for-the-badge" alt="64 Streams" />
@@ -22,9 +22,10 @@
   <a href="#core-architecture">Architecture</a> &bull;
   <a href="#visual-showcase">Showcase</a> &bull;
   <a href="#comparison">Comparison</a> &bull;
-  <a href="#downloads-v020">Downloads</a> &bull;
+  <a href="#downloads-v021">Downloads</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
-  <a href="#security--license">Security</a>
+  <a href="#security--license">Security</a> &bull;
+  <a href="https://bytebldr.github.io/evo-download-manager/">Website</a>
 </p>
 
 </div>
