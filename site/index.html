@@ -240,6 +240,56 @@
       animation: pulseDot 1.6s ease-in-out infinite;
     }
 
+    /* Hero Logo Card Animations */
+    @keyframes edmLogoFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-7px); }
+    }
+
+    @keyframes edmGlowPulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.95); }
+      50% { opacity: 0.9; transform: scale(1.08); }
+    }
+
+    @keyframes edmRingSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes edmBeamSweep {
+      0% { transform: translateX(-100%); opacity: 0; }
+      20% { opacity: 0.75; }
+      80% { opacity: 0.75; }
+      100% { transform: translateX(220%); opacity: 0; }
+    }
+
+    .edm-logo-float {
+      animation: edmLogoFloat 4.2s ease-in-out infinite;
+    }
+
+    .edm-glow-pulse {
+      animation: edmGlowPulse 3.6s ease-in-out infinite;
+    }
+
+    .edm-ring-spin {
+      animation: edmRingSpin 18s linear infinite;
+    }
+
+    .edm-beam-sweep {
+      animation: edmBeamSweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .edm-logo-float,
+      .edm-glow-pulse,
+      .edm-ring-spin,
+      .edm-beam-sweep,
+      .pulse-dot {
+        animation: none !important;
+      }
+    }
+    }
+
     /* Custom Range Slider for Simulator */
     input[type="range"].swiss-slider {
       -webkit-appearance: none;
@@ -393,20 +443,29 @@
         <div class="rounded-xl overflow-hidden bg-[#0B0B10] border border-[#22222E] shadow-2xl">
           <div class="px-5 py-3 border-b border-[#1A1A24] flex items-center justify-between font-mono-tech text-[10px]">
             <div class="flex items-center gap-2 text-[#D4D4D8]">
-              <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
+              <span class="w-2 h-2 rounded-full bg-[#10B981] pulse-dot"></span>
               <span class="tracking-wider uppercase">EDM v0.2.1 — WINDOWS x64</span>
             </div>
             <span class="text-[#71717A] uppercase tracking-wider">GPL-3.0 · ZERO TELEMETRY</span>
           </div>
 
-          <div class="px-8 py-12 sm:py-14 flex flex-col items-center justify-center text-center bg-gradient-to-b from-[#0E0E15] to-[#0B0B10]">
-            <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-[#14141D] border border-[#272736] p-4 flex items-center justify-center shadow-lg">
-              <img src="./logo.png" alt="Evo Download Manager (EDM) Logo" class="w-full h-full object-contain">
+          <div class="relative overflow-hidden px-8 py-12 sm:py-14 flex flex-col items-center justify-center text-center bg-gradient-to-b from-[#0E0E15] to-[#0B0B10]">
+            <!-- Subtle animated byte-stream sweep -->
+            <div class="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#8B5CF6]/60 to-transparent w-1/2 edm-beam-sweep"></div>
+
+            <!-- Ambient breathing glow + orbital ring + floating logo -->
+            <div class="relative flex items-center justify-center">
+              <div class="pointer-events-none absolute w-44 h-44 rounded-full bg-radial from-[#8B5CF6]/25 via-[#38BDF8]/10 to-transparent blur-2xl edm-glow-pulse" style="background: radial-gradient(circle, rgba(139,92,246,0.28) 0%, rgba(56,189,248,0.10) 48%, transparent 72%);"></div>
+              <div class="pointer-events-none absolute w-36 h-36 sm:w-40 sm:h-40 rounded-full border border-dashed border-[#8B5CF6]/25 edm-ring-spin"></div>
+              <div class="relative w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-[#14141D]/95 border border-[#272736] p-4 flex items-center justify-center shadow-lg edm-logo-float hover:scale-105 transition-transform duration-300">
+                <img src="./logo.png" alt="Evo Download Manager (EDM) Logo" class="w-full h-full object-contain">
+              </div>
             </div>
-            <div class="mt-6 font-display text-xl sm:text-2xl font-bold text-white tracking-tight">
+
+            <div class="relative mt-7 font-display text-xl sm:text-2xl font-bold text-white tracking-tight">
               Evo Download Manager
             </div>
-            <div class="mt-1.5 font-mono-tech text-[11px] uppercase tracking-[0.14em] text-[#9D74FF]">
+            <div class="relative mt-1.5 font-mono-tech text-[11px] uppercase tracking-[0.14em] text-[#9D74FF]">
               RUST · TAURI 2 · HTTP/1.1 RANGE 206
             </div>
           </div>
