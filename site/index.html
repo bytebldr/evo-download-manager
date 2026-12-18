@@ -1925,15 +1925,14 @@
       }
 
       function getBrowserTargetSpeed() {
-        return Math.min(getUserLinkMBs(), serverPerConnCapMBs);
+        // Single TCP connection experiences RTT/window overhead (~88% saturation)
+        return Math.min(getUserLinkMBs(), serverPerConnCapMBs) * 0.88;
       }
 
       // Realistic aggregate EDM throughput (MB/s) bounded by user's link and server per-connection cap
       function getTargetAggregateSpeed(n) {
         const linkMBs = getUserLinkMBs();
-        const raw = Math.min(linkMBs, Math.max(1, n) * serverPerConnCapMBs);
-        const overhead = Math.max(0.90, 1 - Math.max(0, n - 8) * 0.0018);
-        return raw * overhead;
+        return Math.min(linkMBs, Math.max(1, n) * serverPerConnCapMBs);
       }
 
       function updateEstimateBanner() {
@@ -2111,18 +2110,23 @@
         if (edmFinishedTime === null) {
           const unfinished = segments.filter((s) => s.doneMB < s.targetMB);
           const activeCount = unfinished.length;
-          const targetTotalSpeed = getTargetAggregateSpeed(activeCount);
 
           if (activeCount > 0) {
-            // Dynamic work-stealing: as faster workers finish, remaining workers absorb spare bandwidth
-            const perWorkerBase = targetTotalSpeed / activeCount;
+            const remainingMB = unfinished.reduce((acc, s) => acc + (s.targetMB - s.doneMB), 0);
+            // Phase 2 work-stealing keeps up to effectiveStreams busy until the final <1 MB tail
+            const effectiveWorkers = remainingMB > effectiveStreams ? effectiveStreams : Math.max(activeCount, Math.min(effectiveStreams, Math.ceil(remainingMB)));
+            const targetTotalSpeed = getTargetAggregateSpeed(effectiveWorkers);
+
+            // Normalize worker weights so aggregate throughput matches targetTotalSpeed
+            const weights = unfinished.map((seg, idx) => seg.jitter * (0.94 + Math.sin(simElapsed * 3.1 + idx * 0.7) * 0.08));
+            const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+            let uIdx = 0;
             let totalDoneMB = 0;
 
             for (let i = 0; i < segments.length; i++) {
               const seg = segments[i];
               if (seg.doneMB < seg.targetMB) {
-                const wave = 0.92 + Math.sin(simElapsed * 3.1 + i * 0.7) * 0.14;
-                const workerSpeed = perWorkerBase * seg.jitter * wave;
+                const workerSpeed = targetTotalSpeed * (weights[uIdx++] / weightSum);
                 seg.doneMB = Math.min(seg.targetMB, seg.doneMB + workerSpeed * dt);
                 curEdmSpeed += workerSpeed;
 
@@ -2139,9 +2143,9 @@
             const edmPct = Math.min(100, (totalDoneMB / TOTAL_MB) * 100);
             simEdmBytes.textContent = `${totalDoneMB.toFixed(1)} MB / 2,700.0 MB (${edmPct.toFixed(1)}%)`;
             simEdmSpeed.textContent = `${curEdmSpeed.toFixed(1)} MB/s`;
-            simStatWorkers.textContent = `${activeCount} / ${effectiveStreams}`;
+            simStatWorkers.textContent = `${effectiveWorkers} / ${effectiveStreams}`;
             simStatElapsed.textContent = `${simElapsed.toFixed(1)}s`;
-            simStatSpeedup.textContent = `${(curEdmSpeed / Math.max(0.1, browserBase)).toFixed(1)}x`;
+            simStatSpeedup.textContent = `${Math.max(1, curEdmSpeed / Math.max(0.1, browserBase)).toFixed(1)}x`;
             updateHoverReadout(hoveredSegmentIdx);
 
             // Check if all segments reached 100%
