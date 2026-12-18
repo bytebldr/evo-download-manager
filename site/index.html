@@ -241,11 +241,6 @@
     }
 
     /* Hero Logo Card Animations */
-    @keyframes edmLogoFloat {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-7px); }
-    }
-
     @keyframes edmGlowPulse {
       0%, 100% { opacity: 0.45; transform: scale(0.95); }
       50% { opacity: 0.9; transform: scale(1.08); }
@@ -263,10 +258,6 @@
       100% { transform: translateX(220%); opacity: 0; }
     }
 
-    .edm-logo-float {
-      animation: edmLogoFloat 4.2s ease-in-out infinite;
-    }
-
     .edm-glow-pulse {
       animation: edmGlowPulse 3.6s ease-in-out infinite;
     }
@@ -280,7 +271,6 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .edm-logo-float,
       .edm-glow-pulse,
       .edm-ring-spin,
       .edm-beam-sweep,
@@ -412,7 +402,7 @@
       <div class="relative flex items-center justify-center mb-8">
         <div class="pointer-events-none absolute w-32 h-32 rounded-full blur-2xl edm-glow-pulse" style="background: radial-gradient(circle, rgba(139,92,246,0.28) 0%, rgba(56,189,248,0.10) 50%, transparent 72%);"></div>
         <div class="pointer-events-none absolute w-24 h-24 rounded-full border border-dashed border-[#8B5CF6]/30 edm-ring-spin"></div>
-        <div class="relative w-20 h-20 rounded-2xl bg-[#14141D] border border-[#272736] p-3 flex items-center justify-center shadow-lg edm-logo-float hover:scale-105 transition-transform duration-300">
+        <div class="relative w-20 h-20 rounded-2xl bg-[#14141D] border border-[#272736] p-3 flex items-center justify-center shadow-lg hover:scale-105 transition-transform duration-300">
           <img src="./logo.png" alt="Evo Download Manager (EDM) Logo" class="w-full h-full object-contain">
         </div>
       </div>
