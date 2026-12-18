@@ -356,25 +356,25 @@
   <!-- ===================================================================== -->
   <!-- 1. EDITORIAL HERO SECTION                                             -->
   <!-- ===================================================================== -->
-  <section id="top" class="pt-12 min-h-[94vh] flex flex-col justify-between hairline-b relative">
-    <div class="max-w-[1440px] w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12">
-      <!-- Left/Center Asymmetrical Editorial Column -->
-      <div class="lg:col-span-8 px-6 sm:px-10 lg:px-14 py-14 sm:py-20 lg:py-24 flex flex-col justify-center lg:hairline-r">
+  <section id="top" class="pt-12 hairline-b relative">
+    <div class="max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 items-stretch">
+      <!-- Left Editorial Column -->
+      <div class="lg:col-span-6 px-6 sm:px-10 lg:px-14 py-14 sm:py-20 lg:py-24 flex flex-col justify-center lg:hairline-r">
         <div class="inline-flex items-center gap-2 font-mono-tech text-[11px] tracking-[0.12em] uppercase text-muted mb-7 shrink-0">
           <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
-          <span>UP TO 64 PARALLEL HTTP 206 STREAMS · WINDOWS &amp; BROWSER BRIDGE</span>
+          <span>HTTP/1.1 RANGE 206 · 1–3 MB IDLE · WINDOWS</span>
         </div>
 
-        <h1 class="font-display text-5xl sm:text-6xl lg:text-[5rem] font-bold leading-[1.05] text-ink max-w-4xl shrink-0">
+        <h1 class="font-display text-4xl sm:text-5xl lg:text-[4.25rem] font-bold leading-[1.05] text-ink max-w-2xl shrink-0">
           Downloads, engineered down to the
           <span class="font-serif-editorial italic font-normal text-[#8B5CF6] tracking-normal">byte range.</span>
         </h1>
 
-        <p class="mt-8 text-base sm:text-lg text-muted max-w-xl leading-relaxed font-normal shrink-0">
-          Adaptive parallel scaling up to <strong class="text-ink font-semibold">64 simultaneous streams</strong> when supported by the host server, real-time WebSocket browser capture, crash-safe WAL checkpointing, and zero-clutter desktop telemetry.
+        <p class="mt-7 text-base sm:text-lg text-muted max-w-xl leading-relaxed font-normal shrink-0">
+          Adaptive parallel scaling up to <strong class="text-ink font-semibold">64 simultaneous streams</strong>, crash-safe WAL checkpointing, and a native Rust engine that runs at <strong class="text-ink font-semibold">10–15 MB</strong> active and exits automatically when idle.
         </p>
 
-        <div class="mt-10 flex flex-wrap items-center gap-3.5 shrink-0">
+        <div class="mt-9 flex flex-wrap items-center gap-3.5 shrink-0">
           <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-6 py-3.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
             <span>Download EDM v0.2.1</span>
             <span class="opacity-60">Windows x64</span>
@@ -388,58 +388,36 @@
         </div>
       </div>
 
-      <!-- Right Visual Anchor: Interactive Swiss Adaptive Stream Chronometer -->
-      <div class="lg:col-span-4 px-6 sm:px-8 py-10 lg:py-14 flex flex-col justify-between bg-surface/40">
-        <div>
-          <div class="flex items-center justify-between font-mono-tech text-[10px] uppercase tracking-wider text-muted pb-3 hairline-b">
-            <span>FIG 00 — ADAPTIVE STREAM DIAL</span>
-            <span id="hero-dial-mode-badge" class="text-[#10B981] font-semibold">● 64-STREAM MODE</span>
-          </div>
-          <p class="mt-3 font-mono-tech text-[11px] text-muted leading-relaxed">
-            Switch concurrency presets below or scroll to accelerate parallel HTTP 206 byte ingestion in real time.
-          </p>
-        </div>
-
-        <!-- Obsidian Hardware-Style Telemetry Chronometer -->
-        <div class="my-6 rounded-xl overflow-hidden bg-[#0A0A0F] border border-[#22222E] p-4 shadow-xl">
-          <!-- Instrument Header & Concurrency Switcher -->
-          <div class="flex items-center justify-between gap-2 pb-3 border-b border-[#1A1A24]">
-            <span class="font-mono-tech text-[10px] text-[#8E8D99] tracking-wider">HTTP/2 · RANGE 206</span>
-            <div class="flex items-center gap-1 p-0.5 rounded-md bg-[#12121A] border border-[#222230]">
-              <button type="button" data-hero-streams="1" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded text-[#8E8D99] hover:text-white transition-colors cursor-pointer">1×</button>
-              <button type="button" data-hero-streams="16" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded text-[#8E8D99] hover:text-white transition-colors cursor-pointer">16×</button>
-              <button type="button" data-hero-streams="64" class="hero-stream-btn font-mono-tech text-[10px] px-2 py-0.5 rounded bg-[#8B5CF6] text-white font-semibold transition-colors cursor-pointer">64×</button>
+      <!-- Right Desktop App Showcase -->
+      <div class="lg:col-span-6 px-6 sm:px-10 lg:px-12 py-10 lg:py-16 flex flex-col justify-center bg-surface/40">
+        <div class="rounded-xl overflow-hidden bg-[#0B0B10] border border-[#22222E] shadow-2xl">
+          <div class="px-4 py-2.5 border-b border-[#1A1A24] flex items-center justify-between font-mono-tech text-[10px]">
+            <div class="flex items-center gap-2 text-[#D4D4D8]">
+              <span class="inline-flex gap-1.5 mr-1">
+                <span class="w-2 h-2 rounded-full bg-[#3F3F46]"></span>
+                <span class="w-2 h-2 rounded-full bg-[#3F3F46]"></span>
+                <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
+              </span>
+              <span class="tracking-wider uppercase">EDM v0.2.1 — DESKTOP ENGINE</span>
             </div>
+            <span class="text-[#71717A] uppercase tracking-wider">GPL-3.0 · ZERO TELEMETRY</span>
           </div>
 
-          <!-- Polar Chronometer Canvas with Crisp Overlaid Digital Readout -->
-          <div class="relative my-2 flex items-center justify-center">
-            <canvas id="hero-dial-canvas" class="w-full h-[230px] block cursor-crosshair"></canvas>
-            <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <div class="font-mono-tech text-[9px] uppercase tracking-[0.16em] text-[#71717A] mb-0.5">THROUGHPUT</div>
-              <div id="hero-velocity-readout" class="font-display tabular-nums text-3xl sm:text-[2.15rem] font-bold text-white leading-none tracking-tight">248.4</div>
-              <div class="font-mono-tech text-[10px] text-[#9D74FF] font-semibold mt-1">MB/s</div>
-              <div id="hero-workers-readout" class="mt-2 px-2 py-0.5 rounded-full bg-[#10B981]/10 border border-[#10B981]/30 font-mono-tech text-[9px] text-[#10B981]">
-                64 ACTIVE WORKERS
-              </div>
+          <img src="./desktop-app.png" alt="Evo Download Manager (EDM) Windows desktop interface" class="w-full h-auto block" loading="eager">
+
+          <div class="grid grid-cols-3 border-t border-[#1A1A24] divide-x divide-[#1A1A24] font-mono-tech">
+            <div class="px-4 py-3">
+              <div class="text-[10px] uppercase tracking-wider text-[#71717A]">Idle / NMH</div>
+              <div class="text-sm font-semibold text-white mt-0.5">1–3 MB</div>
             </div>
-          </div>
-
-          <!-- Bottom Live Byte-Range Telemetry Footer -->
-          <div class="pt-3 border-t border-[#1A1A24] flex items-center justify-between font-mono-tech text-[10px]">
-            <span class="text-[#71717A]">OFFSET <span id="hero-dial-offset" class="text-[#D4D4D8]">0x4A20F800</span></span>
-            <span class="text-[#10B981]">WAL SYNCED</span>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3 pt-3 hairline-t font-mono-tech text-[10px]">
-          <div>
-            <div class="text-muted">TARGET ARTIFACT</div>
-            <div class="text-ink font-medium mt-0.5 truncate">ubuntu-26.04.1-live-server</div>
-          </div>
-          <div class="text-right">
-            <div class="text-muted">ALLOCATION</div>
-            <div class="text-ink font-medium mt-0.5">NTFS SPARSE · 2.7 GB</div>
+            <div class="px-4 py-3">
+              <div class="text-[10px] uppercase tracking-wider text-[#71717A]">Active Engine</div>
+              <div class="text-sm font-semibold text-[#10B981] mt-0.5">10–15 MB</div>
+            </div>
+            <div class="px-4 py-3">
+              <div class="text-[10px] uppercase tracking-wider text-[#71717A]">Concurrency</div>
+              <div class="text-sm font-semibold text-[#9D74FF] mt-0.5">1–64 Streams</div>
+            </div>
           </div>
         </div>
       </div>
@@ -1634,172 +1612,6 @@
       }
       setActiveStage(0);
 
-      /* -------------------------------------------------------------------
-       * 2. HERO ADAPTIVE STREAM CHRONOMETER DIAL (INTERACTIVE 1x / 16x / 64x)
-       * ------------------------------------------------------------------- */
-      const dialCanvas = document.getElementById('hero-dial-canvas');
-      const dialCtx = dialCanvas.getContext('2d');
-      const heroVelocityReadout = document.getElementById('hero-velocity-readout');
-      const heroWorkersReadout = document.getElementById('hero-workers-readout');
-      const heroDialModeBadge = document.getElementById('hero-dial-mode-badge');
-      const heroDialOffset = document.getElementById('hero-dial-offset');
-      const heroStreamBtns = Array.from(document.querySelectorAll('.hero-stream-btn'));
-
-      let heroActiveStreams = 64;
-      let heroCurrentSpeed = 248.4;
-      let heroDialPhase = 0;
-      let heroDialHover = false;
-      let heroByteCounter = 0x4A20F800;
-
-      // 64 radial stream slots with subtle independent pulse phases
-      const dialSlots = Array.from({ length: 64 }, (_, i) => ({
-        angle: (i / 64) * Math.PI * 2 - Math.PI / 2,
-        pulse: (i * 0.17) % 1,
-        speed: 0.45 + ((i * 29) % 35) / 100
-      }));
-
-      function setHeroStreamMode(count) {
-        heroActiveStreams = count;
-        if (heroWorkersReadout) {
-          heroWorkersReadout.textContent = `${count} ${count === 1 ? 'ACTIVE WORKER' : 'ACTIVE WORKERS'}`;
-        }
-        if (heroDialModeBadge) {
-          heroDialModeBadge.textContent = `● ${count}-STREAM MODE`;
-        }
-        heroStreamBtns.forEach((btn) => {
-          const val = parseInt(btn.getAttribute('data-hero-streams'), 10);
-          if (val === count) {
-            btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
-            btn.classList.remove('text-[#8E8D99]');
-          } else {
-            btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
-            btn.classList.add('text-[#8E8D99]');
-          }
-        });
-      }
-
-      heroStreamBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          setHeroStreamMode(parseInt(btn.getAttribute('data-hero-streams'), 10));
-        });
-      });
-
-      if (dialCanvas) {
-        dialCanvas.addEventListener('mouseenter', () => { heroDialHover = true; });
-        dialCanvas.addEventListener('mouseleave', () => { heroDialHover = false; });
-      }
-
-      function drawHeroDial(dt) {
-        const w = dialCanvas.clientWidth;
-        const h = dialCanvas.clientHeight;
-        if (!w || !h) return;
-
-        dialCtx.clearRect(0, 0, w, h);
-
-        const cx = w / 2;
-        const cy = h / 2;
-        const radius = Math.min(w, h) * 0.43;
-        const innerRadius = radius * 0.68;
-
-        // Calculate target velocity based on active stream preset + scroll boost + hover boost
-        const baseSpeed = heroActiveStreams === 1 ? 8.6 : (heroActiveStreams === 16 ? 114.2 : 248.4);
-        const scrollBoost = 1 + scrollVelocity * 0.014;
-        const hoverBoost = heroDialHover ? 1.12 : 1;
-        const wave = 1 + Math.sin(heroDialPhase * 1.9) * 0.035;
-        const targetSpeed = baseSpeed * scrollBoost * hoverBoost * wave;
-
-        heroCurrentSpeed += (targetSpeed - heroCurrentSpeed) * Math.min(1, dt * 6);
-        if (!reducedMotion) {
-          heroDialPhase += dt * (1 + scrollVelocity * 0.08);
-          heroByteCounter = (heroByteCounter + Math.floor(heroCurrentSpeed * dt * 1048576)) % 0xA8C00000;
-        }
-
-        if (heroVelocityReadout) heroVelocityReadout.textContent = heroCurrentSpeed.toFixed(1);
-        if (heroDialOffset) {
-          heroDialOffset.textContent = '0x' + heroByteCounter.toString(16).toUpperCase().padStart(8, '0');
-        }
-
-        // Subtle inner architectural guide rings
-        dialCtx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-        dialCtx.lineWidth = 1;
-        dialCtx.beginPath();
-        dialCtx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
-        dialCtx.stroke();
-
-        dialCtx.strokeStyle = 'rgba(139, 92, 246, 0.12)';
-        dialCtx.setLineDash([2, 4]);
-        dialCtx.beginPath();
-        dialCtx.arc(cx, cy, radius * 0.84, 0, Math.PI * 2);
-        dialCtx.stroke();
-        dialCtx.setLineDash([]);
-
-        // Saturation sweep arc (normalized against 300 MB/s scale)
-        const fillRatio = Math.min(1, heroCurrentSpeed / 300);
-        const startAngle = -Math.PI / 2;
-        const endAngle = startAngle + fillRatio * Math.PI * 2;
-
-        dialCtx.strokeStyle = 'rgba(139, 92, 246, 0.25)';
-        dialCtx.lineWidth = 2.5;
-        dialCtx.beginPath();
-        dialCtx.arc(cx, cy, innerRadius, startAngle, endAngle);
-        dialCtx.stroke();
-
-        // Crisp tip marker on saturation arc
-        const tipX = cx + Math.cos(endAngle) * innerRadius;
-        const tipY = cy + Math.sin(endAngle) * innerRadius;
-        dialCtx.fillStyle = '#C4B5FD';
-        dialCtx.beginPath();
-        dialCtx.arc(tipX, tipY, 3, 0, Math.PI * 2);
-        dialCtx.fill();
-
-        // 64 Outer Precision Chronometer Ticks + Inward Converging Byte Pulses
-        const stride = heroActiveStreams === 64 ? 1 : (heroActiveStreams === 16 ? 4 : 64);
-
-        for (let i = 0; i < 64; i++) {
-          const slot = dialSlots[i];
-          const isActive = (i % stride === 0) && (heroActiveStreams === 64 || (i / stride) < heroActiveStreams);
-          const cos = Math.cos(slot.angle);
-          const sin = Math.sin(slot.angle);
-
-          const isMajor = i % 8 === 0;
-          const rOuter = radius;
-          const rInner = radius - (isMajor ? 10 : 6);
-
-          if (isActive) {
-            if (!reducedMotion) {
-              slot.pulse = (slot.pulse + dt * slot.speed * (1 + scrollVelocity * 0.08)) % 1;
-            }
-            const glow = 0.45 + 0.55 * Math.sin(slot.pulse * Math.PI);
-            dialCtx.strokeStyle = i % 6 === 0
-              ? `rgba(56, 189, 248, ${glow.toFixed(2)})`
-              : `rgba(157, 116, 255, ${glow.toFixed(2)})`;
-            dialCtx.lineWidth = isMajor ? 2 : 1.5;
-          } else {
-            dialCtx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-            dialCtx.lineWidth = 1;
-          }
-
-          dialCtx.beginPath();
-          dialCtx.moveTo(cx + cos * rInner, cy + sin * rInner);
-          dialCtx.lineTo(cx + cos * rOuter, cy + sin * rOuter);
-          dialCtx.stroke();
-
-          // Draw converging data pulse dot moving inward from tick to inner ring
-          if (isActive && (heroActiveStreams <= 16 || i % 2 === 0)) {
-            const pRadius = rInner - 2 - slot.pulse * (rInner - innerRadius - 4);
-            const px = cx + cos * pRadius;
-            const py = cy + sin * pRadius;
-            const alpha = Math.sin(slot.pulse * Math.PI) * 0.9;
-            dialCtx.fillStyle = i % 6 === 0
-              ? `rgba(56, 189, 248, ${alpha.toFixed(2)})`
-              : `rgba(196, 181, 253, ${alpha.toFixed(2)})`;
-            dialCtx.beginPath();
-            dialCtx.arc(px, py, 1.5, 0, Math.PI * 2);
-            dialCtx.fill();
-          }
-        }
-      }
-
       function resizeCanvas(canvas) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const rect = canvas.getBoundingClientRect();
@@ -1945,8 +1757,6 @@
           stage5Meta.textContent = `${((p5 / 100) * 2.7).toFixed(2)} GB / 2.7 GB • ${p5 === 100 ? 'Complete' : '18.4 MB/s • ' + Math.max(1, Math.round((100 - p5) * 0.9)) + 's'}`;
         }
 
-        // Draw Hero Adaptive Stream Chronometer Dial
-        drawHeroDial(dt);
 
         // Update Stage 04 Telemetry Chart
         if (!telPaused && !reducedMotion) {
@@ -1966,7 +1776,6 @@
       }
 
       window.addEventListener('resize', () => {
-        resizeCanvas(dialCanvas);
         resizeCanvas(telCanvas);
       });
 
@@ -2528,7 +2337,6 @@
       function startEngine() {
         if (started) return;
         started = true;
-        resizeCanvas(dialCanvas);
         resizeCanvas(telCanvas);
         lastFrameTime = performance.now();
         requestAnimationFrame(animate);
