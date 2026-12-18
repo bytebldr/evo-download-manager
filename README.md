@@ -158,7 +158,9 @@ Pre-built binaries for **Windows 10 / 11 (x64)** and companion browser extension
 | **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/SHA256SUMS.txt) |
 
 > [!NOTE]
-> **Browser Extension Installation:** Extract `edm-extension-chromium.zip`, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
+> **Browser Extension Installation:**
+> - **Chrome / Edge / Brave / Opera:** Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.1 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.1), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
+> - **Firefox:** Download `edm-firefox.xpi` and install via `about:addons` (or load `manifest.firefox.json` temporarily in `about:debugging`).
 
 ---
 

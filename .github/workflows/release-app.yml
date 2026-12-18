@@ -81,6 +81,15 @@ jobs:
         run: |
           mkdir -p release-dist
           find target -type f -name "EDM_*_x64-setup.exe" -exec cp {} release-dist/ \;
+          if [ -f extension/dist/edm-extension-chromium.zip ]; then
+            cp extension/dist/edm-extension-chromium.zip release-dist/
+          fi
+          if [ -f extension/dist/edm-firefox.xpi ]; then
+            cp extension/dist/edm-firefox.xpi release-dist/
+          fi
+          if [ -d extension/dist/chromium ]; then
+            tar -czvf release-dist/edm-extension.tar.gz -C extension/dist/chromium .
+          fi
           (cd release-dist && sha256sum * > SHA256SUMS.txt)
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v2
