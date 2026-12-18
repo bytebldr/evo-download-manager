@@ -1165,44 +1165,77 @@
 
       <!-- Controls Bar -->
       <div class="py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end hairline-b">
-        <!-- Slider + Presets -->
-        <div class="lg:col-span-5">
+        <!-- Custom User Download Speed -->
+        <div class="lg:col-span-4">
           <div class="flex items-center justify-between font-mono-tech text-xs mb-2">
-            <span class="text-muted">REQUESTED PARALLEL STREAMS</span>
+            <label for="sim-user-mbps" class="text-muted">YOUR INTERNET SPEED</label>
+            <span id="sim-user-speed-label" class="text-ink font-semibold">100 Mbps (12.5 MB/s)</span>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <input id="sim-user-mbps-slider" type="range" min="10" max="1000" step="5" value="100" class="swiss-slider flex-1" />
+            <input id="sim-user-mbps" type="number" min="1" max="10000" value="100" aria-label="Custom download speed in Mbps" class="w-20 px-2.5 py-1.5 rounded-md hairline-all bg-surface text-ink font-mono-tech text-xs text-right focus:outline-none focus:border-[#8B5CF6]" />
+            <span class="font-mono-tech text-[10px] text-muted">Mbps</span>
+          </div>
+          <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <button type="button" data-speed-preset="50" class="sim-speed-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">50M</button>
+            <button type="button" data-speed-preset="100" class="sim-speed-btn font-mono-tech text-[10px] px-2 py-0.5 rounded bg-[#8B5CF6] text-white font-semibold cursor-pointer">100M</button>
+            <button type="button" data-speed-preset="300" class="sim-speed-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">300M</button>
+            <button type="button" data-speed-preset="1000" class="sim-speed-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">1G</button>
+          </div>
+        </div>
+
+        <!-- Slider + Presets -->
+        <div class="lg:col-span-3">
+          <div class="flex items-center justify-between font-mono-tech text-xs mb-2">
+            <span class="text-muted">PARALLEL STREAMS</span>
             <span id="sim-threads-label" class="text-ink font-semibold">16 Streams</span>
           </div>
           <input id="sim-threads-slider" type="range" min="1" max="64" value="16" class="swiss-slider" />
-          <div class="mt-3 flex flex-wrap items-center gap-1.5">
-            <button type="button" data-sim-preset="1" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">1</button>
-            <button type="button" data-sim-preset="4" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">4</button>
-            <button type="button" data-sim-preset="8" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">8</button>
-            <button type="button" data-sim-preset="16" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded bg-[#8B5CF6] text-white font-semibold cursor-pointer">16</button>
-            <button type="button" data-sim-preset="32" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">32</button>
-            <button type="button" data-sim-preset="64" class="sim-preset-btn font-mono-tech text-[10px] px-2.5 py-1 rounded hairline-all text-muted hover:text-ink cursor-pointer">64</button>
+          <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <button type="button" data-sim-preset="1" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">1</button>
+            <button type="button" data-sim-preset="4" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">4</button>
+            <button type="button" data-sim-preset="8" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">8</button>
+            <button type="button" data-sim-preset="16" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded bg-[#8B5CF6] text-white font-semibold cursor-pointer">16</button>
+            <button type="button" data-sim-preset="32" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">32</button>
+            <button type="button" data-sim-preset="64" class="sim-preset-btn font-mono-tech text-[10px] px-2 py-0.5 rounded hairline-all text-muted hover:text-ink cursor-pointer">64</button>
           </div>
         </div>
 
-        <!-- Server Policy Selector -->
-        <div class="lg:col-span-3">
-          <label for="sim-server-policy" class="block font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-2">SERVER CONCURRENCY POLICY</label>
-          <select id="sim-server-policy" class="w-full px-3 py-2.5 rounded-md hairline-all bg-surface text-ink font-mono-tech text-xs focus:outline-none focus:border-[#8B5CF6]">
-            <option value="64">CDN / Full Range (Up to 64)</option>
-            <option value="16">Standard Mirror (Cap 16)</option>
-            <option value="4">Rate-Limited Host (Cap 4)</option>
-          </select>
+        <!-- Server Policy & Per-Conn Cap -->
+        <div class="lg:col-span-2 space-y-2">
+          <div>
+            <label for="sim-per-conn-cap" class="block font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-1">SERVER PER-STREAM CAP</label>
+            <select id="sim-per-conn-cap" class="w-full px-2.5 py-1.5 rounded-md hairline-all bg-surface text-ink font-mono-tech text-xs focus:outline-none focus:border-[#8B5CF6]">
+              <option value="1.5">1.5 MB/s (Throttled)</option>
+              <option value="3" selected>3.0 MB/s (Typical CDN)</option>
+              <option value="6">6.0 MB/s (Fast Mirror)</option>
+              <option value="9999">Unlimited (Link Bound)</option>
+            </select>
+          </div>
+          <div>
+            <label for="sim-server-policy" class="block font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-1">HOST MAX CONNECTIONS</label>
+            <select id="sim-server-policy" class="w-full px-2.5 py-1.5 rounded-md hairline-all bg-surface text-ink font-mono-tech text-xs focus:outline-none focus:border-[#8B5CF6]">
+              <option value="64">CDN / Full Range (64)</option>
+              <option value="16">Standard Mirror (16)</option>
+              <option value="4">Rate-Limited Host (4)</option>
+            </select>
+          </div>
         </div>
 
         <!-- Action Buttons -->
-        <div class="lg:col-span-4 flex flex-wrap items-center lg:justify-end gap-2.5">
+        <div class="lg:col-span-3 flex flex-wrap items-center lg:justify-end gap-2">
           <button type="button" id="sim-start-btn" class="px-4 py-2.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium cursor-pointer hover:opacity-90">
             Start Simulation
           </button>
-          <button type="button" id="sim-drop-btn" class="px-4 py-2.5 rounded-md border border-rose-500/60 text-rose-500 font-mono-tech text-xs font-medium cursor-pointer hover:bg-rose-500/10">
+          <button type="button" id="sim-drop-btn" class="px-3.5 py-2.5 rounded-md border border-rose-500/60 text-rose-500 font-mono-tech text-xs font-medium cursor-pointer hover:bg-rose-500/10">
             ⚡ Network Drop
           </button>
-          <button type="button" id="sim-reset-btn" class="px-3.5 py-2.5 rounded-md hairline-all text-muted hover:text-ink font-mono-tech text-xs font-medium cursor-pointer">
+          <button type="button" id="sim-reset-btn" class="px-3 py-2.5 rounded-md hairline-all text-muted hover:text-ink font-mono-tech text-xs font-medium cursor-pointer">
             Reset
           </button>
+          <div id="sim-estimate-banner" class="w-full lg:text-right font-mono-tech text-[10px] text-muted mt-1">
+            Est. 2.7 GB: Browser ~15m 0s · EDM ~3m 36s
+          </div>
         </div>
       </div>
 
@@ -2010,6 +2043,12 @@
 
       const simSlider = document.getElementById('sim-threads-slider');
       const simThreadsLabel = document.getElementById('sim-threads-label');
+      const simUserMbpsSlider = document.getElementById('sim-user-mbps-slider');
+      const simUserMbpsInput = document.getElementById('sim-user-mbps');
+      const simUserSpeedLabel = document.getElementById('sim-user-speed-label');
+      const simSpeedBtns = Array.from(document.querySelectorAll('.sim-speed-btn'));
+      const simPerConnCap = document.getElementById('sim-per-conn-cap');
+      const simEstimateBanner = document.getElementById('sim-estimate-banner');
       const simServerPolicy = document.getElementById('sim-server-policy');
       const simCapNotice = document.getElementById('sim-cap-notice');
       const simCapNoticeText = document.getElementById('sim-cap-notice-text');
@@ -2042,6 +2081,8 @@
       let requestedStreams = 16;
       let serverMaxStreams = 64;
       let effectiveStreams = 16;
+      let userLinkMbps = 100;
+      let serverPerConnCapMBs = 3.0;
 
       // Simulation state
       let simState = 'idle'; // 'idle' | 'running' | 'paused' | 'dropping' | 'done'
@@ -2059,10 +2100,40 @@
         return '0x' + Math.floor(bytes).toString(16).toUpperCase().padStart(8, '0');
       }
 
-      // Realistic aggregate EDM throughput curve (MB/s) for 1..64 streams
+      function formatEtaSec(sec) {
+        if (!isFinite(sec) || sec <= 0) return '0s';
+        const s = Math.round(sec);
+        if (s < 60) return `${s}s`;
+        const m = Math.floor(s / 60);
+        const remS = s % 60;
+        if (m < 60) return `${m}m ${remS}s`;
+        const h = Math.floor(m / 60);
+        return `${h}h ${m % 60}m`;
+      }
+
+      function getUserLinkMBs() {
+        return Math.max(0.125, userLinkMbps / 8);
+      }
+
+      function getBrowserTargetSpeed() {
+        return Math.min(getUserLinkMBs(), serverPerConnCapMBs);
+      }
+
+      // Realistic aggregate EDM throughput (MB/s) bounded by user's link and server per-connection cap
       function getTargetAggregateSpeed(n) {
-        if (n <= 1) return 8.5;
-        return 8.5 + (n - 1) * (258 / (63 + (n - 1) * 0.35)) * 1.32;
+        const linkMBs = getUserLinkMBs();
+        const raw = Math.min(linkMBs, Math.max(1, n) * serverPerConnCapMBs);
+        const overhead = Math.max(0.90, 1 - Math.max(0, n - 8) * 0.0018);
+        return raw * overhead;
+      }
+
+      function updateEstimateBanner() {
+        const bSpd = getBrowserTargetSpeed();
+        const eSpd = getTargetAggregateSpeed(effectiveStreams);
+        const bEta = TOTAL_MB / Math.max(0.05, bSpd);
+        const eEta = TOTAL_MB / Math.max(0.05, eSpd);
+        const ratio = (eSpd / Math.max(0.05, bSpd)).toFixed(1);
+        simEstimateBanner.textContent = `Est. 2.7 GB: Browser ${formatEtaSec(bEta)} (${bSpd.toFixed(1)} MB/s) · EDM ${formatEtaSec(eEta)} (${eSpd.toFixed(1)} MB/s · ${ratio}x)`;
       }
 
       function updatePresetHighlights() {
@@ -2136,6 +2207,7 @@
 
         hoveredSegmentIdx = 0;
         updateHoverReadout(0);
+        updateEstimateBanner();
       }
 
       function resetSimulation() {
@@ -2202,10 +2274,11 @@
           return;
         }
 
-        // 1. Advance Standard Browser (1 Stream ~ 8.5 MB/s)
+        // 1. Advance Standard Browser (1 Stream capped by min(userLink, perConnCap))
         let curBrowserSpeed = 0;
+        const browserBase = getBrowserTargetSpeed();
         if (browserFinishedTime === null) {
-          curBrowserSpeed = 8.2 + Math.sin(simElapsed * 2.3) * 0.7;
+          curBrowserSpeed = Math.max(0.1, browserBase * (0.96 + Math.sin(simElapsed * 2.3) * 0.05));
           browserDoneMB = Math.min(TOTAL_MB, browserDoneMB + curBrowserSpeed * dt);
           const bPct = (browserDoneMB / TOTAL_MB) * 100;
           simBrowserBar.style.width = `${bPct}%`;
@@ -2227,9 +2300,9 @@
         // 2. Advance EDM Adaptive Engine (1..64 Parallel Streams with Work-Stealing)
         let curEdmSpeed = 0;
         if (edmFinishedTime === null) {
-          const targetTotalSpeed = getTargetAggregateSpeed(effectiveStreams);
           const unfinished = segments.filter((s) => s.doneMB < s.targetMB);
           const activeCount = unfinished.length;
+          const targetTotalSpeed = getTargetAggregateSpeed(activeCount);
 
           if (activeCount > 0) {
             // Dynamic work-stealing: as faster workers finish, remaining workers absorb spare bandwidth
@@ -2259,7 +2332,7 @@
             simEdmSpeed.textContent = `${curEdmSpeed.toFixed(1)} MB/s`;
             simStatWorkers.textContent = `${activeCount} / ${effectiveStreams}`;
             simStatElapsed.textContent = `${simElapsed.toFixed(1)}s`;
-            simStatSpeedup.textContent = `${(curEdmSpeed / 8.5).toFixed(1)}x`;
+            simStatSpeedup.textContent = `${(curEdmSpeed / Math.max(0.1, browserBase)).toFixed(1)}x`;
             updateHoverReadout(hoveredSegmentIdx);
 
             // Check if all segments reached 100%
@@ -2298,6 +2371,42 @@
       simSlider.addEventListener('input', () => setRequestedStreams(parseInt(simSlider.value, 10)));
       simPresetBtns.forEach((btn) => {
         btn.addEventListener('click', () => setRequestedStreams(parseInt(btn.getAttribute('data-sim-preset'), 10)));
+      });
+
+      function setUserMbps(val) {
+        const clamped = Math.max(1, Math.min(10000, Math.round(val || 100)));
+        userLinkMbps = clamped;
+        simUserMbpsInput.value = clamped;
+        simUserMbpsSlider.value = Math.min(1000, clamped);
+        const mbs = (clamped / 8).toFixed(1);
+        simUserSpeedLabel.textContent = `${clamped} Mbps (${mbs} MB/s)`;
+        simSpeedBtns.forEach((btn) => {
+          const pv = parseInt(btn.getAttribute('data-speed-preset'), 10);
+          if (pv === clamped) {
+            btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.remove('text-muted', 'hairline-all');
+          } else {
+            btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
+            btn.classList.add('text-muted', 'hairline-all');
+          }
+        });
+        updateEstimateBanner();
+        if (simState === 'idle' || simState === 'done') {
+          resetSimulation();
+        }
+      }
+
+      simUserMbpsSlider.addEventListener('input', () => setUserMbps(parseInt(simUserMbpsSlider.value, 10)));
+      simUserMbpsInput.addEventListener('change', () => setUserMbps(parseInt(simUserMbpsInput.value, 10)));
+      simSpeedBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setUserMbps(parseInt(btn.getAttribute('data-speed-preset'), 10)));
+      });
+      simPerConnCap.addEventListener('change', () => {
+        serverPerConnCapMBs = parseFloat(simPerConnCap.value) || 3.0;
+        updateEstimateBanner();
+        if (simState === 'idle' || simState === 'done') {
+          resetSimulation();
+        }
       });
 
       simServerPolicy.addEventListener('change', () => {
