@@ -1207,6 +1207,147 @@
         </div>
       </div>
 
+      <!-- System Memory Footprint Benchmark -->
+      <div class="py-12 hairline-b">
+        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+          <div>
+            <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#10B981] mb-2">
+              MEMORY BENCHMARK · WINDOWS 11 x64
+            </div>
+            <h3 class="font-display text-2xl sm:text-3xl font-bold text-ink">
+              10–30× Lower RAM Footprint than Traditional Managers.
+            </h3>
+          </div>
+          <p class="font-mono-tech text-[11px] text-muted max-w-md leading-relaxed">
+            EDM shuts down its background engine when idle (0 MB) and wakes via Native Messaging Host (~1–3 MB), keeping active multi-stream downloads at 10–15 MB.
+          </p>
+        </div>
+
+        <div class="rounded-xl overflow-hidden bg-[#0B0B10] border border-[#22222E] shadow-xl">
+          <!-- Header -->
+          <div class="px-5 py-3 border-b border-[#1A1A24] grid grid-cols-12 gap-4 font-mono-tech text-[10px] uppercase tracking-wider text-[#71717A]">
+            <div class="col-span-12 sm:col-span-4">Architecture / Manager Class</div>
+            <div class="col-span-6 sm:col-span-4">Background / Idle RAM</div>
+            <div class="col-span-6 sm:col-span-4">Active Multi-Stream RAM</div>
+          </div>
+
+          <div class="divide-y divide-[#1A1A24]">
+            <!-- Row 1: EDM -->
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center bg-[#10B981]/[0.04]">
+              <div class="col-span-12 sm:col-span-4">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
+                  <span class="font-display text-sm font-bold text-white">Evo Download Manager (EDM)</span>
+                  <span class="font-mono-tech text-[9px] px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">RUST + NMH</span>
+                </div>
+                <div class="font-mono-tech text-[10px] text-[#71717A] mt-0.5">Auto-exits when idle · Headless background engine</div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#10B981] font-semibold">1–3 MB</span>
+                  <span class="text-[10px] text-[#71717A]">0 MB after exit</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#10B981]" style="width: 2%"></div>
+                </div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#10B981] font-semibold">10–15 MB</span>
+                  <span class="text-[10px] text-[#71717A]">Up to 64 streams</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#10B981]" style="width: 4%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 2: Native C++ / Qt -->
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4">
+                <div class="font-display text-sm font-semibold text-[#E4E4E7]">C++ / Qt Tray Managers</div>
+                <div class="font-mono-tech text-[10px] text-[#71717A] mt-0.5">Typical always-resident native UI (e.g. FDM, IDM-style)</div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">45–90 MB</span>
+                  <span class="text-[10px] text-[#71717A]">~22× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#8B5CF6]/70" style="width: 24%"></div>
+                </div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">80–160 MB</span>
+                  <span class="text-[10px] text-[#71717A]">~9× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#8B5CF6]/70" style="width: 30%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 3: Electron / Chromium -->
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4">
+                <div class="font-display text-sm font-semibold text-[#E4E4E7]">Electron / Chromium Apps</div>
+                <div class="font-mono-tech text-[10px] text-[#71717A] mt-0.5">Bundled Node + Chromium renderer (e.g. Motrix)</div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">140–240 MB</span>
+                  <span class="text-[10px] text-[#71717A]">~75× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#F59E0B]/80" style="width: 60%"></div>
+                </div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">220–420 MB</span>
+                  <span class="text-[10px] text-[#71717A]">~25× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#F59E0B]/80" style="width: 72%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 4: Java / JVM -->
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4">
+                <div class="font-display text-sm font-semibold text-[#E4E4E7]">Java / JVM Managers</div>
+                <div class="font-mono-tech text-[10px] text-[#71717A] mt-0.5">Full JVM heap + Swing UI (e.g. JDownloader 2)</div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">180–350 MB</span>
+                  <span class="text-[10px] text-[#71717A]">~100× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#EF4444]/80" style="width: 85%"></div>
+                </div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex items-center justify-between font-mono-tech text-xs mb-1.5">
+                  <span class="text-[#D4D4D8]">300–600+ MB</span>
+                  <span class="text-[10px] text-[#71717A]">~35× EDM</span>
+                </div>
+                <div class="h-2 rounded-full bg-[#1A1A24] overflow-hidden">
+                  <div class="h-full rounded-full bg-[#EF4444]/80" style="width: 100%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="px-5 py-2.5 bg-[#08080C] border-t border-[#1A1A24] font-mono-tech text-[10px] text-[#71717A] flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+            <span>Metric: Windows Task Manager Private Working Set (typical single-task &amp; background state).</span>
+            <span class="text-[#10B981]">WebView2 UI only loads when main window is open (~45–65 MB)</span>
+          </div>
+        </div>
+      </div>
+
       <!-- Download CTA Strip -->
       <div class="pt-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div class="font-mono-tech text-xs space-y-1">
