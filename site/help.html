@@ -65,7 +65,7 @@
     <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
       <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
         <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
-        <span class="font-mono-tech text-[11px] font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="font-mono-tech text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase text-ink truncate max-w-[140px] sm:max-w-none">Evo Download Manager</span>
         <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.1</span>
       </a>
       <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
@@ -93,7 +93,22 @@
           <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
         </nav>
         <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">Get EDM</a>
+        <button type="button" id="mobile-nav-toggle" aria-expanded="false" aria-controls="mobile-nav-menu" aria-label="Toggle navigation menu" class="sm:hidden p-1.5 rounded hairline-all text-ink hover:bg-surface transition-colors cursor-pointer">
+          <svg data-icon="open" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+          <svg data-icon="close" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="6" y1="18" x2="18" y2="6"></line></svg>
+        </button>
       </div>
+    </div>
+    <div id="mobile-nav-menu" class="hidden sm:hidden fixed top-12 inset-x-0 z-50 bg-canvas/98 backdrop-blur-md hairline-b px-5 py-4 shadow-xl">
+      <nav class="flex flex-col font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
+        <a href="./about.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">About</a>
+        <a href="./interfaces.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Interfaces</a>
+        <a href="./features.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Features</a>
+        <a href="./benchmarks.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Benchmarks</a>
+        <a href="./specs.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Specs</a>
+        <a href="./help.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Help &amp; FAQ</a>
+        <a href="./download.html" class="py-3 text-[#8B5CF6] font-semibold">Download EDM v0.2.1 →</a>
+      </nav>
     </div>
   </header>
 
@@ -247,5 +262,6 @@
     </div>
   </footer>
   <script src="./nav-progress.js" defer></script>
+  <script src="./mobile-nav.js" defer></script>
 </body>
 </html>

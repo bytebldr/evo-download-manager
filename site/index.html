@@ -267,6 +267,21 @@
       transform: translate3d(0, -24px, 0) scale(0.97);
     }
 
+    @media (max-width: 1023px) {
+      .stage-panel {
+        position: relative;
+        inset: auto;
+        display: none;
+        transform: none;
+      }
+      .stage-panel.is-active {
+        display: flex;
+      }
+      .stage-panel.is-past {
+        display: none;
+      }
+    }
+
     /* Flytray Shimmer Pulse (Screenshot 3 faithful detail) */
     @keyframes flytrayShimmer {
       0% { transform: translateX(-120%); }
@@ -436,7 +451,7 @@
       <!-- Left: Brand & Version -->
       <a href="#top" class="flex items-center gap-2.5 shrink-0 group">
         <img src="./logo.png" alt="Evo Download Manager Logo" width="24" height="24" class="w-6 h-6 rounded-md object-contain" />
-        <span class="font-mono-tech text-[11px] sm:text-xs font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="font-mono-tech text-[10px] sm:text-xs font-semibold tracking-wider uppercase text-ink truncate max-w-[140px] sm:max-w-none">Evo Download Manager</span>
         <span class="hidden sm:inline-block font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30">v0.2.1</span>
       </a>
 
@@ -470,7 +485,22 @@
         <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">
           Get EDM
         </a>
+        <button type="button" id="mobile-nav-toggle" aria-expanded="false" aria-controls="mobile-nav-menu" aria-label="Toggle navigation menu" class="sm:hidden p-1.5 rounded hairline-all text-ink hover:bg-surface transition-colors cursor-pointer">
+          <svg data-icon="open" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+          <svg data-icon="close" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="6" y1="18" x2="18" y2="6"></line></svg>
+        </button>
       </div>
+    </div>
+    <div id="mobile-nav-menu" class="hidden sm:hidden fixed top-12 inset-x-0 z-50 bg-canvas/98 backdrop-blur-md hairline-b px-5 py-4 shadow-xl">
+      <nav class="flex flex-col font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
+        <a href="./about.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">About</a>
+        <a href="./interfaces.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Interfaces</a>
+        <a href="./features.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Features</a>
+        <a href="./benchmarks.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Benchmarks</a>
+        <a href="./specs.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Specs</a>
+        <a href="./help.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Help &amp; FAQ</a>
+        <a href="./download.html" class="py-3 text-[#8B5CF6] font-semibold">Download EDM v0.2.1 →</a>
+      </nav>
     </div>
   </header>
 
@@ -521,7 +551,7 @@
           </div>
 
           <!-- Platform Dropdown Menu -->
-          <div id="hero-download-menu" role="menu" class="hidden absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 w-[310px] sm:w-[330px] rounded-xl bg-[#0F1016] border border-[#242636] p-2 shadow-2xl text-left z-50">
+          <div id="hero-download-menu" role="menu" class="hidden fixed sm:absolute left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 top-auto sm:top-full mt-2 w-auto sm:w-[330px] max-w-[360px] mx-auto rounded-xl bg-[#0F1016] border border-[#242636] p-2 shadow-2xl text-left z-50">
             <!-- Active: Windows installer -->
             <a role="menuitem" href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="flex items-center gap-3.5 px-3.5 py-3 rounded-lg bg-[#1A1C28]/80 hover:bg-[#232638] transition-colors">
               <svg class="w-5 h-5 text-white shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -2391,5 +2421,6 @@
       }
     })();
   </script>
+  <script src="./mobile-nav.js" defer></script>
 </body>
 </html>
