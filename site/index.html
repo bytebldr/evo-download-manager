@@ -850,7 +850,7 @@
 
       <!-- RIGHT: Sticky Interactive Viewport (All 5 Pixel-Faithful EDM UIs) -->
       <div class="lg:col-span-8 px-4 sm:px-8 pb-12 lg:pb-0">
-        <div class="lg:sticky lg:top-[104px] lg:h-[calc(100vh-124px)] flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-0 relative">
+        <div id="pipeline-sticky-viewport" class="lg:sticky lg:top-[104px] lg:h-[calc(100vh-124px)] flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-0 relative">
 
           <!-- =============================================================== -->
           <!-- STAGE 01: BROWSER COMPANION EXTENSION (Matches Screenshot 2)    -->
@@ -1985,6 +1985,32 @@
       const stageTriggers = Array.from(document.querySelectorAll('.stage-trigger'));
       const stagePanels = Array.from(document.querySelectorAll('.stage-panel'));
       const stageStepBtns = Array.from(document.querySelectorAll('.stage-step-btn'));
+      const pipelineStickyViewport = document.getElementById('pipeline-sticky-viewport');
+      let lastIsMobilePipeline = null;
+
+      function syncPipelineLayoutForViewport() {
+        const isMobile = window.innerWidth < 1024;
+        if (isMobile === lastIsMobilePipeline) return;
+        lastIsMobilePipeline = isMobile;
+        if (isMobile) {
+          stagePanels.forEach((panel, i) => {
+            const trigger = stageTriggers[i];
+            if (trigger && panel.parentElement !== trigger) {
+              panel.classList.add('mt-6');
+              trigger.appendChild(panel);
+            }
+          });
+        } else if (pipelineStickyViewport) {
+          stagePanels.forEach((panel) => {
+            panel.classList.remove('mt-6');
+            if (panel.parentElement !== pipelineStickyViewport) {
+              pipelineStickyViewport.appendChild(panel);
+            }
+          });
+        }
+      }
+      syncPipelineLayoutForViewport();
+      window.addEventListener('resize', syncPipelineLayoutForViewport);
 
       const extBar = document.getElementById('ext-progress-bar');
       const appBar = document.getElementById('app-progress-bar');
@@ -2057,24 +2083,14 @@
         if (pipelineRect.bottom < window.innerHeight * 0.35 || pipelineRect.top > window.innerHeight * 0.7) {
           document.body.classList.remove('darkroom-active');
         } else {
-          const mid = window.innerHeight * 0.48;
-          const targets = window.innerWidth >= 1024 ? stageTriggers : stagePanels;
+          const mid = window.innerHeight * 0.45;
           let activeIdx = currentStage;
-          targets.forEach((el, idx) => {
+          stageTriggers.forEach((el, idx) => {
             const rect = el.getBoundingClientRect();
             if (rect.top <= mid && rect.bottom >= mid) {
               activeIdx = idx;
             }
           });
-          if (window.innerWidth < 1024 && activeIdx === currentStage) {
-            // Also track narrative text triggers when scrolling above the stacked UI panels
-            stageTriggers.forEach((el, idx) => {
-              const rect = el.getBoundingClientRect();
-              if (rect.top <= mid && rect.bottom >= mid) {
-                activeIdx = idx;
-              }
-            });
-          }
           if (activeIdx !== currentStage) {
             setActiveStage(activeIdx);
           } else if (activeIdx === 3) {
