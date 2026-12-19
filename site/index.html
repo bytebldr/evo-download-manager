@@ -2020,6 +2020,9 @@
           if (i === index) {
             btn.classList.add('bg-[#8B5CF6]', 'text-white', 'font-semibold');
             btn.classList.remove('text-muted');
+            if (window.innerWidth < 1024 && typeof btn.scrollIntoView === 'function') {
+              btn.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
+            }
           } else {
             btn.classList.remove('bg-[#8B5CF6]', 'text-white', 'font-semibold');
             btn.classList.add('text-muted');
@@ -2034,6 +2037,8 @@
           setActiveStage(idx);
           if (window.innerWidth >= 1024 && stageTriggers[idx]) {
             smoothScrollTo(stageTriggers[idx], -110);
+          } else if (stagePanels[idx]) {
+            smoothScrollTo(stagePanels[idx], -108);
           } else {
             smoothScrollTo('#pipeline', -56);
           }
@@ -2051,22 +2056,30 @@
         const pipelineRect = document.getElementById('pipeline').getBoundingClientRect();
         if (pipelineRect.bottom < window.innerHeight * 0.35 || pipelineRect.top > window.innerHeight * 0.7) {
           document.body.classList.remove('darkroom-active');
-        } else if (window.innerWidth >= 1024) {
+        } else {
           const mid = window.innerHeight * 0.48;
+          const targets = window.innerWidth >= 1024 ? stageTriggers : stagePanels;
           let activeIdx = currentStage;
-          stageTriggers.forEach((el, idx) => {
+          targets.forEach((el, idx) => {
             const rect = el.getBoundingClientRect();
             if (rect.top <= mid && rect.bottom >= mid) {
               activeIdx = idx;
             }
           });
+          if (window.innerWidth < 1024 && activeIdx === currentStage) {
+            // Also track narrative text triggers when scrolling above the stacked UI panels
+            stageTriggers.forEach((el, idx) => {
+              const rect = el.getBoundingClientRect();
+              if (rect.top <= mid && rect.bottom >= mid) {
+                activeIdx = idx;
+              }
+            });
+          }
           if (activeIdx !== currentStage) {
             setActiveStage(activeIdx);
           } else if (activeIdx === 3) {
             document.body.classList.add('darkroom-active');
           }
-        } else if (currentStage === 3) {
-          document.body.classList.add('darkroom-active');
         }
       }
 
