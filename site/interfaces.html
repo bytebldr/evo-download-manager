@@ -90,11 +90,28 @@
         animation: none !important;
       }
     }
+
+    /* Solid opaque header & mobile menu (Tailwind CDN ignores /opacity on custom .bg-canvas) */
+    header {
+      background-color: var(--bg-canvas) !important;
+    }
+    #mobile-nav-menu {
+      background-color: var(--bg-canvas) !important;
+      z-index: 60;
+    }
+    .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }
+    body.darkroom-active header,
+    body.darkroom-active #mobile-nav-menu,
+    body.darkroom-active .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
 
-  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas/95 backdrop-blur-md hairline-b flex items-center">
+  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas backdrop-blur-md hairline-b flex items-center">
     <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
       <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
         <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
@@ -134,7 +151,7 @@
         </button>
       </div>
     </div>
-    <div id="mobile-nav-menu" class="hidden sm:hidden fixed top-12 inset-x-0 z-50 bg-canvas/98 backdrop-blur-md hairline-b px-5 py-4 shadow-xl">
+    <div id="mobile-nav-menu" style="background-color: var(--bg-canvas);" class="hidden sm:hidden fixed top-12 inset-x-0 z-[60] hairline-b px-5 py-4 shadow-2xl">
       <nav class="flex flex-col font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
         <a href="./about.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">About</a>
         <a href="./interfaces.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Interfaces</a>

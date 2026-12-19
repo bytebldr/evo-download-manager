@@ -271,14 +271,21 @@
       .stage-panel {
         position: relative;
         inset: auto;
-        display: none;
-        transform: none;
-      }
-      .stage-panel.is-active {
-        display: flex;
+        display: flex !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        transform: none !important;
+        width: 100%;
+        justify-content: center;
       }
       .stage-panel.is-past {
-        display: none;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        transform: none !important;
+      }
+      .stage-trigger {
+        padding-top: 2.25rem !important;
+        padding-bottom: 2.25rem !important;
       }
     }
 
@@ -439,6 +446,23 @@
         animation: none !important;
       }
     }
+
+    /* Solid opaque header & mobile menu (Tailwind CDN ignores /opacity on custom .bg-canvas) */
+    header {
+      background-color: var(--bg-canvas) !important;
+    }
+    #mobile-nav-menu {
+      background-color: var(--bg-canvas) !important;
+      z-index: 60;
+    }
+    .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }
+    body.darkroom-active header,
+    body.darkroom-active #mobile-nav-menu,
+    body.darkroom-active .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }
   </style>
 </head>
 <body>
@@ -446,7 +470,7 @@
   <!-- ===================================================================== -->
   <!-- 0. PERSISTENT SCROLL-LINKED TELEMETRY BAR (TOP EDGE)                  -->
   <!-- ===================================================================== -->
-  <header class="fixed top-0 left-0 right-0 z-50 h-12 bg-canvas/90 backdrop-blur-md hairline-b">
+  <header class="fixed top-0 left-0 right-0 z-50 h-12 bg-canvas backdrop-blur-md hairline-b">
     <div class="relative max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
       <!-- Left: Brand & Version -->
       <a href="#top" class="flex items-center gap-2.5 shrink-0 group">
@@ -491,7 +515,7 @@
         </button>
       </div>
     </div>
-    <div id="mobile-nav-menu" class="hidden sm:hidden fixed top-12 inset-x-0 z-50 bg-canvas/98 backdrop-blur-md hairline-b px-5 py-4 shadow-xl">
+    <div id="mobile-nav-menu" style="background-color: var(--bg-canvas);" class="hidden sm:hidden fixed top-12 inset-x-0 z-[60] hairline-b px-5 py-4 shadow-2xl">
       <nav class="flex flex-col font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
         <a href="./about.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">About</a>
         <a href="./interfaces.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Interfaces</a>
@@ -532,11 +556,11 @@
         Adaptive parallel scaling up to <strong class="text-ink font-semibold">64 simultaneous streams</strong>, crash-safe WAL checkpointing, and a native Rust engine that runs at <strong class="text-ink font-semibold">10–15 MB</strong> active and exits automatically when idle.
       </p>
 
-      <div class="mt-7 flex flex-wrap items-center justify-center gap-3.5 shrink-0">
+      <div class="mt-7 w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-3 shrink-0">
         <!-- Split Download Button with Platform Dropdown -->
-        <div class="relative inline-flex" id="hero-download-dropdown">
-          <div class="inline-flex items-stretch rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] overflow-hidden">
-            <a id="hero-download-primary" href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-5 py-3.5 font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
+        <div class="relative inline-flex w-full sm:w-auto justify-center" id="hero-download-dropdown">
+          <div class="inline-flex w-full sm:w-auto items-stretch rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] overflow-hidden">
+            <a id="hero-download-primary" href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="flex-1 sm:flex-initial justify-center px-5 py-3.5 font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
               <svg id="hero-download-icon" class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
               </svg>
@@ -633,17 +657,17 @@
             </div>
           </div>
         </div>
-        <a href="https://github.com/bytebldr/evo-download-manager" class="px-6 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors">
+        <a href="https://github.com/bytebldr/evo-download-manager" class="px-6 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors text-center">
           GitHub Source
         </a>
-        <button type="button" data-trigger-flytray class="px-5 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors cursor-pointer">
+        <button type="button" data-trigger-flytray class="px-5 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors cursor-pointer text-center">
           Demo Flytray
         </button>
       </div>
 
       <!-- Compact 4-Metric Strip -->
-      <div class="mt-10 w-full max-w-3xl grid grid-cols-2 sm:grid-cols-4 rounded-xl hairline-all bg-surface/40 overflow-hidden font-mono-tech text-left">
-        <div class="px-4 py-3.5 border-b border-[var(--border-hairline)] sm:border-b-0 sm:border-r">
+      <div class="mt-8 sm:mt-10 w-full max-w-3xl grid grid-cols-2 sm:grid-cols-4 rounded-xl hairline-all bg-surface/40 overflow-hidden font-mono-tech text-left">
+        <div class="px-4 py-3.5 border-b border-r border-[var(--border-hairline)] sm:border-b-0">
           <div class="text-[10px] uppercase tracking-wider text-muted">Idle / NMH</div>
           <div class="text-base font-bold text-[#059669] mt-0.5">1–3 MB</div>
         </div>
@@ -651,7 +675,7 @@
           <div class="text-[10px] uppercase tracking-wider text-muted">Active Engine</div>
           <div class="text-base font-bold text-ink mt-0.5">10–15 MB</div>
         </div>
-        <div class="px-4 py-3.5 sm:border-r border-[var(--border-hairline)]">
+        <div class="px-4 py-3.5 border-r border-[var(--border-hairline)]">
           <div class="text-[10px] uppercase tracking-wider text-muted">Concurrency</div>
           <div class="text-base font-bold text-[#8B5CF6] mt-0.5">1–64 Streams</div>
         </div>
@@ -725,7 +749,7 @@
   <!-- ===================================================================== -->
   <section id="pipeline" class="relative hairline-b">
     <!-- Sticky 5-Stage Stepper / Scrubber Header -->
-    <div class="sticky top-12 z-40 bg-canvas/95 backdrop-blur-md hairline-b">
+    <div class="pipeline-stepper sticky top-12 z-40 bg-canvas hairline-b">
       <div class="max-w-[1440px] mx-auto px-4 sm:px-8 py-2.5 flex items-center justify-between gap-3 overflow-x-auto">
         <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted shrink-0 hidden xl:block">
           CONTINUOUS TRANSFER STORY · UBUNTU-26.04.1.ISO (2.7 GB)
@@ -825,8 +849,8 @@
       </div>
 
       <!-- RIGHT: Sticky Interactive Viewport (All 5 Pixel-Faithful EDM UIs) -->
-      <div class="lg:col-span-8 px-4 sm:px-8 pb-16 lg:pb-0">
-        <div class="lg:sticky lg:top-[104px] lg:h-[calc(100vh-124px)] flex items-center justify-center relative">
+      <div class="lg:col-span-8 px-4 sm:px-8 pb-12 lg:pb-0">
+        <div class="lg:sticky lg:top-[104px] lg:h-[calc(100vh-124px)] flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-0 relative">
 
           <!-- =============================================================== -->
           <!-- STAGE 01: BROWSER COMPANION EXTENSION (Matches Screenshot 2)    -->
