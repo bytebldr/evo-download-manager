@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interfaces — Evo Download Manager (EDM)</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <meta name="description" content="Explore every interface of Evo Download Manager (EDM): Desktop App, Add Download Dialog, Live Status Telemetry, Tray Flyout, and Browser Extension." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/interfaces.html" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --bg-canvas: #F3F1EB; --bg-surface: #ECE9E0; --border-hairline: #D6D2C7; --ink-primary: #0E0E11; --ink-muted: #5E5D58; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background-color: var(--bg-canvas); color: var(--ink-primary); font-family: 'Bricolage Grotesque', -apple-system, sans-serif; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    .font-display { font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: -0.04em; }
+    .font-serif-editorial { font-family: 'Instrument Serif', Georgia, serif; letter-spacing: -0.01em; }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .hairline-b { border-bottom: 1px solid var(--border-hairline); }
+    .hairline-t { border-top: 1px solid var(--border-hairline); }
+    .hairline-all { border: 1px solid var(--border-hairline); }
+    .text-ink { color: var(--ink-primary); }
+    .text-muted { color: var(--ink-muted); }
+    .bg-canvas { background-color: var(--bg-canvas); }
+    .bg-surface { background-color: var(--bg-surface); }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(139, 92, 246, 0.35);
+      border-radius: 999px;
+      border: 2px solid var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(139, 92, 246, 0.65);
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition {
+      navigation: auto;
+    }
+    ::view-transition-old(root) {
+      animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+    }
+    ::view-transition-new(root) {
+      animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes edmPageOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    @keyframes edmPageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main, #top {
+      animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root),
+      main, #top {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas/95 backdrop-blur-md hairline-b flex items-center">
+    <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
+      <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
+        <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
+        <span class="font-mono-tech text-[11px] font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.1</span>
+      </a>
+      <!-- Center: Live Scroll-Linked Byte-Offset & Segmented Violet Progress Bar -->
+      <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
+        <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
+          <span id="nav-byte-offset">0x00000000</span>
+          <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
+        </div>
+        <div id="nav-segments" class="w-full h-[3px] grid grid-cols-8 gap-1">
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="0"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="1"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="2"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="3"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="4"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="5"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="6"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="7"></div></div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4 sm:gap-5 shrink-0">
+        <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
+          <a href="./about.html" class="hover:text-ink transition-colors">About</a>
+          <a href="./interfaces.html" class="text-ink font-semibold">Interfaces</a>
+          <a href="./features.html" class="hover:text-ink transition-colors">Features</a>
+          <a href="./benchmarks.html" class="hover:text-ink transition-colors">Benchmarks</a>
+          <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
+        </nav>
+        <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">Get EDM</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 pt-24 pb-20">
+    <div class="max-w-5xl mx-auto px-6 sm:px-10 space-y-16">
+
+      <div>
+        <nav aria-label="Breadcrumb" class="font-mono-tech text-[11px] text-muted mb-6 flex items-center gap-2">
+          <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+          <span>/</span>
+          <span class="text-ink font-medium">Interfaces</span>
+        </nav>
+        <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-3">UI SHOWCASE · FIVE PURPOSE-BUILT SURFACES</div>
+        <h1 class="font-display text-4xl sm:text-6xl font-bold text-ink leading-[1.05]">
+          Designed to stay <span class="font-serif-editorial italic font-normal text-[#8B5CF6]">out of your way.</span>
+        </h1>
+        <p class="mt-4 text-base sm:text-lg text-muted max-w-2xl leading-relaxed">
+          Every EDM surface loads only when needed—from the browser companion popup to the full desktop queue and live per-connection telemetry inspector.
+        </p>
+      </div>
+
+      <!-- 01 Desktop App -->
+      <article class="rounded-2xl hairline-all bg-surface/40 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-7 rounded-xl overflow-hidden hairline-all bg-[#0A0A0F] shadow-xl">
+          <img src="./images/desktop-app.png" alt="EDM Desktop Application main window" class="w-full h-auto block" loading="lazy" />
+        </div>
+        <div class="lg:col-span-5">
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-2">01 · MAIN DESKTOP APP</div>
+          <h2 class="font-display text-3xl font-bold text-ink">Queue, Categories &amp; Speed Controls</h2>
+          <p class="mt-3 text-sm text-muted leading-relaxed">
+            Manage active, queued, paused, and completed downloads in one crisp dark dashboard with instant search, global speed limits, scheduler controls, and per-task actions (pause, resume, refresh expired link, open folder).
+          </p>
+        </div>
+      </article>
+
+      <!-- 02 Add Download -->
+      <article class="rounded-2xl hairline-all bg-surface/40 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-5 order-2 lg:order-1">
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#10B981] mb-2">02 · ADD DOWNLOAD POPUP</div>
+          <h2 class="font-display text-3xl font-bold text-ink">Header Probe Before a Byte Lands</h2>
+          <p class="mt-3 text-sm text-muted leading-relaxed">
+            Inspect file size, MIME type, filename, and <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">Accept-Ranges</code> support before starting. Choose destination folder, category, or queue position—or drop a <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">.torrent</code> file directly.
+          </p>
+        </div>
+        <div class="lg:col-span-7 order-1 lg:order-2 rounded-xl overflow-hidden hairline-all bg-[#0A0A0F] shadow-xl">
+          <img src="./images/add-download.png" alt="EDM Add Download dialog" class="w-full h-auto block" loading="lazy" />
+        </div>
+      </article>
+
+      <!-- 03 Download Status -->
+      <article class="rounded-2xl hairline-all bg-surface/40 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-7 rounded-xl overflow-hidden hairline-all bg-[#0A0A0F] shadow-xl">
+          <img src="./images/download-status.png" alt="EDM live download status and telemetry view" class="w-full h-auto block" loading="lazy" />
+        </div>
+        <div class="lg:col-span-5">
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#38BDF8] mb-2">03 · LIVE TELEMETRY</div>
+          <h2 class="font-display text-3xl font-bold text-ink">Per-Connection Segment Progress</h2>
+          <p class="mt-3 text-sm text-muted leading-relaxed">
+            Watch aggregate speed curves, elapsed time (automatically frozen on completion), ETA, and every parallel byte-range segment updating smoothly in real time.
+          </p>
+        </div>
+      </article>
+
+      <!-- 04 Browser Extension & 05 Tray Flyout -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <article class="rounded-2xl hairline-all bg-surface/40 p-6 flex flex-col gap-5">
+          <div class="rounded-xl overflow-hidden hairline-all bg-[#0A0A0F] shadow-md flex items-center justify-center p-4">
+            <img src="./images/browser-extension.png" alt="EDM Browser Extension dashboard popup" class="max-h-[340px] w-auto object-contain rounded" loading="lazy" />
+          </div>
+          <div>
+            <div class="font-mono-tech text-[10px] uppercase tracking-widest text-[#8B5CF6] mb-1.5">04 · BROWSER EXTENSION</div>
+            <h2 class="font-display text-2xl font-bold text-ink">Live Dashboard Popup</h2>
+            <p class="mt-2 text-xs text-muted leading-relaxed">
+              Monitor speeds, pause/resume tasks, inspect detected HLS/DASH/MP4 media streams, refresh expired links inline, and run bridge diagnostics right inside Chrome, Edge, Brave, or Firefox.
+            </p>
+          </div>
+        </article>
+
+        <article class="rounded-2xl hairline-all bg-surface/40 p-6 flex flex-col gap-5">
+          <div class="rounded-xl overflow-hidden hairline-all bg-[#0A0A0F] shadow-md flex items-center justify-center p-4">
+            <img src="./images/tray-flyout.png" alt="EDM System Tray Flyout mini window" class="max-h-[340px] w-auto object-contain rounded" loading="lazy" />
+          </div>
+          <div>
+            <div class="font-mono-tech text-[10px] uppercase tracking-widest text-[#D97706] mb-1.5">05 · TRAY FLYOUT</div>
+            <h2 class="font-display text-2xl font-bold text-ink">Compact Progress Overlay</h2>
+            <p class="mt-2 text-xs text-muted leading-relaxed">
+              Keep an eye on active downloads without keeping the full window open—displays live speed, progress shimmer, quick pause/resume, and opens the completed file with one click.
+            </p>
+          </div>
+        </article>
+      </div>
+
+      <!-- Workflow Features Grid -->
+      <section>
+        <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-4">EVERYDAY WORKFLOW DETAILS</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Smart Queue Control</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Cap simultaneous downloads (e.g. 1 at a time). Failed tasks never stall the rest of the queue, and queued tasks re-probe fresh links automatically.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Expired Link Recovery</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">When temporary URLs expire, EDM marks them clearly, keeps partial data intact, and lets you paste a refreshed URL to resume cleanly.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Smooth Speed Limits</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Apply global speed caps refilled smoothly via token buckets so video calls and browsing stay responsive during heavy downloads.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Domain Exclusions</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Skip automatic capture on specific websites or small files via simple threshold and exclusion rules in extension settings.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Built-in Bridge Diagnostics</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">One-click health checks inside the extension popup verify WebSocket connectivity, NMH registration, and version alignment.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-display text-base font-bold text-ink">Frozen Elapsed Timer</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Elapsed duration accurately freezes the moment a download completes instead of continuing to tick upward.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CTA Strip -->
+      <section class="p-8 rounded-2xl hairline-all bg-surface/50 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+        <div>
+          <div class="font-display text-2xl font-bold text-ink">Experience it on Windows</div>
+          <div class="font-mono-tech text-xs text-muted mt-1">Install EDM v0.2.1 and pair it with Chrome, Edge, Brave, or Firefox.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href="./download.html" class="px-5 py-3 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium hover:opacity-90 transition-opacity">Get EDM v0.2.1</a>
+          <a href="./specs.html" class="px-5 py-3 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium hover:bg-surface transition-colors">Read Technical Specs</a>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <footer class="py-8 hairline-t">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
+      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
+      <div class="flex items-center gap-4 flex-wrap">
+        <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+        <span>·</span>
+        <a href="./download.html" class="hover:text-ink transition-colors">Download</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./nav-progress.js" defer></script>
+</body>
+</html>

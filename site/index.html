@@ -278,29 +278,6 @@
         animation: none !important;
       }
     }
-    }
-
-    /* Custom Range Slider for Simulator */
-    input[type="range"].swiss-slider {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 100%;
-      height: 2px;
-      background: var(--border-hairline);
-      outline: none;
-    }
-
-    input[type="range"].swiss-slider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 16px;
-      height: 16px;
-      border-radius: 2px;
-      background: var(--ink-primary);
-      border: 2px solid var(--bg-canvas);
-      cursor: pointer;
-      box-shadow: 0 0 0 1px var(--ink-primary);
-    }
 
     /* Live Demo Flytray Toast in bottom-right of browser viewport */
     #live-flytray-toast {
@@ -343,6 +320,59 @@
         display: flex;
       }
     }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(139, 92, 246, 0.35);
+      border-radius: 999px;
+      border: 2px solid var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(139, 92, 246, 0.65);
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition {
+      navigation: auto;
+    }
+    ::view-transition-old(root) {
+      animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+    }
+    ::view-transition-new(root) {
+      animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes edmPageOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    @keyframes edmPageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main, #top {
+      animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root),
+      main, #top {
+        animation: none !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -351,7 +381,7 @@
   <!-- 0. PERSISTENT SCROLL-LINKED TELEMETRY BAR (TOP EDGE)                  -->
   <!-- ===================================================================== -->
   <header class="fixed top-0 left-0 right-0 z-50 h-12 bg-canvas/90 backdrop-blur-md hairline-b">
-    <div class="max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+    <div class="relative max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
       <!-- Left: Brand & Version -->
       <a href="#top" class="flex items-center gap-2.5 shrink-0 group">
         <img src="./logo.png" alt="Evo Download Manager Logo" width="24" height="24" class="w-6 h-6 rounded-md object-contain" />
@@ -360,7 +390,7 @@
       </a>
 
       <!-- Center: Live Scroll-Linked Byte-Offset & Segmented Violet Progress Bar -->
-      <div class="hidden md:flex flex-col items-center justify-center flex-1 max-w-md px-4">
+      <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
         <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
           <span id="nav-byte-offset">0x00000000</span>
           <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
@@ -380,15 +410,15 @@
       <!-- Right: Quick Stage Links + Inverted Get EDM CTA -->
       <div class="flex items-center gap-4 sm:gap-5 shrink-0">
         <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
-          <a href="#top" data-lenis-link class="hover:text-ink transition-colors">Overview</a>
-          <a href="#about" data-lenis-link class="hover:text-ink transition-colors">About</a>
-          <a href="#pipeline" data-lenis-link class="hover:text-ink transition-colors">Interface</a>
-          <a href="#benchmarks" data-lenis-link class="hover:text-ink transition-colors">Benchmarks</a>
-          <a href="#manifest" data-lenis-link class="hover:text-ink transition-colors">Specs</a>
+          <a href="./about.html" class="hover:text-ink transition-colors">About</a>
+          <a href="./interfaces.html" class="hover:text-ink transition-colors">Interfaces</a>
+          <a href="./features.html" class="hover:text-ink transition-colors">Features</a>
+          <a href="./benchmarks.html" class="hover:text-ink transition-colors">Benchmarks</a>
+          <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
         </nav>
-        <button type="button" data-trigger-flytray class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity cursor-pointer">
+        <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">
           Get EDM
-        </button>
+        </a>
       </div>
     </div>
   </header>
@@ -396,7 +426,7 @@
   <!-- ===================================================================== -->
   <!-- 1. EDITORIAL HERO SECTION                                             -->
   <!-- ===================================================================== -->
-  <section id="top" class="pt-12 hairline-b relative overflow-hidden">
+  <section id="top" class="pt-12 hairline-b relative z-30">
     <div class="max-w-4xl mx-auto px-6 sm:px-10 pt-8 pb-10 sm:pt-10 sm:pb-12 lg:pt-12 lg:pb-14 flex flex-col items-center text-center">
       <!-- Animated EDM Logo Emblem -->
       <div class="relative flex items-center justify-center mb-5">
@@ -422,10 +452,106 @@
       </p>
 
       <div class="mt-7 flex flex-wrap items-center justify-center gap-3.5 shrink-0">
-        <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-6 py-3.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
-          <span>Download EDM v0.2.1</span>
-          <span class="opacity-60">Windows x64</span>
-        </a>
+        <!-- Split Download Button with Platform Dropdown -->
+        <div class="relative inline-flex" id="hero-download-dropdown">
+          <div class="inline-flex items-stretch rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] overflow-hidden">
+            <a id="hero-download-primary" href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="px-5 py-3.5 font-mono-tech text-xs font-medium tracking-wide hover:opacity-90 transition-opacity flex items-center gap-2.5">
+              <svg id="hero-download-icon" class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
+              </svg>
+              <span id="hero-download-label">Download EDM v0.2.1</span>
+              <span id="hero-download-sub" class="opacity-60 hidden sm:inline">Windows x64</span>
+            </a>
+            <button type="button" id="hero-download-toggle" aria-expanded="false" aria-haspopup="menu" aria-controls="hero-download-menu" aria-label="Show other platforms" class="px-3 border-l border-current/20 hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer">
+              <svg id="hero-download-chevron" class="w-4 h-4 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Platform Dropdown Menu -->
+          <div id="hero-download-menu" role="menu" class="hidden absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 w-[310px] sm:w-[330px] rounded-xl bg-[#0F1016] border border-[#242636] p-2 shadow-2xl text-left z-50">
+            <!-- Active: Windows installer -->
+            <a role="menuitem" href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="flex items-center gap-3.5 px-3.5 py-3 rounded-lg bg-[#1A1C28]/80 hover:bg-[#232638] transition-colors">
+              <svg class="w-5 h-5 text-white shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-bold text-white leading-tight">Windows installer</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">setup.exe · Windows 10 and 11</div>
+              </div>
+            </a>
+
+            <!-- Coming soon divider -->
+            <div class="my-1.5 border-t border-[#1E202E]"></div>
+
+            <!-- Coming soon: Windows portable -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">Windows portable</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">portable.zip · coming soon</div>
+              </div>
+            </div>
+
+            <!-- Coming soon: macOS Apple Silicon -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">macOS Apple Silicon</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">.dmg · M1 and later · coming soon</div>
+              </div>
+            </div>
+
+            <!-- Coming soon: macOS Intel -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">macOS Intel</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">.dmg · Intel Macs · coming soon</div>
+              </div>
+            </div>
+
+            <!-- Coming soon: Linux AppImage -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2c-1.8 0-3 1.5-3 3.5 0 .9.2 1.8.4 2.6-.7.8-1.6 2-2.1 3.4-.6 1.7-.7 3.3-.2 4.7-.8.4-1.4 1-1.3 1.7.1.9 1.2 1.4 2.6 1.3.7 0 1.4-.1 1.9-.4.5.3 1.1.5 1.7.5s1.2-.2 1.7-.5c.5.3 1.2.4 1.9.4 1.4.1 2.5-.4 2.6-1.3.1-.7-.5-1.3-1.3-1.7.5-1.4.4-3-.2-4.7-.5-1.4-1.4-2.6-2.1-3.4.2-.8.4-1.7.4-2.6C15 3.5 13.8 2 12 2zm-1.1 3.5a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm2.2 0a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm-1.1 2c.7 0 1.3.4 1.3.8 0 .5-.6.9-1.3.9s-1.3-.4-1.3-.9c0-.4.6-.8 1.3-.8zm0 3.2c1.5 0 2.7 1.8 2.7 4s-1.2 3.3-2.7 3.3-2.7-1.1-2.7-3.3 1.2-4 2.7-4z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">Linux AppImage</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">any distribution · coming soon</div>
+              </div>
+            </div>
+
+            <!-- Coming soon: Linux .deb / .rpm -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2c-1.8 0-3 1.5-3 3.5 0 .9.2 1.8.4 2.6-.7.8-1.6 2-2.1 3.4-.6 1.7-.7 3.3-.2 4.7-.8.4-1.4 1-1.3 1.7.1.9 1.2 1.4 2.6 1.3.7 0 1.4-.1 1.9-.4.5.3 1.1.5 1.7.5s1.2-.2 1.7-.5c.5.3 1.2.4 1.9.4 1.4.1 2.5-.4 2.6-1.3.1-.7-.5-1.3-1.3-1.7.5-1.4.4-3-.2-4.7-.5-1.4-1.4-2.6-2.1-3.4.2-.8.4-1.7.4-2.6C15 3.5 13.8 2 12 2zm-1.1 3.5a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm2.2 0a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm-1.1 2c.7 0 1.3.4 1.3.8 0 .5-.6.9-1.3.9s-1.3-.4-1.3-.9c0-.4.6-.8 1.3-.8zm0 3.2c1.5 0 2.7 1.8 2.7 4s-1.2 3.3-2.7 3.3-2.7-1.1-2.7-3.3 1.2-4 2.7-4z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">Linux .deb / .rpm</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">Debian, Ubuntu · Fedora · coming soon</div>
+              </div>
+            </div>
+
+            <!-- Coming soon: Android -->
+            <div role="menuitem" aria-disabled="true" class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-lg opacity-45 cursor-not-allowed select-none">
+              <svg class="w-5 h-5 text-[#9CA3AF] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.6 9.48l1.84-3.18a.4.4 0 0 0-.15-.54.39.39 0 0 0-.54.15l-1.88 3.24a11.43 11.43 0 0 0-9.74 0L5.25 5.91a.39.39 0 0 0-.54-.15.4.4 0 0 0-.15.54l1.84 3.18A10.67 10.67 0 0 0 2 18h20a10.67 10.67 0 0 0-4.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>
+              </svg>
+              <div class="min-w-0">
+                <div class="font-display text-sm font-semibold text-[#D1D5DB] leading-tight">Android · APK</div>
+                <div class="font-mono-tech text-[11px] text-[#9CA3AF] mt-0.5">coming soon</div>
+              </div>
+            </div>
+          </div>
+        </div>
         <a href="https://github.com/bytebldr/evo-download-manager" class="px-6 py-3.5 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium tracking-wide hover:bg-surface transition-colors">
           GitHub Source
         </a>
@@ -436,15 +562,15 @@
 
       <!-- Compact 4-Metric Strip -->
       <div class="mt-10 w-full max-w-3xl grid grid-cols-2 sm:grid-cols-4 rounded-xl hairline-all bg-surface/40 overflow-hidden font-mono-tech text-left">
-        <div class="px-4 py-3.5 hairline-b sm:border-b-0 sm:hairline-r">
+        <div class="px-4 py-3.5 border-b border-[var(--border-hairline)] sm:border-b-0 sm:border-r">
           <div class="text-[10px] uppercase tracking-wider text-muted">Idle / NMH</div>
           <div class="text-base font-bold text-[#059669] mt-0.5">1–3 MB</div>
         </div>
-        <div class="px-4 py-3.5 hairline-b sm:border-b-0 sm:hairline-r">
+        <div class="px-4 py-3.5 border-b border-[var(--border-hairline)] sm:border-b-0 sm:border-r">
           <div class="text-[10px] uppercase tracking-wider text-muted">Active Engine</div>
           <div class="text-base font-bold text-ink mt-0.5">10–15 MB</div>
         </div>
-        <div class="px-4 py-3.5 sm:hairline-r">
+        <div class="px-4 py-3.5 sm:border-r border-[var(--border-hairline)]">
           <div class="text-[10px] uppercase tracking-wider text-muted">Concurrency</div>
           <div class="text-base font-bold text-[#8B5CF6] mt-0.5">1–64 Streams</div>
         </div>
@@ -625,6 +751,10 @@
           <!-- STAGE 01: BROWSER COMPANION EXTENSION (Matches Screenshot 2)    -->
           <!-- =============================================================== -->
           <div class="stage-panel is-active" data-panel="0">
+            <div class="w-full max-w-[560px] rounded-2xl hairline-all bg-surface/60 px-5 sm:px-8 pt-11 pb-6 sm:pb-8 flex flex-col items-center justify-center relative">
+              <div class="absolute top-4 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
+                BROWSER TOOLBAR · EXTENSION POPUP
+              </div>
             <div class="w-full max-w-[390px]">
               <!-- Minimal Browser Extension Anchor Bar -->
               <div class="flex items-center justify-between px-3 py-2 mb-2 rounded-lg bg-[#16161E] border border-[#262634] font-mono-tech text-[10px] text-[#8E8D99]">
@@ -760,12 +890,17 @@
                 </div>
               </div>
             </div>
+            </div>
           </div>
 
           <!-- =============================================================== -->
           <!-- STAGE 02: ADD DOWNLOAD MODAL (Matches Screenshot 1)             -->
           <!-- =============================================================== -->
           <div class="stage-panel" data-panel="1">
+            <div class="w-full max-w-[640px] rounded-2xl hairline-all bg-surface/60 px-5 sm:px-8 pt-11 pb-6 sm:pb-8 flex flex-col items-center justify-center relative">
+              <div class="absolute top-4 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
+                INGESTION · ADD DOWNLOAD POPUP
+              </div>
             <div class="edm-window w-full max-w-[560px] overflow-hidden">
               <!-- Modal Header -->
               <div class="px-5 py-3.5 border-b border-[#1D1D28] flex items-center justify-between">
@@ -857,12 +992,17 @@
                 <button type="button" class="px-4 py-2 rounded-lg bg-[#14141C] border border-[#262634] text-[#A1A1AA] text-xs font-medium cursor-pointer">Cancel</button>
               </div>
             </div>
+            </div>
           </div>
 
           <!-- =============================================================== -->
           <!-- STAGE 03: FULL DESKTOP APPLICATION WINDOW (Matches Screenshot 4)-->
           <!-- =============================================================== -->
           <div class="stage-panel" data-panel="2">
+            <div class="w-full max-w-[820px] rounded-2xl hairline-all bg-surface/60 px-4 sm:px-7 pt-11 pb-5 sm:pb-7 flex flex-col items-center justify-center relative">
+              <div class="absolute top-4 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
+                DESKTOP WORKSPACE · MAIN APP
+              </div>
             <div class="edm-window w-full max-w-[740px] overflow-hidden flex flex-col">
               <!-- Top Titlebar -->
               <div class="px-4 py-2.5 border-b border-[#1B1B26] flex items-center justify-between gap-3 bg-[#0C0C12]">
@@ -970,25 +1110,30 @@
                 </div>
               </div>
             </div>
+            </div>
           </div>
 
           <!-- =============================================================== -->
           <!-- STAGE 04: DEEP ENGINE TELEMETRY MODAL (Matches Screenshot 5)    -->
           <!-- =============================================================== -->
           <div class="stage-panel" data-panel="3">
-            <div class="edm-window w-full max-w-[680px] overflow-hidden">
+            <div class="w-full max-w-[660px] rounded-2xl hairline-all bg-surface/60 px-4 sm:px-6 pt-10 pb-4 sm:pb-5 flex flex-col items-center justify-center relative">
+              <div class="absolute top-3.5 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
+                ENGINE INSPECTOR · LIVE TELEMETRY
+              </div>
+            <div class="edm-window w-full max-w-[600px] overflow-hidden">
               <!-- Modal Header -->
-              <div class="px-5 py-3 border-b border-[#1E1E2A] flex items-center justify-between">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <img src="./logo.png" alt="EDM Logo" width="18" height="18" class="w-[18px] h-[18px] rounded object-contain shrink-0" />
-                  <span class="text-xs sm:text-sm font-semibold text-white truncate">Download Status — ubuntu-26.04.1-live-server-amd64.iso</span>
+              <div class="px-4 py-2.5 border-b border-[#1E1E2A] flex items-center justify-between">
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="./logo.png" alt="EDM Logo" width="16" height="16" class="w-4 h-4 rounded object-contain shrink-0" />
+                  <span class="text-xs font-semibold text-white truncate">Download Status — ubuntu-26.04.1-live-server-amd64.iso</span>
                 </div>
-                <span class="text-[#6E6E7C] text-base">×</span>
+                <span class="text-[#6E6E7C] text-base leading-none">×</span>
               </div>
 
-              <div class="p-4 sm:p-5 space-y-4">
+              <div class="p-3.5 sm:p-4 space-y-2.5">
                 <!-- 4-Column Top Telemetry Strip -->
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pb-3.5 border-b border-[#1B1B26]">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pb-2.5 border-b border-[#1B1B26]">
                   <div>
                     <div class="text-[10px] text-[#71717A] mb-1">Status</div>
                     <div class="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -1034,9 +1179,9 @@
                 </div>
 
                 <!-- Live 60fps Throughput Bezier Chart -->
-                <div class="p-3 rounded-xl bg-[#07070B] border border-[#1B1B26]">
-                  <canvas id="telemetry-chart-canvas" class="w-full h-[126px] block"></canvas>
-                  <div class="mt-2.5 pt-2.5 border-t border-[#181822] flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px]">
+                <div class="p-2.5 rounded-xl bg-[#07070B] border border-[#1B1B26]">
+                  <canvas id="telemetry-chart-canvas" class="w-full h-[90px] block"></canvas>
+                  <div class="mt-2 pt-2 border-t border-[#181822] flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[10px]">
                     <div class="flex items-center gap-3">
                       <span class="flex items-center gap-1.5">
                         <span class="px-1 py-0.5 rounded bg-[#8B5CF6]/25 text-[#C4B5FD] text-[9px]">↓</span>
@@ -1110,19 +1255,20 @@
                 </div>
               </div>
             </div>
+            </div>
           </div>
 
           <!-- =============================================================== -->
           <!-- STAGE 05: DESKTOP CORNER FLYTRAY (Matches Screenshot 3)         -->
           <!-- =============================================================== -->
           <div class="stage-panel" data-panel="4">
-            <div class="w-full max-w-[540px] rounded-2xl hairline-all bg-surface/60 p-6 sm:p-8 flex flex-col justify-end min-h-[340px] relative overflow-hidden">
+            <div class="w-full max-w-[540px] rounded-2xl hairline-all bg-surface/60 px-6 sm:px-8 pt-12 pb-6 sm:pb-8 flex flex-col items-center justify-center min-h-[340px] relative overflow-hidden">
               <div class="absolute top-4 left-5 font-mono-tech text-[10px] uppercase tracking-widest text-muted">
                 DESKTOP CORNER · TRAY FLYOUT
               </div>
 
-              <!-- Flytray Card Gliding Out From Bottom-Right -->
-              <div class="edm-window w-full max-w-[390px] ml-auto overflow-hidden">
+              <!-- Flytray Card Centered Inside Frame -->
+              <div class="edm-window w-full max-w-[390px] mx-auto overflow-hidden">
                 <!-- Header -->
                 <div class="px-4 py-3 border-b border-[#1C1C26] flex items-center justify-between">
                   <div class="flex items-center gap-2">
@@ -1171,7 +1317,7 @@
               </div>
 
               <!-- Stylized Windows Taskbar Strip -->
-              <div class="mt-4 pt-3 hairline-t flex items-center justify-end gap-4 font-mono-tech text-[10px] text-muted">
+              <div class="w-full mt-5 pt-3 hairline-t flex items-center justify-end gap-4 font-mono-tech text-[10px] text-muted">
                 <span>ENG</span>
                 <span>10:24 PM</span>
               </div>
@@ -1233,7 +1379,7 @@
                   <span class="text-[#059669] font-semibold">1–3 MB</span>
                   <span class="text-[10px] text-muted">0 MB after exit</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#10B981]" style="width: 1.5%"></div>
                 </div>
               </div>
@@ -1242,7 +1388,7 @@
                   <span class="text-[#059669] font-semibold">10–15 MB</span>
                   <span class="text-[10px] text-muted">Up to 64 streams</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#10B981]" style="width: 3%"></div>
                 </div>
               </div>
@@ -1259,7 +1405,7 @@
                   <span class="text-ink font-medium">15–35 MB</span>
                   <span class="text-[10px] text-muted">~10× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#38BDF8]" style="width: 9%"></div>
                 </div>
               </div>
@@ -1268,7 +1414,7 @@
                   <span class="text-ink font-medium">30–60 MB</span>
                   <span class="text-[10px] text-muted">~3.5× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#38BDF8]" style="width: 11%"></div>
                 </div>
               </div>
@@ -1285,7 +1431,7 @@
                   <span class="text-ink font-medium">40–80 MB</span>
                   <span class="text-[10px] text-muted">~25× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#8B5CF6]" style="width: 22%"></div>
                 </div>
               </div>
@@ -1294,7 +1440,7 @@
                   <span class="text-ink font-medium">80–130 MB</span>
                   <span class="text-[10px] text-muted">~8× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#8B5CF6]" style="width: 24%"></div>
                 </div>
               </div>
@@ -1311,7 +1457,7 @@
                   <span class="text-ink font-medium">120–150 MB</span>
                   <span class="text-[10px] text-muted">~55× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#F59E0B]" style="width: 48%"></div>
                 </div>
               </div>
@@ -1320,7 +1466,7 @@
                   <span class="text-ink font-medium">130–200 MB</span>
                   <span class="text-[10px] text-muted">~13× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#F59E0B]" style="width: 36%"></div>
                 </div>
               </div>
@@ -1337,7 +1483,7 @@
                   <span class="text-ink font-medium">150–300 MB</span>
                   <span class="text-[10px] text-muted">~90× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#EF4444]" style="width: 85%"></div>
                 </div>
               </div>
@@ -1346,7 +1492,7 @@
                   <span class="text-ink font-medium">250–600+ MB</span>
                   <span class="text-[10px] text-muted">~30× EDM</span>
                 </div>
-                <div class="h-2 rounded-full bg-black/10 overflow-hidden">
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                   <div class="h-full rounded-full bg-[#EF4444]" style="width: 100%"></div>
                 </div>
               </div>
@@ -1428,7 +1574,7 @@
                 <th class="px-5 py-3.5 font-medium">JDownloader 2</th>
               </tr>
             </thead>
-            <tbody class="font-mono-tech text-xs divide-y divide-[var(--hairline-color)]">
+            <tbody class="font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
               <tr>
                 <td class="px-5 py-3.5 text-ink font-medium">Core Runtime</td>
                 <td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">Rust + Tauri 2</td>
@@ -1619,7 +1765,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- JAVASCRIPT: LENIS, SCROLL ENGINE, CANVASES, 64-STREAM SIMULATOR       -->
+  <!-- JAVASCRIPT: LENIS, SCROLL ENGINE, TELEMETRY CANVAS & FLYTRAY DEMO     -->
   <!-- ===================================================================== -->
   <script>
     (function () {
@@ -1729,8 +1875,10 @@
         scrollVelocity = Math.min(45, scrollVelocity + delta * 0.22);
         lastScrollY = scrollY;
 
-        // Detect active stage on desktop via viewport midpoint
-        if (window.innerWidth >= 1024) {
+        const pipelineRect = document.getElementById('pipeline').getBoundingClientRect();
+        if (pipelineRect.bottom < window.innerHeight * 0.35 || pipelineRect.top > window.innerHeight * 0.7) {
+          document.body.classList.remove('darkroom-active');
+        } else if (window.innerWidth >= 1024) {
           const mid = window.innerHeight * 0.48;
           let activeIdx = currentStage;
           stageTriggers.forEach((el, idx) => {
@@ -1739,14 +1887,13 @@
               activeIdx = idx;
             }
           });
-          const pipelineRect = document.getElementById('pipeline').getBoundingClientRect();
-          if (pipelineRect.bottom < window.innerHeight * 0.35 || pipelineRect.top > window.innerHeight * 0.7) {
-            document.body.classList.remove('darkroom-active');
-          } else if (activeIdx !== currentStage) {
+          if (activeIdx !== currentStage) {
             setActiveStage(activeIdx);
           } else if (activeIdx === 3) {
             document.body.classList.add('darkroom-active');
           }
+        } else if (currentStage === 3) {
+          document.body.classList.add('darkroom-active');
         }
       }
 
@@ -2035,6 +2182,75 @@
           if (toast) toast.classList.remove('is-open');
           clearInterval(toastTimer);
         });
+      }
+
+      /* -------------------------------------------------------------------
+       * HERO PLATFORM DOWNLOAD DROPDOWN
+       * ------------------------------------------------------------------- */
+      const dlDropdown = document.getElementById('hero-download-dropdown');
+      const dlToggle = document.getElementById('hero-download-toggle');
+      const dlMenu = document.getElementById('hero-download-menu');
+      const dlChevron = document.getElementById('hero-download-chevron');
+
+      if (dlDropdown && dlToggle && dlMenu) {
+        const setDlOpen = (open) => {
+          dlMenu.classList.toggle('hidden', !open);
+          dlToggle.setAttribute('aria-expanded', String(open));
+          if (dlChevron) dlChevron.classList.toggle('rotate-180', open);
+        };
+
+        dlToggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          setDlOpen(dlMenu.classList.contains('hidden'));
+        });
+
+        document.addEventListener('click', (e) => {
+          if (!dlDropdown.contains(e.target)) setDlOpen(false);
+        });
+
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') setDlOpen(false);
+        });
+
+        // Auto-detect visitor OS and update the primary hero button
+        const dlPrimary = document.getElementById('hero-download-primary');
+        const dlIcon = document.getElementById('hero-download-icon');
+        const dlLabel = document.getElementById('hero-download-label');
+        const dlSub = document.getElementById('hero-download-sub');
+        const rawPlatform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '').toLowerCase();
+        const ua = (navigator.userAgent || '').toLowerCase();
+
+        const OS_PRESETS = {
+          mac: {
+            label: 'macOS — Coming Soon',
+            sub: 'Planned',
+            path: 'M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3z'
+          },
+          android: {
+            label: 'Android — Coming Soon',
+            sub: 'APK Planned',
+            path: 'M17.6 9.48l1.84-3.18a.4.4 0 0 0-.15-.54.39.39 0 0 0-.54.15l-1.88 3.24a11.43 11.43 0 0 0-9.74 0L5.25 5.91a.39.39 0 0 0-.54-.15.4.4 0 0 0-.15.54l1.84 3.18A10.67 10.67 0 0 0 2 18h20a10.67 10.67 0 0 0-4.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z'
+          },
+          linux: {
+            label: 'Linux — Coming Soon',
+            sub: 'Planned',
+            path: 'M12 2c-1.8 0-3 1.5-3 3.5 0 .9.2 1.8.4 2.6-.7.8-1.6 2-2.1 3.4-.6 1.7-.7 3.3-.2 4.7-.8.4-1.4 1-1.3 1.7.1.9 1.2 1.4 2.6 1.3.7 0 1.4-.1 1.9-.4.5.3 1.1.5 1.7.5s1.2-.2 1.7-.5c.5.3 1.2.4 1.9.4 1.4.1 2.5-.4 2.6-1.3.1-.7-.5-1.3-1.3-1.7.5-1.4.4-3-.2-4.7-.5-1.4-1.4-2.6-2.1-3.4.2-.8.4-1.7.4-2.6C15 3.5 13.8 2 12 2zm-1.1 3.5a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm2.2 0a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm-1.1 2c.7 0 1.3.4 1.3.8 0 .5-.6.9-1.3.9s-1.3-.4-1.3-.9c0-.4.6-.8 1.3-.8zm0 3.2c1.5 0 2.7 1.8 2.7 4s-1.2 3.3-2.7 3.3-2.7-1.1-2.7-3.3 1.2-4 2.7-4z'
+          }
+        };
+
+        let detected = null;
+        if (ua.includes('android')) detected = OS_PRESETS.android;
+        else if (rawPlatform.includes('mac') || ua.includes('macintosh')) detected = OS_PRESETS.mac;
+        else if (rawPlatform.includes('linux') || ua.includes('linux')) detected = OS_PRESETS.linux;
+
+        if (detected && dlPrimary && dlIcon && dlLabel && dlSub) {
+          dlLabel.textContent = detected.label;
+          dlSub.textContent = detected.sub;
+          const pathEl = dlIcon.querySelector('path');
+          if (pathEl) pathEl.setAttribute('d', detected.path);
+          dlPrimary.setAttribute('href', './download.html');
+          dlPrimary.classList.add('opacity-75');
+        }
       }
 
       /* -------------------------------------------------------------------

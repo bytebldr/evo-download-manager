@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Benchmarks — Evo Download Manager (EDM)</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <meta name="description" content="Memory footprint, cold wake latency, installer size, and architecture benchmarks comparing Evo Download Manager (EDM) against IDM, FDM, Motrix, and JDownloader 2." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/benchmarks.html" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --bg-canvas: #F3F1EB; --bg-surface: #ECE9E0; --border-hairline: #D6D2C7; --ink-primary: #0E0E11; --ink-muted: #5E5D58; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background-color: var(--bg-canvas); color: var(--ink-primary); font-family: 'Bricolage Grotesque', -apple-system, sans-serif; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    .font-display { font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: -0.04em; }
+    .font-serif-editorial { font-family: 'Instrument Serif', Georgia, serif; letter-spacing: -0.01em; }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .hairline-b { border-bottom: 1px solid var(--border-hairline); }
+    .hairline-t { border-top: 1px solid var(--border-hairline); }
+    .hairline-all { border: 1px solid var(--border-hairline); }
+    .text-ink { color: var(--ink-primary); }
+    .text-muted { color: var(--ink-muted); }
+    .bg-canvas { background-color: var(--bg-canvas); }
+    .bg-surface { background-color: var(--bg-surface); }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(139, 92, 246, 0.35);
+      border-radius: 999px;
+      border: 2px solid var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(139, 92, 246, 0.65);
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition {
+      navigation: auto;
+    }
+    ::view-transition-old(root) {
+      animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+    }
+    ::view-transition-new(root) {
+      animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes edmPageOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    @keyframes edmPageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main, #top {
+      animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root),
+      main, #top {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas/95 backdrop-blur-md hairline-b flex items-center">
+    <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
+      <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
+        <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
+        <span class="font-mono-tech text-[11px] font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.1</span>
+      </a>
+      <!-- Center: Live Scroll-Linked Byte-Offset & Segmented Violet Progress Bar -->
+      <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
+        <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
+          <span id="nav-byte-offset">0x00000000</span>
+          <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
+        </div>
+        <div id="nav-segments" class="w-full h-[3px] grid grid-cols-8 gap-1">
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="0"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="1"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="2"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="3"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="4"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="5"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="6"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="7"></div></div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4 sm:gap-5 shrink-0">
+        <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
+          <a href="./about.html" class="hover:text-ink transition-colors">About</a>
+          <a href="./interfaces.html" class="hover:text-ink transition-colors">Interfaces</a>
+          <a href="./features.html" class="hover:text-ink transition-colors">Features</a>
+          <a href="./benchmarks.html" class="text-ink font-semibold">Benchmarks</a>
+          <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
+        </nav>
+        <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">Get EDM</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 pt-24 pb-20">
+    <div class="max-w-5xl mx-auto px-6 sm:px-10 space-y-14">
+
+      <div>
+        <nav aria-label="Breadcrumb" class="font-mono-tech text-[11px] text-muted mb-6 flex items-center gap-2">
+          <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+          <span>/</span>
+          <span class="text-ink font-medium">Benchmarks</span>
+        </nav>
+        <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#10B981] mb-3">BENCHMARKS · WINDOWS 11 x64</div>
+        <h1 class="font-display text-4xl sm:text-6xl font-bold text-ink leading-[1.05]">
+          Measured against <span class="font-serif-editorial italic font-normal text-[#8B5CF6]">traditional</span> managers.
+        </h1>
+        <p class="mt-4 text-base sm:text-lg text-muted max-w-2xl leading-relaxed">
+          EDM cuts out always-resident Electron, JVM, and tray-UI bloat—delivering dramatically lower memory consumption, instant NMH wake, and a compact native binary.
+        </p>
+      </div>
+
+      <!-- 01 RAM Comparison -->
+      <section>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <h2 class="font-mono-tech text-xs uppercase tracking-wider text-ink font-semibold">01 · System Memory Footprint (RAM)</h2>
+          <span class="font-mono-tech text-[11px] text-muted">Lower is better · Typical Windows x64 ranges</span>
+        </div>
+        <div class="rounded-xl overflow-hidden hairline-all bg-surface/40">
+          <div class="px-5 py-3 hairline-b grid grid-cols-12 gap-4 font-mono-tech text-[10px] uppercase tracking-wider text-muted">
+            <div class="col-span-12 sm:col-span-4">Download Manager</div>
+            <div class="col-span-6 sm:col-span-4">Background / Tray Idle RAM</div>
+            <div class="col-span-6 sm:col-span-4">Active Multi-Stream RAM</div>
+          </div>
+          <div class="divide-y divide-[var(--border-hairline)]">
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center bg-[#10B981]/[0.06]">
+              <div class="col-span-12 sm:col-span-4">
+                <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-[#10B981]"></span><span class="font-display text-sm font-bold text-ink">Evo Download Manager (EDM)</span></div>
+                <div class="font-mono-tech text-[10px] text-muted mt-0.5">Auto-exits when idle · Headless background engine</div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-[#059669] font-semibold">1–3 MB</span><span class="text-[10px] text-muted">0 MB after exit</span></div>
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#10B981]" style="width:1.5%"></div></div>
+              </div>
+              <div class="col-span-6 sm:col-span-4">
+                <div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-[#059669] font-semibold">10–15 MB</span><span class="text-[10px] text-muted">Up to 64 streams</span></div>
+                <div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#10B981]" style="width:3%"></div></div>
+              </div>
+            </div>
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4"><div class="font-display text-sm font-semibold text-ink">Internet Download Manager (IDM)</div><div class="font-mono-tech text-[10px] text-muted mt-0.5">Native Win32 (IDMan.exe + browser monitor)</div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">15–35 MB</span><span class="text-[10px] text-muted">~10× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#38BDF8]" style="width:9%"></div></div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">30–60 MB</span><span class="text-[10px] text-muted">~3.5× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#38BDF8]" style="width:11%"></div></div></div>
+            </div>
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4"><div class="font-display text-sm font-semibold text-ink">Free Download Manager (FDM)</div><div class="font-mono-tech text-[10px] text-muted mt-0.5">Cross-platform Qt / web-tech UI + BitTorrent</div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">40–80 MB</span><span class="text-[10px] text-muted">~25× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#8B5CF6]" style="width:22%"></div></div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">80–130 MB</span><span class="text-[10px] text-muted">~8× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#8B5CF6]" style="width:24%"></div></div></div>
+            </div>
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4"><div class="font-display text-sm font-semibold text-ink">Motrix</div><div class="font-mono-tech text-[10px] text-muted mt-0.5">Electron (Chromium + Node.js) + aria2</div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">120–150 MB</span><span class="text-[10px] text-muted">~55× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#F59E0B]" style="width:48%"></div></div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">130–200 MB</span><span class="text-[10px] text-muted">~13× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#F59E0B]" style="width:36%"></div></div></div>
+            </div>
+            <div class="px-5 py-4 grid grid-cols-12 gap-4 items-center">
+              <div class="col-span-12 sm:col-span-4"><div class="font-display text-sm font-semibold text-ink">JDownloader 2</div><div class="font-mono-tech text-[10px] text-muted mt-0.5">Java Virtual Machine (JVM) heap + Swing UI</div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">150–300 MB</span><span class="text-[10px] text-muted">~90× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#EF4444]" style="width:85%"></div></div></div>
+              <div class="col-span-6 sm:col-span-4"><div class="flex justify-between font-mono-tech text-xs mb-1.5"><span class="text-ink font-medium">250–600+ MB</span><span class="text-[10px] text-muted">~30× EDM</span></div><div class="h-2 rounded-full bg-[var(--border-hairline)] overflow-hidden"><div class="h-full rounded-full bg-[#EF4444]" style="width:100%"></div></div></div>
+            </div>
+          </div>
+          <div class="px-5 py-2.5 hairline-t font-mono-tech text-[10px] text-muted flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+            <span>Competitor figures represent typical published Windows RAM ranges.</span>
+            <span class="text-[#059669] font-medium">WebView2 UI only loads when main window is open (~45–65 MB)</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 Footprint, Startup & Idle Tax -->
+      <section class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div class="p-6 rounded-xl hairline-all bg-surface/40">
+          <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#8B5CF6] mb-1">INSTALLER SIZE (WINDOWS x64)</div>
+          <div class="font-display text-3xl font-bold text-ink">~12 MB</div>
+          <div class="mt-4 space-y-2 font-mono-tech text-xs">
+            <div class="flex justify-between text-[#059669] font-semibold"><span>EDM v0.2.1</span><span>~12 MB</span></div>
+            <div class="flex justify-between text-muted"><span>IDM</span><span>~11–14 MB</span></div>
+            <div class="flex justify-between text-muted"><span>FDM</span><span>~55–75 MB</span></div>
+            <div class="flex justify-between text-muted"><span>Motrix</span><span>~90–180 MB</span></div>
+            <div class="flex justify-between text-muted"><span>JDownloader 2</span><span>~100–160 MB</span></div>
+          </div>
+        </div>
+        <div class="p-6 rounded-xl hairline-all bg-surface/40">
+          <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#10B981] mb-1">COLD WAKE TO FIRST BYTE</div>
+          <div class="font-display text-3xl font-bold text-ink">&lt; 120 ms</div>
+          <div class="mt-4 space-y-2 font-mono-tech text-xs">
+            <div class="flex justify-between text-[#059669] font-semibold"><span>EDM (NMH → Rust)</span><span>&lt; 0.12 s</span></div>
+            <div class="flex justify-between text-muted"><span>IDM (Tray)</span><span>~0.2 s</span></div>
+            <div class="flex justify-between text-muted"><span>FDM</span><span>~0.8–1.5 s</span></div>
+            <div class="flex justify-between text-muted"><span>Motrix</span><span>~1.5–2.8 s</span></div>
+            <div class="flex justify-between text-muted"><span>JDownloader 2</span><span>~3.0–6.0 s</span></div>
+          </div>
+        </div>
+        <div class="p-6 rounded-xl hairline-all bg-surface/40">
+          <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#38BDF8] mb-1">IDLE RAM LOCK</div>
+          <div class="font-display text-3xl font-bold text-ink">0 MB</div>
+          <div class="mt-4 space-y-2 font-mono-tech text-xs">
+            <div class="flex justify-between text-[#059669] font-semibold"><span>EDM (Auto-Exit)</span><span>0 MB (1–3 MB NMH)</span></div>
+            <div class="flex justify-between text-muted"><span>IDM</span><span>15–35 MB locked</span></div>
+            <div class="flex justify-between text-muted"><span>FDM</span><span>40–80 MB locked</span></div>
+            <div class="flex justify-between text-muted"><span>Motrix</span><span>120–150 MB locked</span></div>
+            <div class="flex justify-between text-muted"><span>JDownloader 2</span><span>150–300 MB locked</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 Matrix -->
+      <section>
+        <h2 class="font-mono-tech text-xs uppercase tracking-wider text-ink font-semibold mb-4">03 · Engine &amp; Architecture Matrix</h2>
+        <div class="rounded-xl overflow-x-auto hairline-all bg-surface/40">
+          <table class="w-full text-left border-collapse min-w-[720px]">
+            <thead>
+              <tr class="hairline-b font-mono-tech text-[10px] uppercase tracking-wider text-muted">
+                <th class="px-5 py-3.5 font-medium">Capability</th>
+                <th class="px-5 py-3.5 font-semibold text-[#059669] bg-[#10B981]/[0.06]">EDM v0.2.1</th>
+                <th class="px-5 py-3.5 font-medium">IDM</th>
+                <th class="px-5 py-3.5 font-medium">FDM</th>
+                <th class="px-5 py-3.5 font-medium">Motrix</th>
+                <th class="px-5 py-3.5 font-medium">JDownloader 2</th>
+              </tr>
+            </thead>
+            <tbody class="font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
+              <tr><td class="px-5 py-3.5 text-ink font-medium">Core Runtime</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">Rust + Tauri 2</td><td class="px-5 py-3.5 text-muted">Win32 C++</td><td class="px-5 py-3.5 text-muted">Qt / Web UI</td><td class="px-5 py-3.5 text-muted">Electron + aria2</td><td class="px-5 py-3.5 text-muted">Java (JVM)</td></tr>
+              <tr><td class="px-5 py-3.5 text-ink font-medium">Parallel HTTP Streams</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">1–64 Adaptive</td><td class="px-5 py-3.5 text-muted">Up to 32</td><td class="px-5 py-3.5 text-muted">Up to 20</td><td class="px-5 py-3.5 text-muted">16 (64 aria2)</td><td class="px-5 py-3.5 text-muted">Up to 20</td></tr>
+              <tr><td class="px-5 py-3.5 text-ink font-medium">Auto-Exit When Idle</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">Yes (0 MB)</td><td class="px-5 py-3.5 text-muted">No (Tray)</td><td class="px-5 py-3.5 text-muted">No (Tray)</td><td class="px-5 py-3.5 text-muted">No (Tray)</td><td class="px-5 py-3.5 text-muted">No (Tray)</td></tr>
+              <tr><td class="px-5 py-3.5 text-ink font-medium">WAL Crash Checkpointing</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">Yes (Per-Segment)</td><td class="px-5 py-3.5 text-muted">Partial</td><td class="px-5 py-3.5 text-muted">Yes</td><td class="px-5 py-3.5 text-muted">aria2 control</td><td class="px-5 py-3.5 text-muted">Yes</td></tr>
+              <tr><td class="px-5 py-3.5 text-ink font-medium">NTFS Sparse + MotW</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">Yes (Both)</td><td class="px-5 py-3.5 text-muted">MotW only</td><td class="px-5 py-3.5 text-muted">Optional</td><td class="px-5 py-3.5 text-muted">falloc</td><td class="px-5 py-3.5 text-muted">No</td></tr>
+              <tr><td class="px-5 py-3.5 text-ink font-medium">License &amp; Telemetry</td><td class="px-5 py-3.5 text-[#059669] font-semibold bg-[#10B981]/[0.06]">GPL-3.0 · 0 Telemetry</td><td class="px-5 py-3.5 text-muted">Paid Proprietary</td><td class="px-5 py-3.5 text-muted">Freeware</td><td class="px-5 py-3.5 text-muted">MIT Open Source</td><td class="px-5 py-3.5 text-muted">GPL / Optional Offers</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Methodology -->
+      <section class="p-6 rounded-xl hairline-all bg-surface/40">
+        <div class="font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-2">METHODOLOGY &amp; TRANSPARENCY</div>
+        <p class="text-xs text-muted leading-relaxed">
+          EDM memory numbers reflect the Windows Task Manager Private Working Set of the headless Rust engine during idle standby (<code class="font-mono-tech text-[0.9em] px-1 py-0.5 rounded bg-surface">1–3 MB</code> NMH, <code class="font-mono-tech text-[0.9em] px-1 py-0.5 rounded bg-surface">0 MB</code> after auto-exit) and active HTTP multi-stream downloads (<code class="font-mono-tech text-[0.9em] px-1 py-0.5 rounded bg-surface">10–15 MB</code>). Opening the full desktop dashboard loads Microsoft Edge WebView2 (<code class="font-mono-tech text-[0.9em] px-1 py-0.5 rounded bg-surface">~45–65 MB</code>) until closed. Competitor figures are typical published Windows ranges and vary with active queue length, BitTorrent peer count, and JVM heap settings.
+        </p>
+      </section>
+
+      <!-- Parallel Engine Targets -->
+      <section>
+        <h2 class="font-mono-tech text-xs uppercase tracking-wider text-ink font-semibold mb-4">04 · Adaptive Engine Reliability &amp; Fairness Goals</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#10B981]">INTEGRITY</div>
+            <div class="font-display text-2xl font-bold text-ink mt-1">100% SHA-256</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Every finished file matches source SHA-256 across pause, resume, queue wait, and forced process kill.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#8B5CF6]">STALL RECOVERY</div>
+            <div class="font-display text-2xl font-bold text-ink mt-1">&lt; 5 s Drop</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Connections stalled for 3 s (or below 25% of median for 5 s) are dropped and reissued with backoff.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#38BDF8]">SCALING</div>
+            <div class="font-display text-2xl font-bold text-ink mt-1">Linear 1 → 64</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Adds 1 connection at a time, stops after 4 non-improving windows, and never climbs to 64 for no gain.</p>
+          </div>
+          <div class="p-5 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#D97706]">FAIRNESS</div>
+            <div class="font-display text-2xl font-bold text-ink mt-1">1.25× Bucket</div>
+            <p class="mt-1.5 text-xs text-muted leading-relaxed">Optional Even mode paces fast lanes to 1.25× fair share based on best recent total—never spiraling down.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05 Write Pipeline, CPU & Recovery Benchmarks -->
+      <section>
+        <h2 class="font-mono-tech text-xs uppercase tracking-wider text-ink font-semibold mb-4">05 · CPU, Disk I/O &amp; Fault-Tolerance Comparison</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#10B981] mb-1.5">BACKGROUND CPU (IDLE)</div>
+            <div class="font-display text-2xl font-bold text-ink">0.0% CPU</div>
+            <p class="mt-2 text-xs text-muted leading-relaxed">Because EDM auto-exits when queues finish, there are no background polling loops, Electron timers, or JVM garbage-collection sweeps consuming battery on laptops.</p>
+          </div>
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#8B5CF6] mb-1.5">WRITE PIPELINE &amp; MEMORY CAP</div>
+            <div class="font-display text-2xl font-bold text-ink">16 MiB Bounded</div>
+            <p class="mt-2 text-xs text-muted leading-relaxed">A single dedicated writer thread batches adjacent chunks with positioned <code class="font-mono-tech">seek_write</code> and NTFS sparse allocation—preventing RAM spikes or slow zero-fill stalls on multi-GB files.</p>
+          </div>
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#38BDF8] mb-1.5">RATE-LIMIT &amp; STALL SAFETY</div>
+            <div class="font-display text-2xl font-bold text-ink">Host-Aware Backoff</div>
+            <p class="mt-2 text-xs text-muted leading-relaxed">Honours <code class="font-mono-tech">Retry-After</code> headers, lowers the per-host connection ceiling on <code class="font-mono-tech">429</code>/<code class="font-mono-tech">503</code>, and pauses retries without dropping the queue.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06 Adaptive Engine Test Scenarios -->
+      <section>
+        <h2 class="font-mono-tech text-xs uppercase tracking-wider text-ink font-semibold mb-4">06 · Adaptive Engine Acceptance Scenarios (Local Test Server)</h2>
+        <div class="rounded-xl overflow-x-auto hairline-all bg-surface/40">
+          <table class="w-full text-left border-collapse min-w-[680px]">
+            <thead>
+              <tr class="hairline-b font-mono-tech text-[10px] uppercase tracking-wider text-muted">
+                <th class="px-5 py-3.5 font-medium">Scenario</th>
+                <th class="px-5 py-3.5 font-medium">Condition</th>
+                <th class="px-5 py-3.5 font-semibold text-[#059669]">Target Behaviour</th>
+              </tr>
+            </thead>
+            <tbody class="font-mono-tech text-xs divide-y divide-[var(--border-hairline)]">
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Balanced Fairness</td>
+                <td class="px-5 py-3.5 text-muted">10 MB/s total limit · 10 connections</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">Each lane stays 0.75–1.25 MB/s in 90% of 1 s windows</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Stalled Connection</td>
+                <td class="px-5 py-3.5 text-muted">Single worker stops receiving bytes</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">Dropped &amp; replaced within 5 s from last offset</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Per-Connection Cap</td>
+                <td class="px-5 py-3.5 text-muted">1 MB/s per-conn · 10 MB/s total</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">Controller settles at ~10 connections</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Uncapped Server</td>
+                <td class="px-5 py-3.5 text-muted">No per-connection limit</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">Stops ramping instead of climbing to 64 for no gain</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Even Mode Overhead</td>
+                <td class="px-5 py-3.5 text-muted">Even mode ON vs OFF</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">Total speed stays within 5% of Even mode off</td>
+              </tr>
+              <tr>
+                <td class="px-5 py-3.5 text-ink font-medium">Queue &amp; Restart Safety</td>
+                <td class="px-5 py-3.5 text-muted">Limit = 1, 3 queued files, pause/kill</td>
+                <td class="px-5 py-3.5 text-[#059669] font-medium">All finish with exact source SHA-256 match</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CTA Strip -->
+      <section class="p-8 rounded-2xl hairline-all bg-surface/50 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+        <div>
+          <div class="font-display text-2xl font-bold text-ink">Test the footprint on your own PC</div>
+          <div class="font-mono-tech text-xs text-muted mt-1">Open Windows Task Manager while downloading and watch EDM stay at 10–15 MB.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href="./download.html" class="px-5 py-3 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium hover:opacity-90 transition-opacity">Get EDM v0.2.1</a>
+          <a href="./specs.html" class="px-5 py-3 rounded-md hairline-all text-ink font-mono-tech text-xs font-medium hover:bg-surface transition-colors">Technical Specs</a>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <footer class="py-8 hairline-t">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
+      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
+      <div class="flex items-center gap-4 flex-wrap">
+        <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+        <span>·</span>
+        <a href="./download.html" class="hover:text-ink transition-colors">Download</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./nav-progress.js" defer></script>
+</body>
+</html>

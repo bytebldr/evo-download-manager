@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Download Evo Download Manager (EDM) v0.2.1 — Windows &amp; Browser Extensions</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <meta name="description" content="Download Evo Download Manager (EDM) v0.2.1 for Windows x64 and companion browser extensions for Chrome, Edge, Brave, and Firefox. Free, open source, zero telemetry." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/download.html" />
+
+  <!-- Google Fonts: Bricolage Grotesque, Instrument Serif, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    :root {
+      --bg-canvas: #F3F1EB;
+      --bg-surface: #ECE9E0;
+      --border-hairline: #D6D2C7;
+      --ink-primary: #0E0E11;
+      --ink-muted: #5E5D58;
+      --edm-violet: #8B5CF6;
+      --edm-emerald: #10B981;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: 'Bricolage Grotesque', -apple-system, sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-display {
+      font-family: 'Bricolage Grotesque', sans-serif;
+      letter-spacing: -0.04em;
+    }
+
+    .font-serif-editorial {
+      font-family: 'Instrument Serif', Georgia, serif;
+      letter-spacing: -0.01em;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hairline-b { border-bottom: 1px solid var(--border-hairline); }
+    .hairline-t { border-top: 1px solid var(--border-hairline); }
+    .hairline-all { border: 1px solid var(--border-hairline); }
+
+    .text-ink { color: var(--ink-primary); }
+    .text-muted { color: var(--ink-muted); }
+    .bg-canvas { background-color: var(--bg-canvas); }
+    .bg-surface { background-color: var(--bg-surface); }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(139, 92, 246, 0.35);
+      border-radius: 999px;
+      border: 2px solid var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(139, 92, 246, 0.65);
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition {
+      navigation: auto;
+    }
+    ::view-transition-old(root) {
+      animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+    }
+    ::view-transition-new(root) {
+      animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes edmPageOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    @keyframes edmPageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main, #top {
+      animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root),
+      main, #top {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ===================================================================== -->
+  <!-- TOP NAVBAR                                                            -->
+  <!-- ===================================================================== -->
+  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas/95 backdrop-blur-md hairline-b flex items-center">
+    <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
+      <!-- Left: Brand Identity -->
+      <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
+        <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
+        <span class="font-mono-tech text-[11px] font-semibold tracking-wider uppercase text-ink">
+          Evo Download Manager
+        </span>
+        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">
+          v0.2.1
+        </span>
+      </a>
+
+      <!-- Right: Links + Active Download Page -->
+      <!-- Center: Live Scroll-Linked Byte-Offset & Segmented Violet Progress Bar -->
+      <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
+        <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
+          <span id="nav-byte-offset">0x00000000</span>
+          <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
+        </div>
+        <div id="nav-segments" class="w-full h-[3px] grid grid-cols-8 gap-1">
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="0"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="1"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="2"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="3"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="4"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="5"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="6"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="7"></div></div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4 sm:gap-5 shrink-0">
+        <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
+          <a href="./about.html" class="hover:text-ink transition-colors">About</a>
+          <a href="./interfaces.html" class="hover:text-ink transition-colors">Interfaces</a>
+          <a href="./features.html" class="hover:text-ink transition-colors">Features</a>
+          <a href="./benchmarks.html" class="hover:text-ink transition-colors">Benchmarks</a>
+          <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
+        </nav>
+        <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] whitespace-nowrap">
+          Get EDM
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN CONTENT                                                          -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 pt-24 pb-20">
+    <div class="max-w-5xl mx-auto px-6 sm:px-10">
+
+      <!-- Breadcrumb -->
+      <nav aria-label="Breadcrumb" class="font-mono-tech text-[11px] text-muted mb-6 flex items-center gap-2">
+        <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+        <span>/</span>
+        <span class="text-ink font-medium">Download</span>
+      </nav>
+
+      <!-- Page Heading -->
+      <div class="mb-12">
+        <h1 class="font-display text-4xl sm:text-6xl font-bold text-ink leading-[1.05]">
+          Download <span class="font-serif-editorial italic font-normal text-[#8B5CF6]">Evo Download Manager</span>
+        </h1>
+        <p class="mt-4 text-sm sm:text-base text-muted leading-relaxed">
+          Version <strong class="text-ink font-semibold">0.2.1</strong> · free and open source · no ads, no telemetry, nothing bundled.
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.1" class="underline underline-offset-4 hover:text-ink transition-colors ml-1">What's new</a>
+          ·
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/SHA256SUMS.txt" class="underline underline-offset-4 hover:text-ink transition-colors">Verify SHA-256</a>
+        </p>
+      </div>
+
+      <!-- Platform Download List -->
+      <section class="rounded-2xl hairline-all bg-surface/40 overflow-hidden mb-16">
+
+        <!-- Windows (Active) -->
+        <div class="p-6 sm:p-8 hairline-b grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-3">
+            <div class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-ink shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
+              </svg>
+              <h2 class="font-display text-2xl font-bold text-ink">Windows</h2>
+            </div>
+            <div class="font-mono-tech text-[11px] text-muted mt-1.5">10 and 11 · x64</div>
+            <div class="flex flex-wrap items-center gap-1.5 mt-3 font-mono-tech text-[9px] uppercase tracking-wider">
+              <span class="px-2 py-0.5 rounded bg-[#10B981]/15 text-[#059669] border border-[#10B981]/30 font-semibold">Stable</span>
+              <span class="px-2 py-0.5 rounded hairline-all text-ink font-semibold">Recommended</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-5 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">setup.exe</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">
+                Installs EDM, registers the Native Messaging Host, and connects your browser automatically.
+              </p>
+              <div class="mt-2 font-mono-tech text-[11px] text-muted">~12 MB · SHA-256 verified</div>
+            </div>
+            <div class="opacity-50">
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-muted font-semibold">portable.zip</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">
+                Unzip anywhere or run from a USB drive. Coming soon.
+              </p>
+            </div>
+          </div>
+
+          <div class="lg:col-span-3 flex lg:justify-end">
+            <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe" class="w-full lg:w-auto px-5 py-3.5 rounded-md bg-[var(--ink-primary)] text-[var(--bg-canvas)] font-mono-tech text-xs font-medium hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 whitespace-nowrap">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4V11.4H3V5.5ZM11.5 4.25L21 2.9V11.4H11.5V4.25ZM3 12.6H10.5V19.6L3 18.5V12.6ZM11.5 12.6H21V21.1L11.5 19.75V12.6Z"/>
+              </svg>
+              <span>Download installer</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- macOS (Coming Soon) -->
+        <div class="p-6 sm:p-8 hairline-b grid grid-cols-1 lg:grid-cols-12 gap-6 items-center opacity-50">
+          <div class="lg:col-span-3">
+            <div class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-ink shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3z"/>
+              </svg>
+              <h2 class="font-display text-2xl font-bold text-ink">macOS</h2>
+            </div>
+            <div class="font-mono-tech text-[11px] text-muted mt-1.5">11 and later · planned</div>
+          </div>
+
+          <div class="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-5 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">arm64.dmg</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">Apple Silicon: Macs with an M1 chip or later.</p>
+            </div>
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">x86_64.dmg</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">Intel: Macs with an Intel processor.</p>
+            </div>
+          </div>
+
+          <div class="lg:col-span-3 flex lg:justify-end">
+            <span class="w-full lg:w-auto px-5 py-3 rounded-md hairline-all font-mono-tech text-xs text-muted text-center cursor-not-allowed">
+              Coming soon
+            </span>
+          </div>
+        </div>
+
+        <!-- Linux (Coming Soon) -->
+        <div class="p-6 sm:p-8 hairline-b grid grid-cols-1 lg:grid-cols-12 gap-6 items-center opacity-50">
+          <div class="lg:col-span-3">
+            <div class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-ink shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2c-1.8 0-3 1.5-3 3.5 0 .9.2 1.8.4 2.6-.7.8-1.6 2-2.1 3.4-.6 1.7-.7 3.3-.2 4.7-.8.4-1.4 1-1.3 1.7.1.9 1.2 1.4 2.6 1.3.7 0 1.4-.1 1.9-.4.5.3 1.1.5 1.7.5s1.2-.2 1.7-.5c.5.3 1.2.4 1.9.4 1.4.1 2.5-.4 2.6-1.3.1-.7-.5-1.3-1.3-1.7.5-1.4.4-3-.2-4.7-.5-1.4-1.4-2.6-2.1-3.4.2-.8.4-1.7.4-2.6C15 3.5 13.8 2 12 2zm-1.1 3.5a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm2.2 0a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4zm-1.1 2c.7 0 1.3.4 1.3.8 0 .5-.6.9-1.3.9s-1.3-.4-1.3-.9c0-.4.6-.8 1.3-.8zm0 3.2c1.5 0 2.7 1.8 2.7 4s-1.2 3.3-2.7 3.3-2.7-1.1-2.7-3.3 1.2-4 2.7-4z"/>
+              </svg>
+              <h2 class="font-display text-2xl font-bold text-ink">Linux</h2>
+            </div>
+            <div class="font-mono-tech text-[11px] text-muted mt-1.5">x86-64 · planned</div>
+          </div>
+
+          <div class="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-5 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">.AppImage</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">Any distribution: make it executable and run it.</p>
+            </div>
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">.deb · .rpm</div>
+              <p class="mt-1 text-xs text-muted leading-relaxed">Debian, Ubuntu, Mint, Fedora, and openSUSE.</p>
+            </div>
+          </div>
+
+          <div class="lg:col-span-3 flex lg:justify-end">
+            <span class="w-full lg:w-auto px-5 py-3 rounded-md hairline-all font-mono-tech text-xs text-muted text-center cursor-not-allowed">
+              Coming soon
+            </span>
+          </div>
+        </div>
+
+        <!-- Android (Coming Soon) -->
+        <div class="p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center opacity-50">
+          <div class="lg:col-span-3">
+            <div class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-ink shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.6 9.48l1.84-3.18a.4.4 0 0 0-.15-.54.39.39 0 0 0-.54.15l-1.88 3.24a11.43 11.43 0 0 0-9.74 0L5.25 5.91a.39.39 0 0 0-.54-.15.4.4 0 0 0-.15.54l1.84 3.18A10.67 10.67 0 0 0 2 18h20a10.67 10.67 0 0 0-4.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>
+              </svg>
+              <h2 class="font-display text-2xl font-bold text-ink">Android</h2>
+            </div>
+            <div class="font-mono-tech text-[11px] text-muted mt-1.5">Phones &amp; tablets · planned</div>
+          </div>
+
+          <div class="lg:col-span-6 lg:border-l lg:border-[var(--border-hairline)] lg:pl-6">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-ink font-semibold">APK</div>
+            <p class="mt-1 text-xs text-muted leading-relaxed">Standalone mobile companion app. Planned for a future release.</p>
+          </div>
+
+          <div class="lg:col-span-3 flex lg:justify-end">
+            <span class="w-full lg:w-auto px-5 py-3 rounded-md hairline-all font-mono-tech text-xs text-muted text-center cursor-not-allowed">
+              Coming soon
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Browser Extension Section -->
+      <section class="mb-16">
+        <div class="mb-6">
+          <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#8B5CF6] mb-2">
+            COMPANION INTEGRATION
+          </div>
+          <h2 class="font-display text-3xl sm:text-4xl font-bold text-ink">
+            The browser extension
+          </h2>
+          <p class="mt-3 text-sm sm:text-base text-muted max-w-2xl leading-relaxed">
+            Hands your browser's downloads to EDM with their session cookies, adds <strong class="text-ink font-semibold">Download with EDM</strong> to the right-click menu, and detects HLS, DASH, and MP4 media streams locally over <code class="font-mono-tech text-xs px-1 py-0.5 rounded bg-surface">ws://127.0.0.1:14370</code>.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Chromium -->
+          <div class="p-6 rounded-xl hairline-all bg-surface/40 flex flex-col justify-between gap-5">
+            <div>
+              <h3 class="font-display text-xl font-bold text-ink">Chrome, Edge, Brave, Opera</h3>
+              <p class="mt-2 text-xs text-muted leading-relaxed">
+                Download <code class="font-mono-tech">edm-extension-chromium.zip</code>, unzip it, open <code class="font-mono-tech">chrome://extensions</code> or <code class="font-mono-tech">edge://extensions</code>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.
+              </p>
+              <div class="mt-3 font-mono-tech text-[10px] uppercase tracking-wider text-muted">
+                Edge Add-ons store listing · review pending
+              </div>
+            </div>
+            <div>
+              <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/edm-extension-chromium.zip" class="px-4 py-2.5 rounded-md hairline-all hover:bg-surface text-ink font-mono-tech text-xs font-medium inline-flex items-center gap-2 transition-colors">
+                <span>Download Chromium .zip</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Firefox -->
+          <div class="p-6 rounded-xl hairline-all bg-surface/40 flex flex-col justify-between gap-5">
+            <div>
+              <h3 class="font-display text-xl font-bold text-ink">Firefox (Zen, LibreWolf)</h3>
+              <p class="mt-2 text-xs text-muted leading-relaxed">
+                Download <code class="font-mono-tech">edm-firefox.xpi</code> and install from <code class="font-mono-tech">about:addons</code> (or load temporarily in <code class="font-mono-tech">about:debugging</code>).
+              </p>
+              <div class="mt-3 font-mono-tech text-[10px] uppercase tracking-wider text-muted">
+                Firefox AMO store listing · review pending
+              </div>
+            </div>
+            <div>
+              <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/edm-firefox.xpi" class="px-4 py-2.5 rounded-md hairline-all hover:bg-surface text-ink font-mono-tech text-xs font-medium inline-flex items-center gap-2 transition-colors">
+                <span>Download Firefox .xpi</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick Install Steps -->
+      <section class="mb-16">
+        <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#10B981] mb-4">QUICK START · 3 STEPS</div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#8B5CF6] mb-1.5">STEP 01</div>
+            <h3 class="font-display text-lg font-bold text-ink">Run the Windows Installer</h3>
+            <p class="mt-2 text-xs text-muted leading-relaxed">Launch <code class="font-mono-tech">EDM_0.2.1_x64-setup.exe</code>. If Windows SmartScreen warns about an unsigned open-source installer, click <strong>More info → Run anyway</strong>.</p>
+          </div>
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#10B981] mb-1.5">STEP 02</div>
+            <h3 class="font-display text-lg font-bold text-ink">Add the Browser Extension</h3>
+            <p class="mt-2 text-xs text-muted leading-relaxed">Load the Chromium <code class="font-mono-tech">.zip</code> (unpacked) or Firefox <code class="font-mono-tech">.xpi</code> extension. It connects automatically over <code class="font-mono-tech">ws://127.0.0.1:14370</code> and NMH.</p>
+          </div>
+          <div class="p-6 rounded-xl hairline-all bg-surface/40">
+            <div class="font-mono-tech text-[10px] uppercase tracking-wider text-[#38BDF8] mb-1.5">STEP 03</div>
+            <h3 class="font-display text-lg font-bold text-ink">Download &amp; Forget</h3>
+            <p class="mt-2 text-xs text-muted leading-relaxed">Click any download link or media stream. EDM accelerates it at 10–15 MB RAM and exits automatically once your queue finishes.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Verify Checksum Box -->
+      <section class="mb-16 p-6 rounded-xl hairline-all bg-surface/40">
+        <div class="font-mono-tech text-[10px] uppercase tracking-wider text-muted mb-2">VERIFY YOUR DOWNLOAD (POWERSHELL)</div>
+        <pre class="font-mono-tech text-xs text-ink bg-canvas p-4 rounded-lg hairline-all overflow-x-auto"><code>Get-FileHash .\EDM_0.2.1_x64-setup.exe -Algorithm SHA256</code></pre>
+        <p class="mt-2.5 text-xs text-muted">
+          Compare the output hash against <a href="https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/SHA256SUMS.txt" class="underline underline-offset-4 hover:text-ink">SHA256SUMS.txt</a> from the official v0.2.1 release.
+        </p>
+      </section>
+
+      <!-- Useful Links Card -->
+      <section class="rounded-2xl hairline-all bg-surface/40 overflow-hidden">
+        <a href="https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.1" class="block px-6 py-4 hairline-b hover:bg-surface/80 transition-colors">
+          <div class="font-display text-sm font-bold text-ink">All files and checksums</div>
+          <div class="font-mono-tech text-[11px] text-muted mt-0.5">Version 0.2.1 on GitHub Releases, with SHA256SUMS.txt</div>
+        </a>
+        <a href="https://github.com/bytebldr/evo-download-manager#building-from-source" class="block px-6 py-4 hairline-b hover:bg-surface/80 transition-colors">
+          <div class="font-display text-sm font-bold text-ink">Build it from source</div>
+          <div class="font-mono-tech text-[11px] text-muted mt-0.5">Rust + Node.js + Tauri 2 build instructions in README.md</div>
+        </a>
+        <a href="https://github.com/bytebldr/evo-download-manager" class="block px-6 py-4 hairline-b hover:bg-surface/80 transition-colors">
+          <div class="font-display text-sm font-bold text-ink">The project on GitHub</div>
+          <div class="font-mono-tech text-[11px] text-muted mt-0.5">Source code, issue tracker, and every release</div>
+        </a>
+        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="block px-6 py-4 hover:bg-surface/80 transition-colors">
+          <div class="font-display text-sm font-bold text-ink">Privacy Policy</div>
+          <div class="font-mono-tech text-[11px] text-muted mt-0.5">Zero telemetry, zero tracking, 100% local execution</div>
+        </a>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Minimal Industrial Footer -->
+  <footer class="py-8 hairline-t">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
+      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
+      <div class="flex items-center gap-4 flex-wrap">
+        <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-ink transition-colors">Releases</a>
+        <span>·</span>
+        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
+        <span>·</span>
+        <span>v0.2.1</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./nav-progress.js" defer></script>
+</body>
+</html>
