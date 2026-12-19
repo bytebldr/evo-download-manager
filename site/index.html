@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Evo Download Manager (EDM) — Fast, Open-Source Windows Download Accelerator</title>
+  <title>Evo Download Manager (EDM) — Fast, Lightweight Download Manager for PC (Windows)</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <meta name="description" content="Evo Download Manager (EDM) is a fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive 1–64 stream HTTP 206 acceleration, BitTorrent, media downloads, and browser integration." />
-  <meta name="keywords" content="Evo Download Manager, EDM, Windows download manager, open source download accelerator, IDM alternative, FDM alternative, BitTorrent, Rust, Tauri" />
+  <meta name="description" content="Evo Download Manager (EDM) is a fast, free, open-source download manager for PC (Windows 10/11). Adaptive 1–64 stream HTTP 206 acceleration, 10–15 MB active RAM, auto-exit when idle, BitTorrent, browser extensions, and zero telemetry." />
+  <meta name="keywords" content="download manager for PC, best download manager for Windows, lightweight download manager, free IDM alternative, open source download manager, Evo Download Manager, EDM, FDM alternative, BitTorrent, Rust, Tauri" />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/" />
 
@@ -47,6 +47,57 @@
       "priceCurrency": "USD"
     },
     "description": "Fast, lightweight, low-memory, privacy-focused open-source download manager for Windows with adaptive 1-64 stream HTTP 206 acceleration, integrated BitTorrent, media downloads, and browser integration."
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Evo Download Manager",
+    "alternateName": ["EDM", "Evo Download Manager (EDM)"],
+    "url": "https://bytebldr.github.io/evo-download-manager/"
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is the best lightweight download manager for PC (Windows 10/11)?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Evo Download Manager (EDM) is a free, open-source Rust download manager for Windows 10 and 11 that uses 10–15 MB RAM during active multi-stream downloads, 1–3 MB when idle via its Native Messaging Host, and shuts down automatically to 0 MB when no tasks remain."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Evo Download Manager a free open-source alternative to IDM?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. EDM is licensed under GPL-3.0 with zero ads, zero tracking, and no trial limits. It provides adaptive 1–64 stream HTTP/1.1 Range 206 acceleration, crash-safe WAL resume, expired link recovery, BitTorrent support, and browser extensions for Chrome, Edge, Brave, Opera, and Firefox."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How much RAM does Evo Download Manager use?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "During active background downloads, EDM's headless Rust engine uses about 10–15 MB of RAM. When idle, it uses 1–3 MB via the Native Messaging Host and exits automatically to 0 MB after downloads finish. The full WebView2 desktop window (~45–65 MB) only loads while open."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Evo Download Manager support Chrome, Edge, and Firefox?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. EDM includes Manifest V3 companion extensions for Chrome, Microsoft Edge, Brave, Opera (.zip), and Mozilla Firefox / Zen / LibreWolf (.xpi), communicating strictly over localhost (ws://127.0.0.1:14370) and Native Messaging."
+        }
+      }
+    ]
   }
   </script>
 
@@ -1705,17 +1756,85 @@
   </section>
 
   <!-- Minimal Industrial Footer -->
-  <footer class="py-8">
-    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
-      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
-      <div class="flex items-center gap-4 flex-wrap">
-        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
-        <span>·</span>
-        <a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-ink transition-colors">Releases</a>
-        <span>·</span>
-        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
-        <span>·</span>
-        <span>v0.2.1</span>
+  <footer class="bg-surface/45 hairline-t mt-auto">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 py-14 sm:py-16">
+      <div class="grid grid-cols-2 md:grid-cols-12 gap-10 pb-12 hairline-b">
+        <!-- Brand Column -->
+        <div class="col-span-2 md:col-span-4 space-y-4">
+          <a href="./index.html" class="inline-flex items-center gap-2.5">
+            <img src="./logo.png" alt="EDM Logo" width="26" height="26" class="w-[26px] h-[26px] rounded-md object-contain" />
+            <span class="font-display text-base font-bold text-ink">Evo Download Manager</span>
+          </a>
+          <p class="text-xs sm:text-sm text-muted leading-relaxed max-w-xs">
+            Ultra-lightweight, privacy-focused open-source download manager for Windows built in Rust. Minimal memory, adaptive speed, zero telemetry.
+          </p>
+          <div class="pt-1 flex flex-col items-start gap-2 font-mono-tech text-xs">
+            <a href="https://github.com/bytebldr/evo-download-manager" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">★</span>
+              <span>Star on GitHub</span>
+            </a>
+            <a href="https://github.com/bytebldr/evo-download-manager/fork" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">⑂</span>
+              <span>Fork &amp; Contribute</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Product -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Product</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./download.html" class="hover:text-[#8B5CF6] transition-colors">Download</a></li>
+            <li><a href="./features.html" class="hover:text-[#8B5CF6] transition-colors">Features</a></li>
+            <li><a href="./interfaces.html" class="hover:text-[#8B5CF6] transition-colors">Interfaces</a></li>
+            <li><a href="./benchmarks.html" class="hover:text-[#8B5CF6] transition-colors">Benchmarks</a></li>
+            <li><a href="./specs.html" class="hover:text-[#8B5CF6] transition-colors">Technical Specs</a></li>
+            <li><a href="./download.html#extensions" class="hover:text-[#8B5CF6] transition-colors">Browser Extensions</a></li>
+          </ul>
+        </div>
+
+        <!-- Help -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Help</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./help.html" class="hover:text-[#8B5CF6] transition-colors">User Guide</a></li>
+            <li><a href="./help.html#faq" class="hover:text-[#8B5CF6] transition-colors">FAQ</a></li>
+            <li><a href="./help.html#troubleshooting" class="hover:text-[#8B5CF6] transition-colors">Troubleshooting</a></li>
+            <li><a href="./about.html" class="hover:text-[#8B5CF6] transition-colors">About EDM</a></li>
+          </ul>
+        </div>
+
+        <!-- Project -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Project</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-[#8B5CF6] transition-colors">Source Code</a></li>
+            <li><a href="./changelog.html" class="hover:text-[#8B5CF6] transition-colors">What's New</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-[#8B5CF6] transition-colors">Releases</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/issues" class="hover:text-[#8B5CF6] transition-colors">Report a Bug</a></li>
+          </ul>
+        </div>
+
+        <!-- Legal -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Legal</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./privacy.html" class="hover:text-[#8B5CF6] transition-colors">Privacy</a></li>
+            <li><a href="./security.html" class="hover:text-[#8B5CF6] transition-colors">Security</a></li>
+            <li><a href="./license.html" class="hover:text-[#8B5CF6] transition-colors">License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Bottom Copyright & Disclaimer -->
+      <div class="pt-6 space-y-2 font-mono-tech text-[11px] text-muted">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>GPL-3.0 · built by <a href="https://github.com/bytebldr" class="underline underline-offset-4 hover:text-ink transition-colors">bytebldr</a> on <a href="https://github.com/bytebldr/evo-download-manager" class="underline underline-offset-4 hover:text-ink transition-colors">GitHub</a></div>
+          <div>© 2026 Evo Download Manager (EDM) · v0.2.1</div>
+        </div>
+        <p class="text-[10px] opacity-80">
+          Not affiliated with Tonec Inc., Softdeluxe, or other referenced download managers; third-party names appear solely for comparison.
+        </p>
       </div>
     </div>
   </footer>

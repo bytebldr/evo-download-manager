@@ -9,6 +9,16 @@
   <meta name="description" content="Explore every feature of Evo Download Manager (EDM) v0.2.1: adaptive 1–64 stream acceleration, BitTorrent, media capture, crash-safe WAL recovery, ultra-low memory auto-exit, and zero telemetry." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/features.html" />
+    <meta property="og:type" content="website" />
+  <meta property="og:title" content="Features — Evo Download Manager (EDM)" />
+  <meta property="og:description" content="Explore every feature of Evo Download Manager (EDM) v0.2.1: adaptive 1–64 stream acceleration, BitTorrent, media capture, crash-safe WAL recovery, ultra-low memory auto-exit, and zero telemetry." />
+  <meta property="og:url" content="https://bytebldr.github.io/evo-download-manager/features.html" />
+  <meta property="og:site_name" content="Evo Download Manager" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Features — Evo Download Manager (EDM)" />
+  <meta name="twitter:description" content="Explore every feature of Evo Download Manager (EDM) v0.2.1: adaptive 1–64 stream acceleration, BitTorrent, media capture, crash-safe WAL recovery, ultra-low memory auto-exit, and zero telemetry." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -298,17 +308,85 @@
     </div>
   </main>
 
-  <footer class="py-8 hairline-t">
-    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono-tech text-[11px] text-muted">
-      <div>© 2026 Evo Download Manager (EDM) · GPL-3.0 Open Source</div>
-      <div class="flex items-center gap-4 flex-wrap">
-        <a href="./index.html" class="hover:text-ink transition-colors">Home</a>
-        <span>·</span>
-        <a href="./download.html" class="hover:text-ink transition-colors">Download</a>
-        <span>·</span>
-        <a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-ink transition-colors">GitHub</a>
-        <span>·</span>
-        <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="hover:text-ink transition-colors">Privacy</a>
+  <footer class="bg-surface/45 hairline-t mt-auto">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 py-14 sm:py-16">
+      <div class="grid grid-cols-2 md:grid-cols-12 gap-10 pb-12 hairline-b">
+        <!-- Brand Column -->
+        <div class="col-span-2 md:col-span-4 space-y-4">
+          <a href="./index.html" class="inline-flex items-center gap-2.5">
+            <img src="./logo.png" alt="EDM Logo" width="26" height="26" class="w-[26px] h-[26px] rounded-md object-contain" />
+            <span class="font-display text-base font-bold text-ink">Evo Download Manager</span>
+          </a>
+          <p class="text-xs sm:text-sm text-muted leading-relaxed max-w-xs">
+            Ultra-lightweight, privacy-focused open-source download manager for Windows built in Rust. Minimal memory, adaptive speed, zero telemetry.
+          </p>
+          <div class="pt-1 flex flex-col items-start gap-2 font-mono-tech text-xs">
+            <a href="https://github.com/bytebldr/evo-download-manager" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">★</span>
+              <span>Star on GitHub</span>
+            </a>
+            <a href="https://github.com/bytebldr/evo-download-manager/fork" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">⑂</span>
+              <span>Fork &amp; Contribute</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Product -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Product</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./download.html" class="hover:text-[#8B5CF6] transition-colors">Download</a></li>
+            <li><a href="./features.html" class="hover:text-[#8B5CF6] transition-colors">Features</a></li>
+            <li><a href="./interfaces.html" class="hover:text-[#8B5CF6] transition-colors">Interfaces</a></li>
+            <li><a href="./benchmarks.html" class="hover:text-[#8B5CF6] transition-colors">Benchmarks</a></li>
+            <li><a href="./specs.html" class="hover:text-[#8B5CF6] transition-colors">Technical Specs</a></li>
+            <li><a href="./download.html#extensions" class="hover:text-[#8B5CF6] transition-colors">Browser Extensions</a></li>
+          </ul>
+        </div>
+
+        <!-- Help -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Help</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./help.html" class="hover:text-[#8B5CF6] transition-colors">User Guide</a></li>
+            <li><a href="./help.html#faq" class="hover:text-[#8B5CF6] transition-colors">FAQ</a></li>
+            <li><a href="./help.html#troubleshooting" class="hover:text-[#8B5CF6] transition-colors">Troubleshooting</a></li>
+            <li><a href="./about.html" class="hover:text-[#8B5CF6] transition-colors">About EDM</a></li>
+          </ul>
+        </div>
+
+        <!-- Project -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Project</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-[#8B5CF6] transition-colors">Source Code</a></li>
+            <li><a href="./changelog.html" class="hover:text-[#8B5CF6] transition-colors">What's New</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-[#8B5CF6] transition-colors">Releases</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/issues" class="hover:text-[#8B5CF6] transition-colors">Report a Bug</a></li>
+          </ul>
+        </div>
+
+        <!-- Legal -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Legal</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./privacy.html" class="hover:text-[#8B5CF6] transition-colors">Privacy</a></li>
+            <li><a href="./security.html" class="hover:text-[#8B5CF6] transition-colors">Security</a></li>
+            <li><a href="./license.html" class="hover:text-[#8B5CF6] transition-colors">License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Bottom Copyright & Disclaimer -->
+      <div class="pt-6 space-y-2 font-mono-tech text-[11px] text-muted">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>GPL-3.0 · built by <a href="https://github.com/bytebldr" class="underline underline-offset-4 hover:text-ink transition-colors">bytebldr</a> on <a href="https://github.com/bytebldr/evo-download-manager" class="underline underline-offset-4 hover:text-ink transition-colors">GitHub</a></div>
+          <div>© 2026 Evo Download Manager (EDM) · v0.2.1</div>
+        </div>
+        <p class="text-[10px] opacity-80">
+          Not affiliated with Tonec Inc., Softdeluxe, or other referenced download managers; third-party names appear solely for comparison.
+        </p>
       </div>
     </div>
   </footer>

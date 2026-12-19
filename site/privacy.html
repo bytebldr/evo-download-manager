@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Evo Download Manager (EDM)</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <meta name="description" content="Evo Download Manager (EDM) privacy policy: zero telemetry, zero tracking, zero ads, and 100% local execution." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/privacy.html" />
+    <meta property="og:type" content="website" />
+  <meta property="og:title" content="Privacy Policy — Evo Download Manager (EDM)" />
+  <meta property="og:description" content="Evo Download Manager (EDM) privacy policy: zero telemetry, zero tracking, zero ads, and 100% local execution." />
+  <meta property="og:url" content="https://bytebldr.github.io/evo-download-manager/privacy.html" />
+  <meta property="og:site_name" content="Evo Download Manager" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Privacy Policy — Evo Download Manager (EDM)" />
+  <meta name="twitter:description" content="Evo Download Manager (EDM) privacy policy: zero telemetry, zero tracking, zero ads, and 100% local execution." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --bg-canvas: #F3F1EB; --bg-surface: #ECE9E0; --border-hairline: #D6D2C7; --ink-primary: #0E0E11; --ink-muted: #5E5D58; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background-color: var(--bg-canvas); color: var(--ink-primary); font-family: 'Bricolage Grotesque', -apple-system, sans-serif; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    .font-display { font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: -0.04em; }
+    .font-serif-editorial { font-family: 'Instrument Serif', Georgia, serif; letter-spacing: -0.01em; }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .hairline-b { border-bottom: 1px solid var(--border-hairline); }
+    .hairline-t { border-top: 1px solid var(--border-hairline); }
+    .hairline-all { border: 1px solid var(--border-hairline); }
+    .text-ink { color: var(--ink-primary); }
+    .text-muted { color: var(--ink-muted); }
+    .bg-canvas { background-color: var(--bg-canvas); }
+    .bg-surface { background-color: var(--bg-surface); }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: var(--bg-canvas); }
+    ::-webkit-scrollbar-thumb { background: rgba(139, 92, 246, 0.35); border-radius: 999px; border: 2px solid var(--bg-canvas); }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(139, 92, 246, 0.65); }
+    ::-webkit-scrollbar-button { display: none; }
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition { navigation: auto; }
+    ::view-transition-old(root) { animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both; }
+    ::view-transition-new(root) { animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    @keyframes edmPageOut { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-6px); } }
+    @keyframes edmPageIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    main, #top { animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root), ::view-transition-new(root), main, #top { animation: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="fixed top-0 inset-x-0 z-50 h-12 bg-canvas/95 backdrop-blur-md hairline-b flex items-center">
+    <div class="relative max-w-[1440px] w-full mx-auto px-4 sm:px-8 flex items-center justify-between gap-4">
+      <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
+        <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
+        <span class="font-mono-tech text-[11px] font-semibold tracking-wider uppercase text-ink">Evo Download Manager</span>
+        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.1</span>
+      </a>
+      <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
+        <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
+          <span id="nav-byte-offset">0x00000000</span>
+          <span id="nav-byte-pct" class="text-[#8B5CF6] font-semibold">0.0% · 0.00 GB / 2.70 GB</span>
+        </div>
+        <div id="nav-segments" class="w-full h-[3px] grid grid-cols-8 gap-1">
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="0"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="1"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="2"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="3"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="4"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="5"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="6"></div></div>
+          <div class="bg-[#8B5CF6]/15 rounded-full overflow-hidden"><div class="h-full bg-[#8B5CF6] w-0" data-nav-seg="7"></div></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-4 sm:gap-5 shrink-0">
+        <nav class="hidden sm:flex items-center gap-4 font-mono-tech text-[11px] text-muted">
+          <a href="./about.html" class="hover:text-ink transition-colors">About</a>
+          <a href="./interfaces.html" class="hover:text-ink transition-colors">Interfaces</a>
+          <a href="./features.html" class="hover:text-ink transition-colors">Features</a>
+          <a href="./benchmarks.html" class="hover:text-ink transition-colors">Benchmarks</a>
+          <a href="./specs.html" class="hover:text-ink transition-colors">Specs</a>
+        </nav>
+        <a href="./download.html" class="font-mono-tech text-[11px] font-medium px-3 py-1.5 rounded bg-[var(--ink-primary)] text-[var(--bg-canvas)] hover:opacity-85 transition-opacity whitespace-nowrap">Get EDM</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 pt-24 pb-20">
+    <div class="max-w-4xl mx-auto px-6 sm:px-10 space-y-10">
+      <div>
+        <nav aria-label="Breadcrumb" class="font-mono-tech text-[11px] text-muted mb-6 flex items-center gap-2">
+          <a href="./index.html" class="hover:text-ink transition-colors">Home</a><span>/</span><span class="text-ink font-medium">Privacy Policy</span>
+        </nav>
+        <div class="font-mono-tech text-[11px] uppercase tracking-widest text-[#10B981] mb-3">LEGAL · ZERO DATA COLLECTION</div>
+        <h1 class="font-display text-4xl sm:text-6xl font-bold text-ink leading-[1.05]">Privacy <span class="font-serif-editorial italic font-normal text-[#8B5CF6]">Policy</span></h1>
+        <p class="mt-4 text-base text-muted leading-relaxed">
+          Evo Download Manager (EDM) collects <strong class="text-ink font-semibold">zero telemetry, zero analytics, and zero personal data</strong>. Everything runs strictly on your own Windows computer.
+        </p>
+      </div>
+
+      <div class="rounded-2xl hairline-all bg-surface/40 divide-y divide-[var(--border-hairline)]">
+        <div class="p-6">
+          <h2 class="font-display text-lg font-bold text-ink">1. No Remote Servers or Tracking</h2>
+          <p class="mt-2 text-sm text-muted leading-relaxed">EDM does not operate cloud relays, analytics endpoints, advertising SDKs, or user accounts. The only outbound network requests EDM makes are directly to the URLs you explicitly choose to download.</p>
+        </div>
+        <div class="p-6">
+          <h2 class="font-display text-lg font-bold text-ink">2. Browser Extension Data</h2>
+          <p class="mt-2 text-sm text-muted leading-relaxed">When handing off a download, the browser extension passes URLs, filenames, headers, and matching session cookies strictly over localhost (<code class="font-mono-tech">ws://127.0.0.1:14370</code>) and Windows Native Messaging (<code class="font-mono-tech">com.edm.host</code>). No data is ever sent to any third party.</p>
+        </div>
+        <div class="p-6">
+          <h2 class="font-display text-lg font-bold text-ink">3. Local Storage &amp; Credential Protection</h2>
+          <p class="mt-2 text-sm text-muted leading-relaxed">Download histories, settings, and queued request metadata are stored locally on your machine. Sensitive cookies and authentication tokens are protected at rest with Windows DPAPI and redacted from diagnostic logs.</p>
+        </div>
+        <div class="p-6">
+          <h2 class="font-display text-lg font-bold text-ink">4. Source Document</h2>
+          <p class="mt-2 text-sm text-muted leading-relaxed">The canonical repository policy is available at <a href="https://github.com/bytebldr/evo-download-manager/blob/main/PRIVACY.md" class="underline underline-offset-4 hover:text-ink">PRIVACY.md on GitHub</a>.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+    <footer class="bg-surface/45 hairline-t mt-auto">
+    <div class="max-w-[1440px] mx-auto px-6 sm:px-10 py-14 sm:py-16">
+      <div class="grid grid-cols-2 md:grid-cols-12 gap-10 pb-12 hairline-b">
+        <!-- Brand Column -->
+        <div class="col-span-2 md:col-span-4 space-y-4">
+          <a href="./index.html" class="inline-flex items-center gap-2.5">
+            <img src="./logo.png" alt="EDM Logo" width="26" height="26" class="w-[26px] h-[26px] rounded-md object-contain" />
+            <span class="font-display text-base font-bold text-ink">Evo Download Manager</span>
+          </a>
+          <p class="text-xs sm:text-sm text-muted leading-relaxed max-w-xs">
+            Ultra-lightweight, privacy-focused open-source download manager for Windows built in Rust. Minimal memory, adaptive speed, zero telemetry.
+          </p>
+          <div class="pt-1 flex flex-col items-start gap-2 font-mono-tech text-xs">
+            <a href="https://github.com/bytebldr/evo-download-manager" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">★</span>
+              <span>Star on GitHub</span>
+            </a>
+            <a href="https://github.com/bytebldr/evo-download-manager/fork" class="inline-flex items-center gap-2 text-ink font-medium hover:text-[#8B5CF6] transition-colors">
+              <span aria-hidden="true">⑂</span>
+              <span>Fork &amp; Contribute</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Product -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Product</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./download.html" class="hover:text-[#8B5CF6] transition-colors">Download</a></li>
+            <li><a href="./features.html" class="hover:text-[#8B5CF6] transition-colors">Features</a></li>
+            <li><a href="./interfaces.html" class="hover:text-[#8B5CF6] transition-colors">Interfaces</a></li>
+            <li><a href="./benchmarks.html" class="hover:text-[#8B5CF6] transition-colors">Benchmarks</a></li>
+            <li><a href="./specs.html" class="hover:text-[#8B5CF6] transition-colors">Technical Specs</a></li>
+            <li><a href="./download.html#extensions" class="hover:text-[#8B5CF6] transition-colors">Browser Extensions</a></li>
+          </ul>
+        </div>
+
+        <!-- Help -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Help</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./help.html" class="hover:text-[#8B5CF6] transition-colors">User Guide</a></li>
+            <li><a href="./help.html#faq" class="hover:text-[#8B5CF6] transition-colors">FAQ</a></li>
+            <li><a href="./help.html#troubleshooting" class="hover:text-[#8B5CF6] transition-colors">Troubleshooting</a></li>
+            <li><a href="./about.html" class="hover:text-[#8B5CF6] transition-colors">About EDM</a></li>
+          </ul>
+        </div>
+
+        <!-- Project -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Project</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="https://github.com/bytebldr/evo-download-manager" class="hover:text-[#8B5CF6] transition-colors">Source Code</a></li>
+            <li><a href="./changelog.html" class="hover:text-[#8B5CF6] transition-colors">What's New</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/releases" class="hover:text-[#8B5CF6] transition-colors">Releases</a></li>
+            <li><a href="https://github.com/bytebldr/evo-download-manager/issues" class="hover:text-[#8B5CF6] transition-colors">Report a Bug</a></li>
+          </ul>
+        </div>
+
+        <!-- Legal -->
+        <div class="col-span-1 md:col-span-2">
+          <div class="font-mono-tech text-[10px] uppercase tracking-widest text-muted mb-3.5 font-semibold">Legal</div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-ink">
+            <li><a href="./privacy.html" class="hover:text-[#8B5CF6] transition-colors">Privacy</a></li>
+            <li><a href="./security.html" class="hover:text-[#8B5CF6] transition-colors">Security</a></li>
+            <li><a href="./license.html" class="hover:text-[#8B5CF6] transition-colors">License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Bottom Copyright & Disclaimer -->
+      <div class="pt-6 space-y-2 font-mono-tech text-[11px] text-muted">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>GPL-3.0 · built by <a href="https://github.com/bytebldr" class="underline underline-offset-4 hover:text-ink transition-colors">bytebldr</a> on <a href="https://github.com/bytebldr/evo-download-manager" class="underline underline-offset-4 hover:text-ink transition-colors">GitHub</a></div>
+          <div>© 2026 Evo Download Manager (EDM) · v0.2.1</div>
+        </div>
+        <p class="text-[10px] opacity-80">
+          Not affiliated with Tonec Inc., Softdeluxe, or other referenced download managers; third-party names appear solely for comparison.
+        </p>
+      </div>
+    </div>
+  </footer>
+  <script src="./nav-progress.js" defer></script>
+</body>
+</html>

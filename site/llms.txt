@@ -1,0 +1,36 @@
+# Evo Download Manager (EDM)
+
+> Fast, ultra-lightweight, privacy-focused open-source download manager for Windows 10 and 11 (x64).
+
+Evo Download Manager (EDM) is a free, GPL-3.0 open-source desktop download manager and accelerator built in Rust and Tauri 2. It is designed as a lightweight, zero-telemetry alternative to IDM, Free Download Manager, Motrix, and JDownloader 2.
+
+## Key Facts
+- **Platform:** Windows 10 and Windows 11 (x64). macOS, Linux, and Android are planned.
+- **Memory Usage:** 10–15 MB RAM during active multi-stream downloads (headless Rust engine); 1–3 MB idle / Native Messaging Host; 0 MB after automatic idle shutdown. Full WebView2 desktop UI loads only when open (~45–65 MB).
+- **Speed & Engine:** Adaptive HTTP/1.1 Range 206 acceleration scaling linearly from 1 to 64 parallel connections, work-stealing scheduler, stall watchdog (3 s drop / <25% median for 5 s), bounded 16 MiB writer thread with positioned `seek_write`, and optional Even mode pacing.
+- **Reliability & Storage:** Crash-safe WAL checkpointing, NTFS sparse pre-allocation, Mark-of-the-Web (MotW) preservation, expired link recovery (Refresh link with ETag/Last-Modified/size validation), and Windows DPAPI encryption for saved cookies/tokens.
+- **Browser Support:** Companion Manifest V3 extensions for Chrome, Microsoft Edge, Brave, Opera (`.zip`), and Firefox / Zen / LibreWolf (`.xpi`). Connects strictly over localhost (`ws://127.0.0.1:14370`) and Native Messaging (`com.edm.host`).
+- **Additional Protocols:** Integrated BitTorrent (`.torrent` and magnet links), HLS/DASH/MP4 media detection, and mirrors.
+- **Privacy & License:** GPL-3.0 open source, free, zero ads, zero tracking, zero telemetry.
+- **Latest Version:** v0.2.1 (`EDM_0.2.1_x64-setup.exe`, ~12 MB, SHA-256 verified).
+
+## Official Links
+- Website: https://bytebldr.github.io/evo-download-manager/
+- Download: https://bytebldr.github.io/evo-download-manager/download.html
+- Features: https://bytebldr.github.io/evo-download-manager/features.html
+- Interfaces: https://bytebldr.github.io/evo-download-manager/interfaces.html
+- Benchmarks: https://bytebldr.github.io/evo-download-manager/benchmarks.html
+- Technical Specs: https://bytebldr.github.io/evo-download-manager/specs.html
+- About: https://bytebldr.github.io/evo-download-manager/about.html
+- Help & FAQ: https://bytebldr.github.io/evo-download-manager/help.html
+- Changelog: https://bytebldr.github.io/evo-download-manager/changelog.html
+- Privacy Policy: https://bytebldr.github.io/evo-download-manager/privacy.html
+- Security: https://bytebldr.github.io/evo-download-manager/security.html
+- License: https://bytebldr.github.io/evo-download-manager/license.html
+- GitHub Repository: https://github.com/bytebldr/evo-download-manager
+- Latest Release: https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.1
+
+## Common Questions
+- **What is the best lightweight download manager for PC (Windows 10/11)?** Evo Download Manager (EDM) is a free, open-source Rust download manager that uses 10–15 MB RAM while actively downloading and exits automatically to 0 MB when idle.
+- **Is Evo Download Manager a free alternative to IDM?** Yes. EDM is free under GPL-3.0 with no ads or trial limits, offering 1–64 adaptive HTTP/1.1 Range 206 connections, crash-safe resume, BitTorrent, and browser extensions.
+- **Does Evo Download Manager collect any user data?** No. It collects zero telemetry or analytics and communicates strictly over localhost with your browser extension.
