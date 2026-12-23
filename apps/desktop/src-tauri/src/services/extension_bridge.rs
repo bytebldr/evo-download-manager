@@ -394,15 +394,23 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         ExtensionMessage::GetDownload { id } => {
             let records = state.store.list_all_downloads().unwrap_or_default();
             if let Some(r) = records.into_iter().find(|d| d.id == id) {
-                let is_comp = r.state == DownloadState::Completed;
+                let tasks = crate::lock_unpoisoned(&state.tasks);
+                let live_handle = tasks
+                    .get(&id.to_string())
+                    .filter(|h| !h.cancelled.load(Ordering::Relaxed));
+                let effective_state = if r.state == DownloadState::Queued && live_handle.is_some() {
+                    DownloadState::Downloading
+                } else {
+                    r.state
+                };
+                let is_comp = effective_state == DownloadState::Completed;
                 let mut speed = 0u64;
                 let mut done = r.size_done;
                 let mut total = r.size_total;
                 let mut connections = r.connections;
                 let mut eta_seconds = None;
-                if r.state == DownloadState::Downloading {
-                    let tasks = crate::lock_unpoisoned(&state.tasks);
-                    if let Some(h) = tasks.get(&id.to_string()) {
+                if effective_state == DownloadState::Downloading {
+                    if let Some(h) = live_handle {
                         if let Ok(lock) = h.telemetry.lock() {
                             if let Some(ref telem) = *lock {
                                 speed = telem.rolling_throughput_bps / 8;
@@ -416,6 +424,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                         }
                     }
                 }
+                drop(tasks);
                 AppReply::DownloadDetail {
                     download: DownloadOverview {
                         id: r.id,
