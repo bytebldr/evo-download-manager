@@ -491,7 +491,7 @@
           if (res.token && typeof res.token === "string" && res.token.length >= 32) {
             await chrome.storage.local.set({ edm_ws_token: res.token });
           }
-          const connected = await connectWebSocketPromise(2e4);
+          const connected = await connectWebSocketPromise(2e4, res.token);
           if (connected) {
             connectionStatus = "connected";
             notifyPopupPorts();
@@ -508,7 +508,7 @@
             if (runningCheck.token) {
               await chrome.storage.local.set({ edm_ws_token: runningCheck.token });
             }
-            const connected = await connectWebSocketPromise(5e3);
+            const connected = await connectWebSocketPromise(5e3, runningCheck.token);
             if (connected) {
               connectionStatus = "connected";
               notifyPopupPorts();
@@ -535,18 +535,18 @@
     })();
     return inFlightWakePromise;
   }
-  async function connectWebSocketPromise(timeoutMs = 8e3) {
+  async function connectWebSocketPromise(timeoutMs = 8e3, overrideToken) {
     if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
       return true;
     }
-    connectWebSocket();
+    connectWebSocket(true, overrideToken);
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
         return true;
       }
       if (!socket || socket.readyState === WebSocket.CLOSED) {
-        connectWebSocket();
+        connectWebSocket(false, overrideToken);
       }
       await new Promise((r) => setTimeout(r, 200));
     }
@@ -592,28 +592,55 @@
       }
     });
   }
-  async function connectWebSocket() {
-    if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
-      return;
+  async function connectWebSocket(force = false, overrideToken) {
+    if (socket) {
+      if (socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
+        return;
+      }
+      if (!force && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
+        return;
+      }
+      try {
+        socket.onclose = null;
+        socket.onerror = null;
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.close();
+      } catch {
+      }
+      socket = null;
     }
     connectionStatus = "connecting";
     notifyPopupPorts();
-    const token = await getToken();
+    const token = overrideToken && isValidToken(overrideToken) ? overrideToken.trim() : await getToken();
+    let ws;
     try {
-      socket = new WebSocket(WS_URL);
+      ws = new WebSocket(WS_URL);
+      socket = ws;
     } catch {
+      socket = null;
+      connectionStatus = "asleep";
+      notifyPopupPorts();
       return;
     }
-    socket.onopen = () => {
+    const handshakeTimer = setTimeout(() => {
+      if (socket === ws && connectionStatus !== "connected") {
+        try {
+          ws.close();
+        } catch {
+        }
+      }
+    }, 5e3);
+    ws.onopen = () => {
       reconnectAttempts = 0;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
-      if (socket && socket.readyState === WebSocket.OPEN) {
+      if (socket === ws && ws.readyState === WebSocket.OPEN) {
         const manifest = chrome.runtime.getManifest();
         const browser = detectCurrentBrowser();
-        socket.send(
+        ws.send(
           JSON.stringify({
             type: "hello",
             token,
@@ -624,7 +651,7 @@
         );
       }
     };
-    socket.onmessage = (event) => {
+    ws.onmessage = (event) => {
       try {
         if (typeof event.data !== "string") return;
         const data = JSON.parse(event.data);
@@ -633,6 +660,7 @@
         }
         switch (data.type) {
           case "ready": {
+            clearTimeout(handshakeTimer);
             connectionStatus = "connected";
             nmhHealth = { ok: true };
             if (typeof data.extension_version === "string") {
@@ -793,9 +821,12 @@
         console.warn("[EDM Extension] Error handling inbound message:", e);
       }
     };
-    socket.onclose = async () => {
+    ws.onclose = async () => {
+      clearTimeout(handshakeTimer);
+      if (socket === ws) {
+        socket = null;
+      }
       connectionStatus = "asleep";
-      socket = null;
       stopPingInterval();
       notifyPopupPorts();
       const store = await chrome.storage.local.get("edm_auto_reconnect");
@@ -823,9 +854,11 @@
         reconnectAttempts = 0;
       }
     };
-    socket.onerror = () => {
-      if (socket) {
-        socket.close();
+    ws.onerror = () => {
+      clearTimeout(handshakeTimer);
+      try {
+        ws.close();
+      } catch {
       }
     };
   }

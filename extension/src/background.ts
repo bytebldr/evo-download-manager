@@ -492,7 +492,7 @@ async function wakeDesktop(showWindow = false): Promise<{ ok: boolean; token?: s
         if (res.token && typeof res.token === "string" && res.token.length >= 32) {
           await chrome.storage.local.set({ edm_ws_token: res.token });
         }
-        const connected = await connectWebSocketPromise(20000);
+        const connected = await connectWebSocketPromise(20000, res.token);
         if (connected) {
           connectionStatus = "connected";
           notifyPopupPorts();
@@ -510,7 +510,7 @@ async function wakeDesktop(showWindow = false): Promise<{ ok: boolean; token?: s
           if (runningCheck.token) {
             await chrome.storage.local.set({ edm_ws_token: runningCheck.token });
           }
-          const connected = await connectWebSocketPromise(5000);
+          const connected = await connectWebSocketPromise(5000, runningCheck.token);
           if (connected) {
             connectionStatus = "connected";
             notifyPopupPorts();
@@ -539,18 +539,18 @@ async function wakeDesktop(showWindow = false): Promise<{ ok: boolean; token?: s
   return inFlightWakePromise;
 }
 
-async function connectWebSocketPromise(timeoutMs = 8000): Promise<boolean> {
+async function connectWebSocketPromise(timeoutMs = 8000, overrideToken?: string): Promise<boolean> {
   if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
     return true;
   }
-  connectWebSocket();
+  connectWebSocket(true, overrideToken);
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
       return true;
     }
     if (!socket || socket.readyState === WebSocket.CLOSED) {
-      connectWebSocket();
+      connectWebSocket(false, overrideToken);
     }
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -601,33 +601,62 @@ async function checkIfEdmRunning(): Promise<{ running: boolean; token?: string }
 }
 
 // 3. Connect to Desktop App WebSocket Server
-async function connectWebSocket() {
-  if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
-    return;
+async function connectWebSocket(force = false, overrideToken?: string) {
+  if (socket) {
+    if (socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
+      return;
+    }
+    if (!force && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
+      return;
+    }
+    // Tear down stale/connecting socket before reconnecting with a fresh token
+    try {
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.close();
+    } catch {}
+    socket = null;
   }
 
   connectionStatus = "connecting";
   notifyPopupPorts();
 
-  const token = await getToken();
+  const token = (overrideToken && isValidToken(overrideToken))
+    ? overrideToken.trim()
+    : await getToken();
 
+  let ws: WebSocket;
   try {
-    socket = new WebSocket(WS_URL);
+    ws = new WebSocket(WS_URL);
+    socket = ws;
   } catch {
+    socket = null;
+    connectionStatus = "asleep";
+    notifyPopupPorts();
     return;
   }
 
-  socket.onopen = () => {
+  const handshakeTimer = setTimeout(() => {
+    if (socket === ws && connectionStatus !== "connected") {
+      try {
+        ws.close();
+      } catch {}
+    }
+  }, 5000);
+
+  ws.onopen = () => {
     reconnectAttempts = 0;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
     // Phase 1 Invariant: First frame MUST be hello { token }
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    if (socket === ws && ws.readyState === WebSocket.OPEN) {
       const manifest = chrome.runtime.getManifest();
       const browser = detectCurrentBrowser();
-      socket.send(
+      ws.send(
         JSON.stringify({
           type: "hello",
           token,
@@ -639,7 +668,7 @@ async function connectWebSocket() {
     }
   };
 
-  socket.onmessage = (event) => {
+  ws.onmessage = (event) => {
     try {
       if (typeof event.data !== "string") return;
       const data = JSON.parse(event.data);
@@ -648,6 +677,7 @@ async function connectWebSocket() {
       }
       switch (data.type) {
         case "ready": {
+          clearTimeout(handshakeTimer);
           connectionStatus = "connected";
           nmhHealth = { ok: true };
           if (typeof data.extension_version === "string") {
@@ -825,9 +855,12 @@ async function connectWebSocket() {
     }
   };
 
-  socket.onclose = async () => {
+  ws.onclose = async () => {
+    clearTimeout(handshakeTimer);
+    if (socket === ws) {
+      socket = null;
+    }
     connectionStatus = "asleep";
-    socket = null;
     stopPingInterval();
     notifyPopupPorts();
 
@@ -860,10 +893,11 @@ async function connectWebSocket() {
     }
   };
 
-  socket.onerror = () => {
-    if (socket) {
-      socket.close();
-    }
+  ws.onerror = () => {
+    clearTimeout(handshakeTimer);
+    try {
+      ws.close();
+    } catch {}
   };
 }
 
