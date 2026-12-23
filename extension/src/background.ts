@@ -338,9 +338,19 @@ async function autoDetectAndSetToken(): Promise<string | null> {
   return autoDetectToken();
 }
 
-async function getToken(): Promise<string> {
+let lastWsError: string | null = null;
+let socketAuthenticated = false;
+
+async function getToken(forceRefresh = false): Promise<string> {
+  if (forceRefresh) {
+    const detected = await autoDetectAndSetToken();
+    if (detected) {
+      return detected;
+    }
+  }
+
   const store = await chrome.storage.local.get("edm_ws_token");
-  if (store && isValidToken(store.edm_ws_token)) {
+  if (!forceRefresh && store && isValidToken(store.edm_ws_token)) {
     return store.edm_ws_token.trim();
   }
 
@@ -458,6 +468,14 @@ let inFlightWakePromise: Promise<{ ok: boolean; token?: string; error?: string }
 // 2b. Complete Wake Routine via Native Messaging Host
 async function wakeDesktop(showWindow = false): Promise<{ ok: boolean; token?: string; error?: string }> {
   if (inFlightWakePromise) {
+    // If user explicitly clicked Open EDM while a background wake is already running, still request show_window.
+    if (showWindow) {
+      try {
+        chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "wake", show_window: true }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {}
+    }
     return inFlightWakePromise;
   }
   inFlightWakePromise = (async () => {
@@ -582,7 +600,7 @@ async function checkIfEdmRunning(): Promise<{ running: boolean; token?: string }
     }
   } catch {}
 
-  // 2. Query Native Messaging Host
+  // 2. Query Native Messaging Host (also fetch fresh token to bypass CORS preflight issues on Firefox)
   return new Promise((resolve) => {
     try {
       chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_status" }, (res) => {
@@ -590,7 +608,17 @@ async function checkIfEdmRunning(): Promise<{ running: boolean; token?: string }
           return resolve({ running: false });
         }
         if (res.running || res.status === "running" || res.status === "connected") {
-          return resolve({ running: true, token: res.token });
+          if (isValidToken(res.token)) {
+            return resolve({ running: true, token: res.token.trim() });
+          }
+          // get_status often omits the WS auth token; fetch it directly over NMH (zero CORS).
+          chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_token" }, (tokRes) => {
+            const tok = !chrome.runtime.lastError && isValidToken(tokRes?.token)
+              ? tokRes.token.trim()
+              : undefined;
+            resolve({ running: true, token: tok });
+          });
+          return;
         }
         return resolve({ running: false });
       });
@@ -621,11 +649,12 @@ async function connectWebSocket(force = false, overrideToken?: string) {
   }
 
   connectionStatus = "connecting";
+  socketAuthenticated = false;
   notifyPopupPorts();
 
   const token = (overrideToken && isValidToken(overrideToken))
     ? overrideToken.trim()
-    : await getToken();
+    : await getToken(force);
 
   let ws: WebSocket;
   try {
@@ -678,6 +707,8 @@ async function connectWebSocket(force = false, overrideToken?: string) {
       switch (data.type) {
         case "ready": {
           clearTimeout(handshakeTimer);
+          socketAuthenticated = true;
+          lastWsError = null;
           connectionStatus = "connected";
           nmhHealth = { ok: true };
           if (typeof data.extension_version === "string") {
@@ -857,6 +888,8 @@ async function connectWebSocket(force = false, overrideToken?: string) {
 
   ws.onclose = async () => {
     clearTimeout(handshakeTimer);
+    const failedBeforeReady = !socketAuthenticated;
+    socketAuthenticated = false;
     if (socket === ws) {
       socket = null;
     }
@@ -873,15 +906,20 @@ async function connectWebSocket(force = false, overrideToken?: string) {
     // Check helper once: only reconnect if EDM is running
     const st = await checkIfEdmRunning();
     if (st.running) {
-      if (st.token) {
-        await chrome.storage.local.set({ edm_ws_token: st.token });
+      let freshToken = st.token;
+      if (freshToken && isValidToken(freshToken)) {
+        await chrome.storage.local.set({ edm_ws_token: freshToken });
+      } else if (failedBeforeReady) {
+        // Cached token was likely rejected by EDM (e.g., after restart); clear & refresh via NMH.
+        await chrome.storage.local.remove("edm_ws_token");
+        freshToken = (await autoDetectAndSetToken()) || undefined;
       }
       reconnectAttempts++;
       const delay = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts, 5)), 30000);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(() => {
         if (connectionStatus !== "connected") {
-          connectWebSocket();
+          connectWebSocket(failedBeforeReady, freshToken);
         }
       }, delay);
     } else {

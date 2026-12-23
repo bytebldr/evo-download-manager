@@ -106,9 +106,26 @@ pub async fn handle_http_token_request(
     };
 
     if request_str.starts_with("OPTIONS") {
+        // CORS preflight requests do not include custom headers like X-EDM-Extension-Id;
+        // allow moz-extension:// preflight so the subsequent GET /token can be validated strictly.
+        let allow_preflight_origin = origin.as_deref().and_then(|o| {
+            let trimmed = o.trim().trim_end_matches('/');
+            if let Some(rest) = trimmed.strip_prefix("chrome-extension://") {
+                let ext_id = rest.split('/').next().unwrap_or(rest);
+                if edm_ipc::extensions::CHROMIUM_ALLOWED_IDS.contains(&ext_id) {
+                    Some(o)
+                } else {
+                    None
+                }
+            } else if trimmed.starts_with("moz-extension://") {
+                Some(o)
+            } else {
+                None
+            }
+        });
         let resp = format!(
             "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n",
-            if !is_forbidden && !ac_origin.is_empty() { ac_origin } else { "null" }
+            allow_preflight_origin.unwrap_or("null")
         );
         let _ = stream.write_all(resp.as_bytes()).await;
         return;
