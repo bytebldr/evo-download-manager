@@ -15,3 +15,15 @@ foreach ($regPath in $registryPaths) {
     New-Item -Path $regPath -Force -Value $manifestPath | Out-Null
     Write-Host "[OK] Registered EDM Native Host at $regPath -> $manifestPath"
 }
+
+$firefoxManifestPath = Join-Path $PSScriptRoot "com.edm.nmh.firefox.json"
+if (Test-Path $firefoxManifestPath) {
+    $firefoxManifestPath = (Resolve-Path $firefoxManifestPath).Path
+    $ffRegPath = "HKCU:\Software\Mozilla\NativeMessagingHosts\com.edm.nmh"
+    $ffParent = Split-Path $ffRegPath -Parent
+    if (!(Test-Path $ffParent)) {
+        New-Item -Path $ffParent -Force | Out-Null
+    }
+    New-Item -Path $ffRegPath -Force -Value $firefoxManifestPath | Out-Null
+    Write-Host "[OK] Registered EDM Native Host at $ffRegPath -> $firefoxManifestPath"
+}

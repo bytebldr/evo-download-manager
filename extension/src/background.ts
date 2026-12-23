@@ -1185,38 +1185,11 @@ function safeDownloadResume(downloadId: number): Promise<void> {
   });
 }
 
-// 7. Download Interception Engine (MV3 downloads.onDeterminingFilename, Chromium-only)
-const onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename") as
-  | {
-      addListener: (
-        cb: (
-          item: chrome.downloads.DownloadItem,
-          suggest: (options?: { filename?: string; conflictAction?: string }) => void
-        ) => boolean | void
-      ) => void;
-    }
-  | undefined;
-
-if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
-  onDeterminingFilenameApi.addListener((item, suggest) => {
-  let suggested = false;
-  const safeSuggest = (options?: { filename?: string; conflictAction?: string }) => {
-    if (!suggested) {
-      suggested = true;
-      activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
-      onHandoffSettle();
-      try {
-        if (options && options.filename) {
-          suggest(options);
-        } else {
-          suggest();
-        }
-      } catch (err) {
-        console.warn("[EDM Extension] suggest invocation:", err);
-      }
-    }
-  };
-
+// 7. Download Interception Engine (Chromium: onDeterminingFilename, Firefox: onCreated fallback)
+function handleInterceptedDownload(
+  item: chrome.downloads.DownloadItem,
+  safeSuggest: (options?: { filename?: string; conflictAction?: string }) => void
+): boolean {
   // Avoid duplicate handling for the same download ID
   if (handledDownloadIds.has(item.id)) {
     safeSuggest();
@@ -1402,6 +1375,53 @@ if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === 
 
   // Return true to indicate asynchronous suggest() invocation
   return true;
+}
+
+const onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename") as
+  | {
+      addListener: (
+        cb: (
+          item: chrome.downloads.DownloadItem,
+          suggest: (options?: { filename?: string; conflictAction?: string }) => void
+        ) => boolean | void
+      ) => void;
+    }
+  | undefined;
+
+if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
+  onDeterminingFilenameApi.addListener((item, suggest) => {
+    let suggested = false;
+    const safeSuggest = (options?: { filename?: string; conflictAction?: string }) => {
+      if (!suggested) {
+        suggested = true;
+        activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
+        onHandoffSettle();
+        try {
+          if (options && options.filename) {
+            suggest(options);
+          } else {
+            suggest();
+          }
+        } catch (err) {
+          console.warn("[EDM Extension] suggest invocation:", err);
+        }
+      }
+    };
+    return handleInterceptedDownload(item, safeSuggest);
+  });
+} else if (chrome.downloads?.onCreated) {
+  // Firefox does not implement downloads.onDeterminingFilename; intercept via onCreated instead.
+  chrome.downloads.onCreated.addListener((item) => {
+    if (item.state && item.state !== "in_progress") return;
+    let settled = false;
+    const safeDone = () => {
+      if (!settled) {
+        settled = true;
+        activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
+        onHandoffSettle();
+      }
+    };
+    handleInterceptedDownload(item, safeDone);
   });
 }
 

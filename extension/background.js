@@ -1094,6 +1094,152 @@
       }
     });
   }
+  function handleInterceptedDownload(item, safeSuggest) {
+    if (handledDownloadIds.has(item.id)) {
+      safeSuggest();
+      return false;
+    }
+    activeHandoffsCount++;
+    (async () => {
+      const store = await chrome.storage.local.get([
+        "edm_extension_enabled",
+        "edm_interception_enabled",
+        "edm_min_size",
+        "edm_excluded_domains",
+        "edm_file_extensions"
+      ]);
+      if (store && (store.edm_extension_enabled === false || store.edm_interception_enabled === false)) {
+        safeSuggest();
+        return;
+      }
+      const url = item.finalUrl || item.url;
+      const isTorrentFile = item.filename && item.filename.toLowerCase().endsWith(".torrent") || url && url.toLowerCase().split("?")[0].endsWith(".torrent") || item.mime === "application/x-bittorrent";
+      const minSizeKb = Number(store?.edm_min_size || 0);
+      if (!isTorrentFile && minSizeKb > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
+        if (item.fileSize < minSizeKb * 1024) {
+          safeSuggest();
+          return;
+        }
+      }
+      if (bypassNextDownload) {
+        bypassNextDownload = false;
+        safeSuggest();
+        return;
+      }
+      if (!url || !url.startsWith("http://") && !url.startsWith("https://")) {
+        safeSuggest();
+        return;
+      }
+      if (store?.edm_excluded_domains) {
+        try {
+          const host = new URL(url).hostname.toLowerCase();
+          const domains = String(store.edm_excluded_domains).split("\n").map((d) => d.trim().toLowerCase()).filter(Boolean);
+          if (domains.some(
+            (d) => host === d || host.endsWith("." + d) || d.startsWith("*.") && host.endsWith(d.slice(1))
+          )) {
+            safeSuggest();
+            return;
+          }
+        } catch {
+        }
+      }
+      handledDownloadIds.add(item.id);
+      if (handledDownloadIds.size > 500) {
+        const first = handledDownloadIds.values().next().value;
+        if (first !== void 0) handledDownloadIds.delete(first);
+      }
+      let filename = void 0;
+      if (item.filename) {
+        const base = item.filename.split(/[\\/]/).pop();
+        if (base && base !== "download" && base !== "download.bin") {
+          filename = base;
+        }
+      }
+      if (!filename || !filename.includes(".")) {
+        try {
+          const u = new URL(url);
+          const last = u.pathname.split("/").pop();
+          if (last && last.includes(".")) {
+            filename = decodeURIComponent(last);
+          }
+        } catch {
+        }
+      }
+      if (store?.edm_file_extensions && filename) {
+        const allowed = String(store.edm_file_extensions).split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
+        if (allowed.length > 0) {
+          const fileExt = filename.split(".").pop()?.toLowerCase() || "";
+          if (!allowed.includes(fileExt)) {
+            safeSuggest();
+            return;
+          }
+        }
+      }
+      let cookies = [];
+      try {
+        const rawCookies = await chrome.cookies.getAll({ url });
+        cookies = rawCookies.map((c) => ({
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path
+        }));
+      } catch (e) {
+        console.warn("[EDM Extension] Cookie retrieval failed:", e);
+      }
+      const referrer = item.referrer || "";
+      const userAgent = navigator.userAgent;
+      const req_id = crypto.randomUUID();
+      if (!socket || socket.readyState !== WebSocket.OPEN || connectionStatus !== "connected") {
+        await safeDownloadPause(item.id);
+        const wakeRes = await wakeDesktop(false);
+        if (!wakeRes.ok) {
+          console.warn("[EDM Extension] NMH wake failed or timed out:", wakeRes.error);
+          await safeDownloadResume(item.id);
+          safeSuggest();
+          try {
+            chrome.notifications.create("edm-wake-fail", {
+              type: "basic",
+              iconUrl: "logo.png",
+              title: "EDM Wake Failed \u2014 Download Handled by Browser",
+              message: `${wakeRes.error || "EDM could not be woken"}. Browser download resumed. Click to view Diagnostics.`,
+              priority: 2
+            });
+          } catch {
+          }
+          return;
+        }
+      }
+      try {
+        const ack = await sendWsCreateTask(
+          {
+            type: "create_task",
+            req_id,
+            url,
+            cookies,
+            referrer,
+            user_agent: userAgent,
+            filename
+          },
+          5e3
+        );
+        if (ack && ack.ok) {
+          await safeDownloadCancel(item.id);
+          await safeDownloadErase({ id: item.id });
+          safeSuggest();
+        } else {
+          console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
+          await safeDownloadResume(item.id);
+          safeSuggest();
+        }
+      } catch (err) {
+        console.warn("[EDM Extension] create_task failed, falling back to browser download:", err);
+        await safeDownloadResume(item.id);
+        safeSuggest();
+      }
+    })();
+    return true;
+  }
   var onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename");
   if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
     onDeterminingFilenameApi.addListener((item, suggest) => {
@@ -1114,150 +1260,20 @@
           }
         }
       };
-      if (handledDownloadIds.has(item.id)) {
-        safeSuggest();
-        return false;
-      }
-      activeHandoffsCount++;
-      (async () => {
-        const store = await chrome.storage.local.get([
-          "edm_extension_enabled",
-          "edm_interception_enabled",
-          "edm_min_size",
-          "edm_excluded_domains",
-          "edm_file_extensions"
-        ]);
-        if (store && (store.edm_extension_enabled === false || store.edm_interception_enabled === false)) {
-          safeSuggest();
-          return;
+      return handleInterceptedDownload(item, safeSuggest);
+    });
+  } else if (chrome.downloads?.onCreated) {
+    chrome.downloads.onCreated.addListener((item) => {
+      if (item.state && item.state !== "in_progress") return;
+      let settled = false;
+      const safeDone = () => {
+        if (!settled) {
+          settled = true;
+          activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
+          onHandoffSettle();
         }
-        const url = item.finalUrl || item.url;
-        const isTorrentFile = item.filename && item.filename.toLowerCase().endsWith(".torrent") || url && url.toLowerCase().split("?")[0].endsWith(".torrent") || item.mime === "application/x-bittorrent";
-        const minSizeKb = Number(store?.edm_min_size || 0);
-        if (!isTorrentFile && minSizeKb > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
-          if (item.fileSize < minSizeKb * 1024) {
-            safeSuggest();
-            return;
-          }
-        }
-        if (bypassNextDownload) {
-          bypassNextDownload = false;
-          safeSuggest();
-          return;
-        }
-        if (!url || !url.startsWith("http://") && !url.startsWith("https://")) {
-          safeSuggest();
-          return;
-        }
-        if (store?.edm_excluded_domains) {
-          try {
-            const host = new URL(url).hostname.toLowerCase();
-            const domains = String(store.edm_excluded_domains).split("\n").map((d) => d.trim().toLowerCase()).filter(Boolean);
-            if (domains.some(
-              (d) => host === d || host.endsWith("." + d) || d.startsWith("*.") && host.endsWith(d.slice(1))
-            )) {
-              safeSuggest();
-              return;
-            }
-          } catch {
-          }
-        }
-        handledDownloadIds.add(item.id);
-        if (handledDownloadIds.size > 500) {
-          const first = handledDownloadIds.values().next().value;
-          if (first !== void 0) handledDownloadIds.delete(first);
-        }
-        let filename = void 0;
-        if (item.filename) {
-          const base = item.filename.split(/[\\/]/).pop();
-          if (base && base !== "download" && base !== "download.bin") {
-            filename = base;
-          }
-        }
-        if (!filename || !filename.includes(".")) {
-          try {
-            const u = new URL(url);
-            const last = u.pathname.split("/").pop();
-            if (last && last.includes(".")) {
-              filename = decodeURIComponent(last);
-            }
-          } catch {
-          }
-        }
-        if (store?.edm_file_extensions && filename) {
-          const allowed = String(store.edm_file_extensions).split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
-          if (allowed.length > 0) {
-            const fileExt = filename.split(".").pop()?.toLowerCase() || "";
-            if (!allowed.includes(fileExt)) {
-              safeSuggest();
-              return;
-            }
-          }
-        }
-        let cookies = [];
-        try {
-          const rawCookies = await chrome.cookies.getAll({ url });
-          cookies = rawCookies.map((c) => ({
-            name: c.name,
-            value: c.value,
-            domain: c.domain,
-            path: c.path
-          }));
-        } catch (e) {
-          console.warn("[EDM Extension] Cookie retrieval failed:", e);
-        }
-        const referrer = item.referrer || "";
-        const userAgent = navigator.userAgent;
-        const req_id = crypto.randomUUID();
-        if (!socket || socket.readyState !== WebSocket.OPEN || connectionStatus !== "connected") {
-          await safeDownloadPause(item.id);
-          const wakeRes = await wakeDesktop(false);
-          if (!wakeRes.ok) {
-            console.warn("[EDM Extension] NMH wake failed or timed out:", wakeRes.error);
-            await safeDownloadResume(item.id);
-            safeSuggest();
-            try {
-              chrome.notifications.create("edm-wake-fail", {
-                type: "basic",
-                iconUrl: "logo.png",
-                title: "EDM Wake Failed \u2014 Download Handled by Browser",
-                message: `${wakeRes.error || "EDM could not be woken"}. Browser download resumed. Click to view Diagnostics.`,
-                priority: 2
-              });
-            } catch {
-            }
-            return;
-          }
-        }
-        try {
-          const ack = await sendWsCreateTask(
-            {
-              type: "create_task",
-              req_id,
-              url,
-              cookies,
-              referrer,
-              user_agent: userAgent,
-              filename
-            },
-            5e3
-          );
-          if (ack && ack.ok) {
-            await safeDownloadCancel(item.id);
-            await safeDownloadErase({ id: item.id });
-            safeSuggest();
-          } else {
-            console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
-            await safeDownloadResume(item.id);
-            safeSuggest();
-          }
-        } catch (err) {
-          console.warn("[EDM Extension] create_task failed, falling back to browser download:", err);
-          await safeDownloadResume(item.id);
-          safeSuggest();
-        }
-      })();
-      return true;
+      };
+      handleInterceptedDownload(item, safeDone);
     });
   }
   function syncExtensionPowerBadge(enabled) {

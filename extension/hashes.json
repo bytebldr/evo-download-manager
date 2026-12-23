@@ -1,9 +1,9 @@
 {
-  "version": "0.2.0",
-  "generated_at": "2026-12-18T13:04:17.751Z",
+  "version": "0.2.1",
+  "generated_at": "2026-12-23T06:54:57.278Z",
   "files": {
-    "manifest.json": "sha256:df340a1fb7798522c1b636617560bba70442c8e1cbdb29d2f13e6cfa00d69895",
-    "background.js": "sha256:26313a67e6e738f74046769687cbf49c4027c3edb8756250bdf531fad194f6c7",
+    "manifest.json": "sha256:436efd56c8537defcfd677a70b516e735dad99a3558b688e88f01bd9b544e364",
+    "background.js": "sha256:c9e02098a60cc6e3e171b4c3f610f08b99ffc2da0305adb15a1363ef0e932b8f",
     "content.js": "sha256:9bfd63f9184e879f40c69edbca52f8f7ec2ab59a02064e6a0d7caa90a86f9001",
     "social-buttons.js": "sha256:2c0e27f2c188badeedec8ecd2ebe56bca03a12dc6db9ba23b232d42dae184d3c",
     "popup.html": "sha256:7514d1fc47bafda8ae4d7425593d5e46ba832da92ae518fa5664c0aa27f56af0",
