@@ -277,21 +277,44 @@ pub fn launch_detached(exe: &PathBuf, show_window: bool) -> Option<u32> {
         const DETACHED_PROCESS: u32 = 0x00000008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg(arg)
-            .current_dir(dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
 
         // For GUI applications (Tauri / WebView2), do NOT pass CREATE_NO_WINDOW as it breaks
-        // Chromium/WebView2 thread and message dispatch initialization. The --background CLI
-        // argument instructs EDM to hide its window automatically.
-        let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-        cmd.creation_flags(flags);
+        // Chromium/WebView2 thread and message dispatch initialization. Include
+        // CREATE_BREAKAWAY_FROM_JOB so Firefox's NMH Job Object does not kill EDM on host exit.
+        let build_cmd = |flags: u32| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg(arg)
+                .current_dir(dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(flags);
+            cmd
+        };
 
-        match cmd.spawn() {
+        let breakaway_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB;
+        match build_cmd(breakaway_flags).spawn() {
+            Ok(child) => {
+                let pid = child.id();
+                tracing::info!(
+                    "Successfully spawned EDM desktop detached with job breakaway (PID: {}) at {}",
+                    pid,
+                    exe.display()
+                );
+                return Some(pid);
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Job-breakaway spawn of {} failed ({}). Retrying without breakaway...",
+                    exe.display(),
+                    e
+                );
+            }
+        }
+
+        let base_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+        match build_cmd(base_flags).spawn() {
             Ok(child) => {
                 let pid = child.id();
                 tracing::info!(

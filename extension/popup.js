@@ -155,6 +155,7 @@
       this.connectionState = "connecting";
       this.lifecycleState = "active";
       this.nmhHealth = { ok: true };
+      this.lastWsError = null;
       this.diagnosticsReport = null;
       this.isRepairing = false;
       this.latencyMs = 0;
@@ -248,6 +249,9 @@
             if (msg.nmhHealth) {
               this.nmhHealth = msg.nmhHealth;
             }
+            if ("lastWsError" in msg) {
+              this.lastWsError = msg.lastWsError || null;
+            }
             if (msg.diagnosticsReport) {
               this.diagnosticsReport = msg.diagnosticsReport;
             }
@@ -318,6 +322,13 @@
                 setSafeHtml(diagCard, this.renderDiagnosticsTab());
                 this.attachDiagnosticsEvents();
               }
+            }
+          } else if (msg.type === "wake_result") {
+            const openBtn = document.getElementById("openEdmBtn");
+            if (openBtn) openBtn.disabled = false;
+            if (!msg.ok) {
+              this.nmhHealth = { ok: false, reason: msg.error || "Wake failed" };
+              this.updateConnectionPill();
             }
           } else if (msg.type === "media_updated") {
             if (msg.tabId === this.activeTabId && Array.isArray(msg.media)) {
@@ -579,12 +590,20 @@
       const openEdmBtn = document.getElementById("openEdmBtn");
       if (openEdmBtn) {
         openEdmBtn.addEventListener("click", () => {
+          if (openEdmBtn.disabled || this.connectionState === "waking") return;
+          openEdmBtn.disabled = true;
           this.connectionState = "waking";
           this.updateConnectionPill();
           if (this.port) {
             this.port.postMessage({ type: "wake_desktop", show_window: true });
           } else {
-            chrome.runtime.sendMessage({ action: "wake_desktop", show_window: true });
+            chrome.runtime.sendMessage({ action: "wake_desktop", show_window: true }, (res) => {
+              openEdmBtn.disabled = false;
+              if (!res?.ok) {
+                this.nmhHealth = { ok: false, reason: res?.error || "Wake failed" };
+                this.updateConnectionPill();
+              }
+            });
           }
         });
       }
@@ -690,6 +709,8 @@
           document.getElementById("settings-diagnostics-card")?.scrollIntoView({ behavior: "smooth" });
         }, 50);
       };
+      const openBtn = document.getElementById("openEdmBtn");
+      if (openBtn) openBtn.disabled = this.connectionState === "waking";
       dot.className = "status-dot";
       if (this.connectionState === "connected") {
         if (this.lifecycleState === "listener_sleep" || this.lifecycleState === "warm") {
@@ -2273,7 +2294,8 @@
         </div>
       `;
       }
-      const myExtId = typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : "ginpdimhcdbojbhemgjedghkeolbcmgj";
+      const fallbackId = this.detectedBrowser === "firefox" ? "edm@suvesh.dev" : "ginpdimhcdbojbhemgjedghkeolbcmgj";
+      const myExtId = typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : fallbackId;
       const browsers = rep.browsers || [];
       const helperOk = rep.helper_path && rep.browsers.some((b) => b.helper_registered && b.manifest_exists);
       const appOk = rep.app_installed;
@@ -2351,6 +2373,7 @@
               ${this.connectionState.toUpperCase()}
             </span>
           </div>
+          ${this.lastWsError ? `<div class="diag-row"><span class="diag-label">Last WS Error</span><span class="diag-val" style="color:#F87171;" title="${escapeHtml(this.lastWsError)}">${escapeHtml(this.lastWsError)}</span></div>` : ""}
 
           <div class="diag-row">
             <span class="diag-label">Cold-Start Wake Time</span>

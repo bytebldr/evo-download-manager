@@ -123,6 +123,12 @@ pub async fn handle_http_token_request(
                 None
             }
         });
+        if allow_preflight_origin.is_none() {
+            warn!(
+                "Forbidden origin '{:?}' on HTTP OPTIONS /token preflight from {}",
+                origin, peer_addr
+            );
+        }
         let resp = format!(
             "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n",
             allow_preflight_origin.unwrap_or("null")

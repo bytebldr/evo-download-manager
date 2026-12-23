@@ -350,8 +350,89 @@
   async function autoDetectAndSetToken() {
     return autoDetectToken();
   }
+  function getFallbackExtId() {
+    return detectCurrentBrowser() === "firefox" ? "edm@suvesh.dev" : "ginpdimhcdbojbhemgjedghkeolbcmgj";
+  }
+  function getActiveExtId() {
+    return typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : getFallbackExtId();
+  }
   var lastWsError = null;
   var socketAuthenticated = false;
+  var connectSeq = 0;
+  var firefoxWakePort = null;
+  var firefoxWakePending = null;
+  function releaseFirefoxWakePort() {
+    if (firefoxWakePending) {
+      clearTimeout(firefoxWakePending.timer);
+      firefoxWakePending.resolve({ ok: false, error: "Native wake port closed" });
+      firefoxWakePending = null;
+    }
+    if (firefoxWakePort) {
+      try {
+        firefoxWakePort.disconnect();
+      } catch {
+      }
+      firefoxWakePort = null;
+    }
+  }
+  function wakeViaPersistentPort(showWindow) {
+    return new Promise((resolve) => {
+      try {
+        if (!firefoxWakePort) {
+          const port = chrome.runtime.connectNative("com.edm.nmh");
+          firefoxWakePort = port;
+          port.onMessage.addListener((response) => {
+            if (firefoxWakePending) {
+              const p = firefoxWakePending;
+              firefoxWakePending = null;
+              clearTimeout(p.timer);
+              p.resolve(response || { ok: false, error: "No response from NMH" });
+            }
+          });
+          port.onDisconnect.addListener(() => {
+            const err = chrome.runtime.lastError?.message || "Native wake port disconnected";
+            if (firefoxWakePort === port) {
+              firefoxWakePort = null;
+            }
+            if (firefoxWakePending) {
+              const p = firefoxWakePending;
+              firefoxWakePending = null;
+              clearTimeout(p.timer);
+              p.resolve({ ok: false, error: err });
+            }
+          });
+        }
+        if (firefoxWakePending) {
+          firefoxWakePort.postMessage({ type: "wake", show_window: showWindow });
+          return resolve({ ok: true });
+        }
+        const timer = setTimeout(() => {
+          if (firefoxWakePending) {
+            firefoxWakePending = null;
+            resolve({ ok: false, error: "Timeout waiting for EDM desktop to wake" });
+          }
+        }, 22e3);
+        firefoxWakePending = { resolve, timer };
+        firefoxWakePort.postMessage({ type: "wake", show_window: showWindow });
+      } catch (err) {
+        releaseFirefoxWakePort();
+        resolve({ ok: false, error: err?.message || "Failed to connect native wake port" });
+      }
+    });
+  }
+  function disconnectSocket() {
+    if (!socket) return;
+    const old = socket;
+    socket = null;
+    try {
+      old.onclose = null;
+      old.onerror = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.close();
+    } catch {
+    }
+  }
   async function getToken(forceRefresh = false) {
     if (forceRefresh) {
       const detected2 = await autoDetectAndSetToken();
@@ -376,6 +457,7 @@
       connectionStatus,
       lifecycleState: latestLifecycleState,
       nmhHealth,
+      lastWsError,
       diagnosticsReport: latestDiagnosticsReport,
       epoch: currentEpoch,
       rev: currentRev,
@@ -399,7 +481,7 @@
     const activeCount = latestTasks.filter((t) => activeStatuses.has(t.status)).length;
     for (const tabId of detectedMediaByTab.keys()) {
       try {
-        chrome.action.setBadgeText({ text: null, tabId });
+        chrome.action.setBadgeText({ text: "", tabId });
       } catch {
       }
     }
@@ -420,7 +502,7 @@
     }
     return new Promise((resolve) => {
       try {
-        const extId = typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : "ginpdimhcdbojbhemgjedghkeolbcmgj";
+        const extId = getActiveExtId();
         chrome.runtime.sendNativeMessage(
           "com.edm.nmh",
           { type: "get_diagnostics", extension_id: extId },
@@ -469,9 +551,13 @@
     if (inFlightWakePromise) {
       if (showWindow) {
         try {
-          chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "wake", show_window: true }, () => {
-            void chrome.runtime.lastError;
-          });
+          if (detectCurrentBrowser() === "firefox" && firefoxWakePort) {
+            firefoxWakePort.postMessage({ type: "wake", show_window: true });
+          } else {
+            chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "wake", show_window: true }, () => {
+              void chrome.runtime.lastError;
+            });
+          }
         } catch {
         }
       }
@@ -482,7 +568,7 @@
       connectionStatus = "waking";
       notifyPopupPorts();
       try {
-        const res = await new Promise((resolve) => {
+        const res = detectCurrentBrowser() === "firefox" ? await wakeViaPersistentPort(showWindow) : await new Promise((resolve) => {
           chrome.runtime.sendNativeMessage(
             "com.edm.nmh",
             { type: "wake", show_window: showWindow },
@@ -502,6 +588,16 @@
             }
           );
         });
+        if (res && !res.ok && detectCurrentBrowser() === "firefox") {
+          const runningCheck = await checkIfEdmRunning();
+          if (runningCheck.running) {
+            nmhHealth = { ok: true };
+            res.ok = true;
+            res.token = res.token || runningCheck.token;
+          } else if (res.error) {
+            nmhHealth = { ok: false, reason: res.error };
+          }
+        }
         if (res && res.ok) {
           nmhHealth = { ok: true };
           if (res.token && typeof res.token === "string" && res.token.length >= 32) {
@@ -551,6 +647,7 @@
     })();
     return inFlightWakePromise;
   }
+  var connectPending = false;
   async function connectWebSocketPromise(timeoutMs = 8e3, overrideToken) {
     if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
       return true;
@@ -561,37 +658,14 @@
       if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
         return true;
       }
-      if (!socket || socket.readyState === WebSocket.CLOSED) {
+      if (!connectPending && (!socket || socket.readyState === WebSocket.CLOSED)) {
         connectWebSocket(false, overrideToken);
       }
       await new Promise((r) => setTimeout(r, 200));
     }
     return socket !== null && socket.readyState === WebSocket.OPEN && connectionStatus === "connected";
   }
-  async function checkIfEdmRunning() {
-    try {
-      const extId = typeof chrome !== "undefined" && chrome.runtime?.id ? chrome.runtime.id : "ginpdimhcdbojbhemgjedghkeolbcmgj";
-      const headers = {
-        "X-EDM-Client": "extension",
-        "X-EDM-Extension-Id": extId
-      };
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 600);
-      const resp = await fetch("http://127.0.0.1:14370/token", {
-        method: "GET",
-        headers,
-        signal: ctrl.signal,
-        cache: "no-store"
-      });
-      clearTimeout(timer);
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
-          return { running: true, token: data.token };
-        }
-      }
-    } catch {
-    }
+  function queryNmhRunning() {
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_status" }, (res) => {
@@ -615,6 +689,39 @@
       }
     });
   }
+  async function checkIfEdmRunning() {
+    if (detectCurrentBrowser() === "firefox") {
+      const nmhStatus = await queryNmhRunning();
+      if (nmhStatus.running) return nmhStatus;
+    }
+    try {
+      const extId = getActiveExtId();
+      const headers = {
+        "X-EDM-Client": "extension",
+        "X-EDM-Extension-Id": extId
+      };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 600);
+      const resp = await fetch("http://127.0.0.1:14370/token", {
+        method: "GET",
+        headers,
+        signal: ctrl.signal,
+        cache: "no-store"
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
+          return { running: true, token: data.token };
+        }
+      }
+    } catch {
+    }
+    if (detectCurrentBrowser() === "firefox") {
+      return { running: false };
+    }
+    return queryNmhRunning();
+  }
   async function connectWebSocket(force = false, overrideToken) {
     if (socket) {
       if (socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
@@ -623,32 +730,43 @@
       if (!force && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
         return;
       }
-      try {
-        socket.onclose = null;
-        socket.onerror = null;
-        socket.onopen = null;
-        socket.onmessage = null;
-        socket.close();
-      } catch {
-      }
-      socket = null;
+      disconnectSocket();
     }
+    if (connectPending && !force) {
+      return;
+    }
+    const mySeq = ++connectSeq;
+    connectPending = true;
     connectionStatus = "connecting";
     socketAuthenticated = false;
     notifyPopupPorts();
-    const token = overrideToken && isValidToken(overrideToken) ? overrideToken.trim() : await getToken(force);
+    let token;
+    try {
+      token = overrideToken && isValidToken(overrideToken) ? overrideToken.trim() : await getToken(force);
+    } finally {
+      if (mySeq === connectSeq) {
+        connectPending = false;
+      }
+    }
+    if (mySeq !== connectSeq) {
+      return;
+    }
+    disconnectSocket();
     let ws;
     try {
       ws = new WebSocket(WS_URL);
       socket = ws;
-    } catch {
+    } catch (e) {
       socket = null;
+      lastWsError = `ctor: ${e?.message || String(e)}`;
       connectionStatus = "asleep";
       notifyPopupPorts();
       return;
     }
+    let opened = false;
     const handshakeTimer = setTimeout(() => {
       if (socket === ws && connectionStatus !== "connected") {
+        lastWsError = opened ? "hello_timeout (5s waiting for ready)" : "connect_timeout (5s waiting for open)";
         try {
           ws.close();
         } catch {
@@ -656,6 +774,7 @@
       }
     }, 5e3);
     ws.onopen = () => {
+      opened = true;
       reconnectAttempts = 0;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
@@ -664,15 +783,19 @@
       if (socket === ws && ws.readyState === WebSocket.OPEN) {
         const manifest = chrome.runtime.getManifest();
         const browser = detectCurrentBrowser();
-        ws.send(
-          JSON.stringify({
-            type: "hello",
-            token,
-            browser,
-            version: manifest.version,
-            extension_id: chrome.runtime.id
-          })
-        );
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "hello",
+              token,
+              browser,
+              version: manifest.version,
+              extension_id: chrome.runtime.id
+            })
+          );
+        } catch (e) {
+          lastWsError = `hello_send: ${e?.message || String(e)}`;
+        }
       }
     };
     ws.onmessage = (event) => {
@@ -847,10 +970,15 @@
         console.warn("[EDM Extension] Error handling inbound message:", e);
       }
     };
-    ws.onclose = async () => {
+    ws.onclose = async (event) => {
       clearTimeout(handshakeTimer);
       const failedBeforeReady = !socketAuthenticated;
       socketAuthenticated = false;
+      if (failedBeforeReady) {
+        const reason = event?.reason ? ` (${event.reason})` : "";
+        lastWsError = `closed code=${event?.code ?? "?"} clean=${Boolean(event?.wasClean)} opened=${opened}${reason}`;
+        console.warn("[EDM Extension] WS closed before ready:", lastWsError);
+      }
       if (socket === ws) {
         socket = null;
       }
@@ -879,6 +1007,9 @@
           }
         }, delay);
       } else {
+        if (firefoxWakePort && !isWaking) {
+          releaseFirefoxWakePort();
+        }
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -886,8 +1017,12 @@
         reconnectAttempts = 0;
       }
     };
-    ws.onerror = () => {
+    ws.onerror = (ev) => {
       clearTimeout(handshakeTimer);
+      if (!socketAuthenticated && !lastWsError) {
+        lastWsError = opened ? "ws_error after open" : "ws_error before open (blocked or refused)";
+      }
+      console.warn("[EDM Extension] WS error:", ev);
       try {
         ws.close();
       } catch {
@@ -1017,6 +1152,7 @@
         connectionStatus,
         lifecycleState: latestLifecycleState,
         nmhHealth,
+        lastWsError,
         diagnosticsReport: latestDiagnosticsReport,
         epoch: currentEpoch,
         rev: currentRev,
@@ -1081,7 +1217,12 @@
         } else if (msg.type === "reconnect") {
           connectWebSocket();
         } else if (msg.type === "wake_desktop") {
-          wakeDesktop(!!msg.show_window);
+          wakeDesktop(!!msg.show_window).then((res) => {
+            try {
+              port.postMessage({ type: "wake_result", ...res });
+            } catch {
+            }
+          });
         } else if (msg.type === "get_diagnostics") {
           checkNmhHealth().then((h) => {
             try {
@@ -1423,10 +1564,7 @@
     if (msg.action === "update_token") {
       if (msg.token) {
         chrome.storage.local.set({ edm_ws_token: msg.token }).then(() => {
-          if (socket) {
-            socket.close();
-          }
-          connectWebSocket();
+          connectWebSocket(true, msg.token);
           sendResponse({ ok: true });
         });
         return true;
@@ -1523,10 +1661,7 @@
     if (msg.action === "auto_detect_token") {
       autoDetectAndSetToken().then((token) => {
         if (token) {
-          if (socket) {
-            socket.close();
-          }
-          connectWebSocket();
+          connectWebSocket(true, token);
           sendResponse({ ok: true, token });
         } else {
           sendResponse({
@@ -1720,7 +1855,7 @@
   });
   chrome.tabs.onActivated.addListener(({ tabId }) => {
     try {
-      chrome.action.setBadgeText({ text: null, tabId });
+      chrome.action.setBadgeText({ text: "", tabId });
     } catch {
     }
     syncActionBadge();
@@ -1735,7 +1870,7 @@
       } catch {
       }
       try {
-        chrome.action.setBadgeText({ text: null, tabId });
+        chrome.action.setBadgeText({ text: "", tabId });
       } catch {
       }
       syncActionBadge();
