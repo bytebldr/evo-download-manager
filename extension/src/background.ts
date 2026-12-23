@@ -349,6 +349,8 @@ function getActiveExtId(): string {
 let lastWsError: string | null = null;
 let socketAuthenticated = false;
 let connectSeq = 0;
+let nmhBridgeActive = false;
+let nmhPollTimer: any = null;
 let firefoxWakePort: chrome.runtime.Port | null = null;
 let firefoxWakePending: {
   resolve: (resp: any) => void;
@@ -421,6 +423,95 @@ function wakeViaPersistentPort(showWindow: boolean): Promise<any> {
   });
 }
 
+function sendNmhRequest(msg: Record<string, any>): Promise<any> {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage("com.edm.nmh", msg, (response) => {
+        if (chrome.runtime.lastError) {
+          return resolve({ type: "error", message: chrome.runtime.lastError.message || "NMH error" });
+        }
+        resolve(response || { type: "error", message: "Empty NMH response" });
+      });
+    } catch (e: any) {
+      resolve({ type: "error", message: e?.message || "Failed to call NMH" });
+    }
+  });
+}
+
+function mapNmhStateToWs(state: string): WsTaskItem["status"] {
+  switch (state) {
+    case "downloading":
+    case "probing":
+    case "verifying":
+      return "downloading";
+    case "paused":
+      return "paused";
+    case "completed":
+      return "completed";
+    case "failed":
+    case "cancelled":
+    case "link_expired":
+    case "needs_attention":
+      return "failed";
+    default:
+      return "queued";
+  }
+}
+
+async function syncTasksViaNmh() {
+  if (!nmhBridgeActive || popupPorts.size === 0) {
+    stopNmhPolling();
+    return;
+  }
+  const resp = await sendNmhRequest({ type: "list_downloads", filter: "all" });
+  if (resp && resp.type === "download_list" && Array.isArray(resp.downloads)) {
+    latestTasks = resp.downloads.map((d: any) => ({
+      id: d.id,
+      url: d.url,
+      filename: d.filename,
+      save_dir: d.save_dir,
+      category: d.category,
+      total: d.size_total ?? null,
+      downloaded: d.size_done ?? 0,
+      speed: d.speed_bytes_per_sec ?? 0,
+      status: mapNmhStateToWs(d.state),
+      created_at: d.created_at,
+      error_msg: d.error_msg ?? null,
+    }));
+    notifyPopupPorts();
+  } else if (resp && resp.type === "error") {
+    const st = await queryNmhRunning();
+    if (!st.running) {
+      nmhBridgeActive = false;
+      stopNmhPolling();
+      if (firefoxWakePort && !isWaking) releaseFirefoxWakePort();
+      if (connectionStatus !== "connected" || !socket) {
+        connectionStatus = "asleep";
+        notifyPopupPorts();
+      }
+    }
+  }
+}
+
+function startNmhPolling() {
+  if (nmhPollTimer || popupPorts.size === 0) return;
+  syncTasksViaNmh();
+  nmhPollTimer = setInterval(() => {
+    if (!nmhBridgeActive || popupPorts.size === 0) {
+      stopNmhPolling();
+      return;
+    }
+    syncTasksViaNmh();
+  }, 2000);
+}
+
+function stopNmhPolling() {
+  if (nmhPollTimer) {
+    clearInterval(nmhPollTimer);
+    nmhPollTimer = null;
+  }
+}
+
 function disconnectSocket() {
   if (!socket) return;
   const old = socket;
@@ -464,6 +555,7 @@ function notifyPopupPorts() {
     connectionStatus,
     lifecycleState: latestLifecycleState,
     nmhHealth,
+    nmhBridgeActive,
     lastWsError,
     diagnosticsReport: latestDiagnosticsReport,
     epoch: currentEpoch,
@@ -621,16 +713,31 @@ async function wakeDesktop(showWindow = false): Promise<{ ok: boolean; token?: s
         if (res.token && typeof res.token === "string" && res.token.length >= 32) {
           await chrome.storage.local.set({ edm_ws_token: res.token });
         }
-        const connected = await connectWebSocketPromise(20000, res.token);
+        // On Firefox, cap the WS wait to 2.5s so blocked loopback WebSockets (code 1006)
+        // fall back quickly to the verified NMH HTTP bridge instead of stalling downloads for 20s.
+        const wsWaitMs = detectCurrentBrowser() === "firefox" ? 2500 : 20000;
+        const connected = await connectWebSocketPromise(wsWaitMs, res.token);
         if (connected) {
+          nmhBridgeActive = false;
+          stopNmhPolling();
           connectionStatus = "connected";
           notifyPopupPorts();
           return { ok: true, token: res.token };
-        } else {
-          connectionStatus = "asleep";
-          notifyPopupPorts();
-          return { ok: false, error: "Wake succeeded but WebSocket failed to connect within timeout" };
         }
+        // Fallback: if EDM is live and reachable over NMH (zero WS/CORS), keep Firefox working cleanly.
+        if (detectCurrentBrowser() === "firefox") {
+          const st = await queryNmhRunning();
+          if (st.running) {
+            nmhBridgeActive = true;
+            connectionStatus = "connected";
+            if (popupPorts.size > 0) startNmhPolling();
+            notifyPopupPorts();
+            return { ok: true, token: st.token || res.token };
+          }
+        }
+        connectionStatus = "asleep";
+        notifyPopupPorts();
+        return { ok: false, error: "Wake succeeded but WebSocket failed to connect within timeout" };
       } else {
         // Secondary check: Did EDM start anyway?
         const runningCheck = await checkIfEdmRunning();
@@ -855,6 +962,8 @@ async function connectWebSocket(force = false, overrideToken?: string) {
           clearTimeout(handshakeTimer);
           socketAuthenticated = true;
           lastWsError = null;
+          nmhBridgeActive = false;
+          stopNmhPolling();
           connectionStatus = "connected";
           nmhHealth = { ok: true };
           if (typeof data.extension_version === "string") {
@@ -1057,6 +1166,13 @@ async function connectWebSocket(force = false, overrideToken?: string) {
     // Check helper once: only reconnect if EDM is running
     const st = await checkIfEdmRunning();
     if (st.running) {
+      if (detectCurrentBrowser() === "firefox" && failedBeforeReady) {
+        // Keep Firefox functional via NMH bridge immediately while WS continues retrying in background.
+        nmhBridgeActive = true;
+        connectionStatus = "connected";
+        if (popupPorts.size > 0) startNmhPolling();
+        notifyPopupPorts();
+      }
       let freshToken = st.token;
       if (freshToken && isValidToken(freshToken)) {
         await chrome.storage.local.set({ edm_ws_token: freshToken });
@@ -1074,6 +1190,8 @@ async function connectWebSocket(force = false, overrideToken?: string) {
         }
       }, delay);
     } else {
+      nmhBridgeActive = false;
+      stopNmhPolling();
       // Safe to release persistent Firefox wake port once EDM has actually exited.
       if (firefoxWakePort && !isWaking) {
         releaseFirefoxWakePort();
@@ -1115,7 +1233,7 @@ function stopPingInterval() {
   }
 }
 
-// 4. Send Create Task request and wait for ACK (with configurable timeout)
+// 4. Send Create Task request and wait for ACK (falls back to NMH bridge if WS is blocked)
 async function sendWsCreateTask(payload: {
   type: "create_task";
   req_id: string;
@@ -1125,13 +1243,47 @@ async function sendWsCreateTask(payload: {
   user_agent?: string;
   filename?: string;
 }, timeoutMs = 5000): Promise<{ ok: boolean; id?: string; error?: string }> {
-  if (connectionStatus === "asleep" || !socket || socket.readyState !== WebSocket.OPEN) {
+  const sendViaNmh = async (): Promise<{ ok: boolean; id?: string; error?: string }> => {
+    const nmhCookies = (payload.cookies || []).map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain ?? null,
+      path: c.path ?? null,
+    }));
+    const resp = await sendNmhRequest({
+      type: "add_download",
+      url: payload.url,
+      referrer: payload.referrer || null,
+      userAgent: payload.user_agent || navigator.userAgent,
+      cookies: nmhCookies,
+      filename: payload.filename || null,
+      source: detectCurrentBrowser(),
+    });
+    if (resp && resp.type === "accepted") {
+      if (popupPorts.size > 0) syncTasksViaNmh();
+      return { ok: true, id: resp.id };
+    }
+    return { ok: false, error: resp?.message || resp?.reason || "NMH add_download rejected" };
+  };
+
+  if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) {
+    if (nmhBridgeActive && detectCurrentBrowser() === "firefox") {
+      const nmhRes = await sendViaNmh();
+      if (nmhRes.ok) return nmhRes;
+    }
     const wake = await wakeDesktop(false);
     if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+    if ((!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) && detectCurrentBrowser() === "firefox") {
+      return sendViaNmh();
+    }
   }
 
   return new Promise((resolve) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
+      if (detectCurrentBrowser() === "firefox") {
+        sendViaNmh().then(resolve);
+        return;
+      }
       return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
     }
 
@@ -1159,13 +1311,45 @@ async function sendWsTaskAction(
     notifyPopupPorts();
   }
 
-  if (connectionStatus === "asleep" || !socket || socket.readyState !== WebSocket.OPEN) {
+  const sendActionViaNmh = async (): Promise<{ ok: boolean; error?: string }> => {
+    const typeMap: Record<string, string> = {
+      pause: "pause_download",
+      resume: "resume_download",
+      cancel: "cancel_download",
+      retry: "retry_download",
+      open_file: "open_downloaded_file",
+      open_folder: "open_download_folder",
+      remove: "remove_download_history",
+    };
+    const nmhType = typeMap[action];
+    if (!nmhType) return { ok: false, error: `Unsupported NMH action: ${action}` };
+    const msg: Record<string, any> = { type: nmhType, id };
+    if (action === "remove") msg.delete_file = !!delete_file;
+    const resp = await sendNmhRequest(msg);
+    if (resp && resp.type === "success") {
+      if (popupPorts.size > 0) syncTasksViaNmh();
+      return { ok: true };
+    }
+    return { ok: false, error: resp?.message || "NMH action failed" };
+  };
+
+  if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) {
+    if (nmhBridgeActive && detectCurrentBrowser() === "firefox") {
+      return sendActionViaNmh();
+    }
     const wake = await wakeDesktop(false);
     if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+    if ((!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) && detectCurrentBrowser() === "firefox") {
+      return sendActionViaNmh();
+    }
   }
 
   return new Promise((resolve) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
+      if (detectCurrentBrowser() === "firefox") {
+        sendActionViaNmh().then(resolve);
+        return;
+      }
       return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
     }
 
@@ -1264,6 +1448,7 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "popup") {
     popupPorts.add(port);
     checkNmhHealth();
+    if (nmhBridgeActive) startNmhPolling();
 
     // Instantly receive last snapshot and connection status on connect
     port.postMessage({
@@ -1272,6 +1457,7 @@ chrome.runtime.onConnect.addListener((port) => {
       connectionStatus,
       lifecycleState: latestLifecycleState,
       nmhHealth,
+      nmhBridgeActive,
       lastWsError,
       diagnosticsReport: latestDiagnosticsReport,
       epoch: currentEpoch,
@@ -1362,6 +1548,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
     port.onDisconnect.addListener(() => {
       popupPorts.delete(port);
+      if (popupPorts.size === 0) stopNmhPolling();
     });
   }
 });
@@ -1556,8 +1743,10 @@ function handleInterceptedDownload(
     const userAgent = navigator.userAgent;
     const req_id = crypto.randomUUID();
 
-    // 4b. If desktop is offline / asleep, pause download and wake via NMH
-    if (!socket || socket.readyState !== WebSocket.OPEN || connectionStatus !== "connected") {
+    // 4b. If desktop is offline / asleep (and not bridged via NMH), pause download and wake via NMH
+    const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
+    const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
+    if (!wsReady && !bridgeReady) {
       await safeDownloadPause(item.id);
 
       const wakeRes = await wakeDesktop(false);
@@ -1576,6 +1765,8 @@ function handleInterceptedDownload(
         } catch {}
         return;
       }
+    } else if (bridgeReady) {
+      await safeDownloadPause(item.id);
     }
 
     try {
@@ -2330,8 +2521,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const targetUrl = info.linkUrl || info.srcUrl;
   if (!targetUrl) return;
 
-  // If EDM is asleep or disconnected, wake desktop first
-  if (!socket || socket.readyState !== WebSocket.OPEN || connectionStatus !== "connected") {
+  // If EDM is asleep or disconnected (and not bridged via NMH), wake desktop first
+  const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
+  const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
+  if (!wsReady && !bridgeReady) {
     const wakeRes = await wakeDesktop(false);
     if (!wakeRes.ok) {
       chrome.notifications.create({

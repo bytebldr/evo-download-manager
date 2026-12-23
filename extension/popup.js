@@ -155,6 +155,7 @@
       this.connectionState = "connecting";
       this.lifecycleState = "active";
       this.nmhHealth = { ok: true };
+      this.nmhBridgeActive = false;
       this.lastWsError = null;
       this.diagnosticsReport = null;
       this.isRepairing = false;
@@ -248,6 +249,9 @@
             }
             if (msg.nmhHealth) {
               this.nmhHealth = msg.nmhHealth;
+            }
+            if ("nmhBridgeActive" in msg) {
+              this.nmhBridgeActive = Boolean(msg.nmhBridgeActive);
             }
             if ("lastWsError" in msg) {
               this.lastWsError = msg.lastWsError || null;
@@ -716,6 +720,10 @@
         if (this.lifecycleState === "listener_sleep" || this.lifecycleState === "warm") {
           dot.classList.add("dot-asleep");
           text.innerText = "Connected (sleeping)";
+        } else if (this.nmhBridgeActive) {
+          dot.classList.add("dot-connected");
+          text.innerText = "Connected (NMH)";
+          pill.title = "Connected via Native Messaging bridge (local WebSocket unavailable in this browser).";
         } else {
           dot.classList.add("dot-connected");
           text.innerText = "Connected";

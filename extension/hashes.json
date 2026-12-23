@@ -1,14 +1,14 @@
 {
   "version": "0.2.2",
-  "generated_at": "2026-12-23T08:18:26.219Z",
+  "generated_at": "2026-12-23T08:28:27.818Z",
   "files": {
     "manifest.json": "sha256:cdd58e7ac9ae76fb2ddeddb372271c5846e48b03eb6da3810213ff0d11fef86e",
-    "background.js": "sha256:e83763a58cac3da11687d0a5aa556179b4d937fc8f03dcafecea9bcfb7f10af6",
+    "background.js": "sha256:85fa00c8b0ef3014e1449845cf1b3ac8111fff23abb0b7d2ee4653b5116da2d2",
     "content.js": "sha256:9bfd63f9184e879f40c69edbca52f8f7ec2ab59a02064e6a0d7caa90a86f9001",
     "social-buttons.js": "sha256:2c0e27f2c188badeedec8ecd2ebe56bca03a12dc6db9ba23b232d42dae184d3c",
     "popup.html": "sha256:7514d1fc47bafda8ae4d7425593d5e46ba832da92ae518fa5664c0aa27f56af0",
     "popup.css": "sha256:098298ef1ee47e5a4b0c016898ee56df45000c1f20d1708a8f1b6877d05a8fb1",
-    "popup.js": "sha256:35de7b1a23003a2748f094da90139fd577520b4eafa7519c7663f465dd88fc57",
+    "popup.js": "sha256:be7ff8c47ea31fc7f555b3a24ee9d3e68f83c62985677d4e07c941db4af69365",
     "options.html": "sha256:3c367809a41d51baaece79f88a5020600d57f8355b3b5973629a47a83c960120",
     "options.js": "sha256:734217fb3bc47ea1829da2010f1b445f6ef854ef9fc48f1fa25a17638d8ca7ea",
     "yt-main.js": "sha256:89062dae26b40f6164a7aafb9c328d80c6b5d264f3dd348ce28589d7b4a51772",

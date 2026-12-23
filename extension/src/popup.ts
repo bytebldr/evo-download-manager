@@ -139,6 +139,7 @@ class PopupController {
   private connectionState: string = "connecting";
   private lifecycleState: string = "active";
   private nmhHealth: { ok: boolean; reason?: string } = { ok: true };
+  private nmhBridgeActive: boolean = false;
   private lastWsError: string | null = null;
   private diagnosticsReport: any = null;
   private isRepairing: boolean = false;
@@ -239,6 +240,9 @@ class PopupController {
           }
           if (msg.nmhHealth) {
             this.nmhHealth = msg.nmhHealth;
+          }
+          if ("nmhBridgeActive" in msg) {
+            this.nmhBridgeActive = Boolean(msg.nmhBridgeActive);
           }
           if ("lastWsError" in msg) {
             this.lastWsError = msg.lastWsError || null;
@@ -750,6 +754,10 @@ class PopupController {
       if (this.lifecycleState === "listener_sleep" || this.lifecycleState === "warm") {
         dot.classList.add("dot-asleep");
         text.innerText = "Connected (sleeping)";
+      } else if (this.nmhBridgeActive) {
+        dot.classList.add("dot-connected");
+        text.innerText = "Connected (NMH)";
+        pill.title = "Connected via Native Messaging bridge (local WebSocket unavailable in this browser).";
       } else {
         dot.classList.add("dot-connected");
         text.innerText = "Connected";
