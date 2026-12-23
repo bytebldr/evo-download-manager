@@ -49,6 +49,10 @@ pub fn validate_webhook_url(raw: &str) -> Result<Url, String> {
 /// POST a JSON completion payload to `url` with a 10-second timeout and safe redirect policy.
 pub async fn dispatch_completion_webhook(url: &str, payload: Value) -> Result<u16, String> {
     let parsed = validate_webhook_url(url)?;
+    post_webhook(parsed, payload).await
+}
+
+async fn post_webhook(parsed: Url, payload: Value) -> Result<u16, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -111,7 +115,7 @@ mod tests {
     #[test]
     fn validates_http_and_https_urls_only() {
         assert!(validate_webhook_url("https://example.com/hook").is_ok());
-        assert!(validate_webhook_url("http://127.0.0.1:9000/hook").is_ok());
+        assert!(validate_webhook_url("http://127.0.0.1:9000/hook").is_err());
         assert!(validate_webhook_url("ftp://example.com/hook").is_err());
         assert!(validate_webhook_url("javascript:alert(1)").is_err());
         assert!(validate_webhook_url("not a url").is_err());
@@ -133,7 +137,11 @@ mod tests {
         });
 
         let url = format!("http://{addr}/hook");
-        let status = dispatch_completion_webhook(&url, json!({ "event": "edm.test" }))
+        assert!(dispatch_completion_webhook(&url, json!({ "event": "edm.test" }))
+            .await
+            .is_err());
+        let parsed = Url::parse(&url).unwrap();
+        let status = post_webhook(parsed, json!({ "event": "edm.test" }))
             .await
             .unwrap();
         assert_eq!(status, 200);
