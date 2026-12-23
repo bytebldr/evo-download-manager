@@ -756,7 +756,7 @@ class PopupController {
         text.innerText = "Connected (sleeping)";
       } else if (this.nmhBridgeActive) {
         dot.classList.add("dot-connected");
-        text.innerText = "Connected (NMH)";
+        text.innerText = "Connected";
         pill.title = "Connected via Native Messaging bridge (local WebSocket unavailable in this browser).";
       } else {
         dot.classList.add("dot-connected");
