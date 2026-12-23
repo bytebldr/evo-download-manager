@@ -254,7 +254,8 @@ async fn test_multiple_extension_ids_accepted_and_rejected() {
         );
     }
 
-    // 2b. Verify Firefox moz-extension origin WITH valid X-EDM-Extension-Id succeeds on /token
+    // 2b. Verify Firefox moz-extension origin is rejected on HTTP /token even with X-EDM-Extension-Id
+    // (Firefox retrieves tokens exclusively over Native Messaging).
     {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         let origin = "moz-extension://b4b5e6fc-5231-419b-a010-86b2496a3fc4";
@@ -272,10 +273,10 @@ async fn test_multiple_extension_ids_accepted_and_rejected() {
         let n = stream.read(&mut resp).await.unwrap();
         let resp_str = String::from_utf8_lossy(&resp[..n]);
         assert!(
-            resp_str.contains("200 OK"),
-            "Firefox moz-extension origin with valid X-EDM-Extension-Id must succeed"
+            resp_str.contains("403 Forbidden"),
+            "Firefox moz-extension origin must be rejected on HTTP /token (NMH-only)"
         );
-        assert!(resp_str.contains(token));
+        assert!(!resp_str.contains(token));
     }
 
     // 3. Verify unknown/fake extension origin is rejected with 403 Forbidden
