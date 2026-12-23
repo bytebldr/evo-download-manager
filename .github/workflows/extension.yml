@@ -3,7 +3,7 @@ name: Extension
 on:
   push:
     branches: [ main, "phase-*" ]
-    tags: [ "ext-v[0-9]+.[0-9]+.[0-9]+" ]
+    tags: [ 'ext-v*.*.*' ]
     paths:
       - 'extension/**'
       - '.github/workflows/extension.yml'
