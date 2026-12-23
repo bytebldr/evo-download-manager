@@ -11,7 +11,8 @@
     "notifications",
     "nativeMessaging",
     "activeTab",
-    "webRequest"
+    "webRequest",
+    "webRequestBlocking"
   ],
   "host_permissions": [
     "http://*/*",

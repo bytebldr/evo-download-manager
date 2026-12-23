@@ -43,11 +43,51 @@ let currentTheme: string = "dark";
 let currentPalette: string = "blue";
 let currentFontFamily: string = "system";
 
-chrome.storage.local.get(["edm_theme", "edm_palette", "edm_font_family"], (res) => {
-  if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
-  if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
-  if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
-});
+// Synchronous filter/power cache so Firefox's blocking webRequest.onHeadersReceived can decide with zero async wait.
+let cachedExtEnabled = true;
+let cachedInterceptionEnabled = true;
+let cachedMinSizeKb = 0;
+let cachedExcludedDomains: string[] = [];
+let cachedAllowedExtensions: string[] = [];
+
+function applyCachedSettings(res: Record<string, any> | undefined) {
+  if (!res) return;
+  if ("edm_extension_enabled" in res) cachedExtEnabled = res.edm_extension_enabled !== false;
+  if ("edm_interception_enabled" in res) cachedInterceptionEnabled = res.edm_interception_enabled !== false;
+  if ("edm_min_size" in res) cachedMinSizeKb = Number(res.edm_min_size || 0) || 0;
+  if ("edm_excluded_domains" in res) {
+    cachedExcludedDomains = String(res.edm_excluded_domains || "")
+      .split("\n")
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  if ("edm_file_extensions" in res) {
+    cachedAllowedExtensions = String(res.edm_file_extensions || "")
+      .split(",")
+      .map((x) => x.trim().toLowerCase().replace(/^\./, ""))
+      .filter(Boolean);
+  }
+}
+
+chrome.storage.local.get(
+  [
+    "edm_theme",
+    "edm_palette",
+    "edm_font_family",
+    "edm_extension_enabled",
+    "edm_interception_enabled",
+    "edm_min_size",
+    "edm_excluded_domains",
+    "edm_file_extensions",
+  ],
+  (res) => {
+    if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
+    if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
+    if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
+    applyCachedSettings(res);
+    syncExtensionPowerBadge(cachedExtEnabled);
+  }
+);
 const pendingAcks = new Map<string, PendingAck>();
 const popupPorts = new Set<chrome.runtime.Port>();
 const previousTaskStates = new Map<string, string>();
@@ -458,11 +498,52 @@ function mapNmhStateToWs(state: string): WsTaskItem["status"] {
   }
 }
 
+const ACTIVE_TASK_STATUSES = new Set(["downloading", "probing", "connecting", "allocating", "queued", "finishing"]);
+
+function hasActiveTasks(tasks: WsTaskItem[]): boolean {
+  return tasks.some((t) => ACTIVE_TASK_STATUSES.has(t.status));
+}
+
+function notifyTaskTransitions(tasks: WsTaskItem[]) {
+  if (!Array.isArray(tasks)) return;
+  chrome.storage.local.get(["edm_notify_complete", "edm_notify_fail"]).then((st) => {
+    const notifyComplete = st.edm_notify_complete !== false;
+    const notifyFail = st.edm_notify_fail !== false;
+
+    for (const t of tasks) {
+      const currentStatus = t.status || (t as any).state;
+      const prev = previousTaskStates.get(t.id);
+      if (prev && prev !== currentStatus) {
+        if (currentStatus === "completed" && notifyComplete) {
+          chrome.notifications.create({
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM: Download Completed",
+            message: `${t.filename || "File"} has finished downloading.`,
+          });
+        } else if ((String(currentStatus) === "error" || currentStatus === "failed") && notifyFail) {
+          chrome.notifications.create({
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM: Download Error",
+            message: `${t.filename || "File"} failed or was interrupted.`,
+          });
+        }
+      }
+      previousTaskStates.set(t.id, currentStatus);
+    }
+  });
+}
+
 async function syncTasksViaNmh() {
-  if (!nmhBridgeActive || popupPorts.size === 0) {
-    stopNmhPolling();
-    return;
+  if (!nmhBridgeActive || (popupPorts.size === 0 && !hasActiveTasks(latestTasks))) {
+    // Allow one immediate sync right after an NMH add_download even when popup is closed
+    if (!nmhBridgeActive || !nmhForceSyncOnce) {
+      stopNmhPolling();
+      return;
+    }
   }
+  nmhForceSyncOnce = false;
   const resp = await sendNmhRequest({ type: "list_downloads", filter: "all" });
   if (resp && resp.type === "download_list" && Array.isArray(resp.downloads)) {
     latestTasks = resp.downloads.map((d: any) => ({
@@ -478,7 +559,11 @@ async function syncTasksViaNmh() {
       created_at: d.created_at,
       error_msg: d.error_msg ?? null,
     }));
+    notifyTaskTransitions(latestTasks);
     notifyPopupPorts();
+    if (popupPorts.size === 0 && !hasActiveTasks(latestTasks)) {
+      stopNmhPolling();
+    }
   } else if (resp && resp.type === "error") {
     const st = await queryNmhRunning();
     if (!st.running) {
@@ -493,11 +578,16 @@ async function syncTasksViaNmh() {
   }
 }
 
-function startNmhPolling() {
-  if (nmhPollTimer || popupPorts.size === 0) return;
+let nmhForceSyncOnce = false;
+
+function startNmhPolling(forceOnce = false) {
+  if (forceOnce) nmhForceSyncOnce = true;
+  if (!nmhBridgeActive) return;
+  if (!forceOnce && popupPorts.size === 0 && !hasActiveTasks(latestTasks)) return;
   syncTasksViaNmh();
+  if (nmhPollTimer) return;
   nmhPollTimer = setInterval(() => {
-    if (!nmhBridgeActive || popupPorts.size === 0) {
+    if (!nmhBridgeActive || (popupPorts.size === 0 && !hasActiveTasks(latestTasks))) {
       stopNmhPolling();
       return;
     }
@@ -579,13 +669,21 @@ function notifyPopupPorts() {
 }
 
 function syncActionBadge() {
-  const activeStatuses = new Set(["downloading", "probing", "connecting", "allocating", "queued", "finishing"]);
-  const activeCount = latestTasks.filter((t) => activeStatuses.has(t.status)).length;
-  for (const tabId of detectedMediaByTab.keys()) {
+  if (!cachedExtEnabled) {
     try {
-      chrome.action.setBadgeText({ text: "", tabId });
+      chrome.action.setBadgeText({ text: "" });
     } catch {}
+    return;
   }
+  const activeCount = latestTasks.filter((t) => ACTIVE_TASK_STATUSES.has(t.status)).length;
+  try {
+    const setBadgeTextColor = Reflect.get(chrome.action, "setBadgeTextColor") as
+      | ((details: { color: string }) => void)
+      | undefined;
+    if (typeof setBadgeTextColor === "function") {
+      setBadgeTextColor.call(chrome.action, { color: "#FFFFFF" });
+    }
+  } catch {}
   if (connectionStatus === "waking") {
     chrome.action.setBadgeText({ text: "..." });
     chrome.action.setBadgeBackgroundColor({ color: "#F59E0B" });
@@ -1012,33 +1110,7 @@ async function connectWebSocket(force = false, overrideToken?: string) {
           }
 
           if (tasksUpdated && Array.isArray(latestTasks)) {
-            chrome.storage.local.get(["edm_notify_complete", "edm_notify_fail"]).then((st) => {
-              const notifyComplete = st.edm_notify_complete !== false;
-              const notifyFail = st.edm_notify_fail !== false;
-
-              for (const t of latestTasks) {
-                const currentStatus = t.status || (t as any).state;
-                const prev = previousTaskStates.get(t.id);
-                if (prev && prev !== currentStatus) {
-                  if (currentStatus === "completed" && notifyComplete) {
-                    chrome.notifications.create({
-                      type: "basic",
-                      iconUrl: "logo.png",
-                      title: "EDM: Download Completed",
-                      message: `${t.filename || "File"} has finished downloading.`,
-                    });
-                  } else if ((String(currentStatus) === "error" || currentStatus === "failed") && notifyFail) {
-                    chrome.notifications.create({
-                      type: "basic",
-                      iconUrl: "logo.png",
-                      title: "EDM: Download Error",
-                      message: `${t.filename || "File"} failed or was interrupted.`,
-                    });
-                  }
-                }
-                previousTaskStates.set(t.id, currentStatus);
-              }
-            });
+            notifyTaskTransitions(latestTasks);
           }
           if (data.theme) {
             currentTheme = data.theme;
@@ -1260,7 +1332,10 @@ async function sendWsCreateTask(payload: {
       source: detectCurrentBrowser(),
     });
     if (resp && resp.type === "accepted") {
-      if (popupPorts.size > 0) syncTasksViaNmh();
+      nmhBridgeActive = true;
+      connectionStatus = "connected";
+      // Kick NMH polling even when the popup is closed so the toolbar badge count updates live.
+      startNmhPolling(true);
       return { ok: true, id: resp.id };
     }
     return { ok: false, error: resp?.message || resp?.reason || "NMH add_download rejected" };
@@ -1548,7 +1623,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
     port.onDisconnect.addListener(() => {
       popupPorts.delete(port);
-      if (popupPorts.size === 0) stopNmhPolling();
+      if (popupPorts.size === 0 && !hasActiveTasks(latestTasks)) stopNmhPolling();
     });
   }
 });
@@ -1608,15 +1683,185 @@ function safeDownloadResume(downloadId: number): Promise<void> {
   });
 }
 
-// 7. Download Interception Engine (Chromium: onDeterminingFilename, Firefox: onCreated fallback)
+const recentInterceptedUrls = new Map<string, number>();
+
+function markUrlIntercepted(url: string) {
+  const now = Date.now();
+  recentInterceptedUrls.set(url, now);
+  if (recentInterceptedUrls.size > 200) {
+    for (const [k, ts] of recentInterceptedUrls) {
+      if (now - ts > 15000) recentInterceptedUrls.delete(k);
+    }
+  }
+}
+
+function wasRecentlyIntercepted(url: string): boolean {
+  const ts = recentInterceptedUrls.get(url);
+  if (!ts) return false;
+  if (Date.now() - ts > 10000) {
+    recentInterceptedUrls.delete(url);
+    return false;
+  }
+  return true;
+}
+
+function isDomainExcluded(url: string, excludedList: string[]): boolean {
+  if (!excludedList.length) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return excludedList.some(
+      (d) => host === d || host.endsWith("." + d) || (d.startsWith("*.") && host.endsWith(d.slice(1)))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedExtensionFilter(filename: string | undefined, allowedList: string[]): boolean {
+  if (!allowedList.length || !filename) return true;
+  const fileExt = filename.split(".").pop()?.toLowerCase() || "";
+  return allowedList.includes(fileExt);
+}
+
+function extractFilenameFromUrl(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    const last = u.pathname.split("/").pop();
+    if (last && last.includes(".")) return decodeURIComponent(last);
+  } catch {}
+  return undefined;
+}
+
+const DOWNLOAD_CONTENT_TYPES = new Set([
+  "application/octet-stream",
+  "binary/octet-stream",
+  "application/x-bittorrent",
+  "application/x-msdownload",
+  "application/x-msi",
+  "application/x-ms-installer",
+  "application/vnd.microsoft.portable-executable",
+  "application/x-apple-diskimage",
+  "application/x-iso9660-image",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/x-rar-compressed",
+  "application/vnd.rar",
+  "application/x-7z-compressed",
+  "application/x-tar",
+  "application/gzip",
+  "application/x-gzip",
+  "application/x-bzip2",
+  "application/x-xz",
+  "application/zstd",
+  "application/x-deb",
+  "application/x-rpm",
+  "application/x-executable",
+  "application/vnd.android.package-archive",
+]);
+
+async function getCookiesForUrl(url: string, storeId?: string) {
+  let cookies: Array<{ name: string; value: string; domain?: string; path?: string }> = [];
+  try {
+    const query: { url: string; storeId?: string } = storeId ? { url, storeId } : { url };
+    const rawCookies = await chrome.cookies.getAll(query);
+    cookies = rawCookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain,
+      path: c.path,
+    }));
+  } catch (e) {
+    console.warn("[EDM Extension] Cookie retrieval failed:", e);
+  }
+  return cookies;
+}
+
+async function handoffPreemptedDownload(opts: {
+  url: string;
+  filename?: string;
+  referrer?: string;
+  storeId?: string;
+}) {
+  const { url, filename, referrer = "", storeId } = opts;
+  const fallbackToBrowser = () => {
+    bypassNextDownload = true;
+    setTimeout(() => {
+      bypassNextDownload = false;
+    }, 4000);
+    try {
+      chrome.downloads.download({ url, filename });
+    } catch {
+      try {
+        chrome.downloads.download({ url });
+      } catch {}
+    }
+  };
+
+  activeHandoffsCount++;
+  try {
+    const cookies = await getCookiesForUrl(url, storeId);
+    const req_id = crypto.randomUUID();
+    const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
+    const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
+
+    if (!wsReady && !bridgeReady) {
+      const wakeRes = await wakeDesktop(false);
+      if (!wakeRes.ok) {
+        console.warn("[EDM Extension] NMH wake failed on preempted download:", wakeRes.error);
+        fallbackToBrowser();
+        try {
+          chrome.notifications.create("edm-wake-fail", {
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM Wake Failed — Download Handled by Browser",
+            message: `${wakeRes.error || "EDM could not be woken"}. Browser download started. Click to view Diagnostics.`,
+          });
+        } catch {}
+        return;
+      }
+    }
+
+    const ack = await sendWsCreateTask(
+      {
+        type: "create_task",
+        req_id,
+        url,
+        cookies,
+        referrer,
+        user_agent: navigator.userAgent,
+        filename,
+      },
+      5000
+    );
+    if (!ack || !ack.ok) {
+      console.warn("[EDM Extension] App rejected preempted task; falling back to browser download.");
+      fallbackToBrowser();
+    }
+  } catch (err) {
+    console.warn("[EDM Extension] Preempted download handoff failed:", err);
+    fallbackToBrowser();
+  } finally {
+    activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
+    onHandoffSettle();
+  }
+}
+
+// 7. Download Interception Engine (Chromium: onDeterminingFilename, Firefox: blocking webRequest + onCreated fallback)
 function handleInterceptedDownload(
   item: chrome.downloads.DownloadItem,
   safeSuggest: (options?: { filename?: string; conflictAction?: string }) => void
 ): boolean {
-  // Avoid duplicate handling for the same download ID
-  if (handledDownloadIds.has(item.id)) {
+  const url = item.finalUrl || item.url;
+  // Avoid duplicate handling when Firefox blocking webRequest or an earlier event already grabbed this download
+  if (handledDownloadIds.has(item.id) || (url && wasRecentlyIntercepted(url))) {
     safeSuggest();
     return false;
+  }
+
+  // In Firefox onCreated fallback, pause immediately so fewer bytes download while checks run.
+  const isFallbackOnCreated = !onDeterminingFilenameApi;
+  if (isFallbackOnCreated && cachedExtEnabled && cachedInterceptionEnabled && !bypassNextDownload) {
+    safeDownloadPause(item.id);
   }
 
   activeHandoffsCount++;
@@ -1630,12 +1875,12 @@ function handleInterceptedDownload(
       "edm_excluded_domains",
       "edm_file_extensions",
     ]);
-    if (store && (store.edm_extension_enabled === false || store.edm_interception_enabled === false)) {
+    applyCachedSettings(store);
+    if (!cachedExtEnabled || !cachedInterceptionEnabled) {
+      if (isFallbackOnCreated) await safeDownloadResume(item.id);
       safeSuggest();
       return;
     }
-
-    const url = item.finalUrl || item.url;
 
     // Check if this is a .torrent file to ensure BitTorrent downloads are never skipped by min-size
     const isTorrentFile =
@@ -1644,9 +1889,9 @@ function handleInterceptedDownload(
       item.mime === "application/x-bittorrent";
 
     // Min file size check (in KB) - bypassed for .torrent metadata
-    const minSizeKb = Number(store?.edm_min_size || 0);
-    if (!isTorrentFile && minSizeKb > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
-      if (item.fileSize < minSizeKb * 1024) {
+    if (!isTorrentFile && cachedMinSizeKb > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
+      if (item.fileSize < cachedMinSizeKb * 1024) {
+        if (isFallbackOnCreated) await safeDownloadResume(item.id);
         safeSuggest();
         return;
       }
@@ -1655,36 +1900,23 @@ function handleInterceptedDownload(
     // 2. Shift-click / Alt bypass
     if (bypassNextDownload) {
       bypassNextDownload = false;
+      if (isFallbackOnCreated) await safeDownloadResume(item.id);
       safeSuggest();
       return;
     }
 
     // 3. Skip non-http(s) URLs
     if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+      if (isFallbackOnCreated) await safeDownloadResume(item.id);
       safeSuggest();
       return;
     }
 
     // Excluded domains check
-    if (store?.edm_excluded_domains) {
-      try {
-        const host = new URL(url).hostname.toLowerCase();
-        const domains = String(store.edm_excluded_domains)
-          .split("\n")
-          .map((d: string) => d.trim().toLowerCase())
-          .filter(Boolean);
-        if (
-          domains.some(
-            (d: string) =>
-              host === d ||
-              host.endsWith("." + d) ||
-              (d.startsWith("*.") && host.endsWith(d.slice(1)))
-          )
-        ) {
-          safeSuggest();
-          return;
-        }
-      } catch {}
+    if (isDomainExcluded(url, cachedExcludedDomains)) {
+      if (isFallbackOnCreated) await safeDownloadResume(item.id);
+      safeSuggest();
+      return;
     }
 
     handledDownloadIds.add(item.id);
@@ -1702,42 +1934,17 @@ function handleInterceptedDownload(
       }
     }
     if (!filename || !filename.includes(".")) {
-      try {
-        const u = new URL(url);
-        const last = u.pathname.split("/").pop();
-        if (last && last.includes(".")) {
-          filename = decodeURIComponent(last);
-        }
-      } catch {}
+      filename = extractFilenameFromUrl(url) || filename;
     }
 
     // Custom allowed file extensions check (if configured)
-    if (store?.edm_file_extensions && filename) {
-      const allowed = String(store.edm_file_extensions)
-        .split(",")
-        .map((x: string) => x.trim().toLowerCase().replace(/^\./, ""))
-        .filter(Boolean);
-      if (allowed.length > 0) {
-        const fileExt = filename.split(".").pop()?.toLowerCase() || "";
-        if (!allowed.includes(fileExt)) {
-          safeSuggest();
-          return;
-        }
-      }
+    if (!isAllowedExtensionFilter(filename, cachedAllowedExtensions)) {
+      if (isFallbackOnCreated) await safeDownloadResume(item.id);
+      safeSuggest();
+      return;
     }
 
-    let cookies: Array<{ name: string; value: string; domain?: string; path?: string }> = [];
-    try {
-      const rawCookies = await chrome.cookies.getAll({ url });
-      cookies = rawCookies.map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain,
-        path: c.path,
-      }));
-    } catch (e) {
-      console.warn("[EDM Extension] Cookie retrieval failed:", e);
-    }
+    const cookies = await getCookiesForUrl(url, (item as any).cookieStoreId);
 
     const referrer = item.referrer || "";
     const userAgent = navigator.userAgent;
@@ -1837,7 +2044,78 @@ if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === 
     return handleInterceptedDownload(item, safeSuggest);
   });
 } else if (chrome.downloads?.onCreated) {
-  // Firefox does not implement downloads.onDeterminingFilename; intercept via onCreated instead.
+  // Firefox lacks downloads.onDeterminingFilename, so preempt HTTP(S) downloads via blocking
+  // webRequest.onHeadersReceived before Firefox opens its download panel or writes temp bytes.
+  if (chrome.webRequest?.onHeadersReceived) {
+    chrome.webRequest.onHeadersReceived.addListener(
+      (details) => {
+        if (!cachedExtEnabled || !cachedInterceptionEnabled) return;
+        if (details.method !== "GET" || details.statusCode < 200 || details.statusCode >= 300) return;
+        if (details.statusCode === 204 || details.statusCode === 205) return;
+        const url = details.url;
+        if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
+        if (bypassNextDownload) {
+          bypassNextDownload = false;
+          return;
+        }
+        if (isDomainExcluded(url, cachedExcludedDomains)) return;
+
+        let contentType = "";
+        let contentDisposition = "";
+        let contentLength = 0;
+        let dispFilename: string | undefined;
+        for (const h of details.responseHeaders || []) {
+          const name = h.name.toLowerCase();
+          const val = h.value || "";
+          if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+          else if (name === "content-disposition") {
+            contentDisposition = val.toLowerCase();
+            const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+            if (m && m[1]) {
+              try {
+                dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
+              } catch {
+                dispFilename = m[1].trim().split(/[\\/]/).pop();
+              }
+            }
+          } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+        }
+
+        const isAttachment = /\battachment\b/.test(contentDisposition);
+        const isBinaryMime = DOWNLOAD_CONTENT_TYPES.has(contentType);
+        if (!isAttachment && !isBinaryMime) return;
+
+        const filename = dispFilename || extractFilenameFromUrl(url);
+        const isTorrent =
+          contentType === "application/x-bittorrent" ||
+          Boolean(filename && filename.toLowerCase().endsWith(".torrent")) ||
+          url.toLowerCase().split("?")[0].endsWith(".torrent");
+
+        if (!isTorrent && cachedMinSizeKb > 0 && contentLength > 0 && contentLength < cachedMinSizeKb * 1024) {
+          return;
+        }
+        if (!isAllowedExtensionFilter(filename, cachedAllowedExtensions)) return;
+
+        markUrlIntercepted(url);
+        const referrer =
+          (details as any).documentUrl ||
+          (details as any).originUrl ||
+          (details.tabId >= 0 ? tabUrlByTab.get(details.tabId) : "") ||
+          "";
+        handoffPreemptedDownload({
+          url,
+          filename,
+          referrer,
+          storeId: (details as any).cookieStoreId,
+        });
+        return { cancel: true };
+      },
+      { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] },
+      ["blocking", "responseHeaders"]
+    );
+  }
+
+  // Fallback for downloads not intercepted by response headers (e.g., POST or special triggers).
   chrome.downloads.onCreated.addListener((item) => {
     if (item.state && item.state !== "in_progress") return;
     let settled = false;
@@ -1852,22 +2130,90 @@ if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === 
   });
 }
 
-function syncExtensionPowerBadge(enabled: boolean) {
+const DEFAULT_ICON_PATHS = {
+  16: "icons/icon-16.png",
+  32: "icons/icon-32.png",
+  48: "icons/icon-48.png",
+  128: "icons/icon-128.png",
+};
+let cachedOffIconImageData: Record<number, ImageData> | null = null;
+
+async function getOffIconImageData(): Promise<Record<number, ImageData> | null> {
+  if (cachedOffIconImageData) return cachedOffIconImageData;
+  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") {
+    return null;
+  }
   try {
-    chrome.action.setBadgeText({ text: enabled ? "" : "OFF" });
-    if (!enabled) {
-      chrome.action.setBadgeBackgroundColor({ color: "#EF4444" });
+    const out: Record<number, ImageData> = {};
+    for (const size of [16, 32, 48] as const) {
+      const resp = await fetch(chrome.runtime.getURL(`icons/icon-${size}.png`));
+      const bitmap = await createImageBitmap(await resp.blob());
+      const canvas = new OffscreenCanvas(size, size);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0, size, size);
+
+      // Draw a crisp red status dot in the top-right corner instead of covering the icon with "OFF".
+      const r = Math.max(3, Math.round(size * 0.22));
+      const ring = Math.max(1, Math.round(size * 0.06));
+      const cx = size - r - Math.max(0, Math.floor(ring * 0.5));
+      const cy = r + Math.max(0, Math.floor(ring * 0.5));
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + ring, 0, Math.PI * 2);
+      ctx.fillStyle = "#0F172A";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = "#EF4444";
+      ctx.fill();
+
+      out[size] = ctx.getImageData(0, 0, size, size);
     }
+    cachedOffIconImageData = out;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function syncExtensionPowerBadge(enabled: boolean) {
+  cachedExtEnabled = enabled;
+  try {
+    if (enabled) {
+      chrome.action.setIcon({ path: DEFAULT_ICON_PATHS });
+      syncActionBadge();
+      return;
+    }
+    // Always clear any text badge so only the corner dot indicates OFF.
+    chrome.action.setBadgeText({ text: "" });
+    getOffIconImageData().then((imageData) => {
+      if (cachedExtEnabled) return;
+      if (imageData) {
+        chrome.action.setIcon({ imageData });
+      }
+    });
   } catch {}
 }
 
-chrome.storage.local.get(["edm_extension_enabled"], (res) => {
-  syncExtensionPowerBadge(res?.edm_extension_enabled !== false);
-});
-
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.edm_extension_enabled) {
-    syncExtensionPowerBadge(changes.edm_extension_enabled.newValue !== false);
+  if (areaName !== "local") return;
+  const patch: Record<string, any> = {};
+  for (const key of [
+    "edm_extension_enabled",
+    "edm_interception_enabled",
+    "edm_min_size",
+    "edm_excluded_domains",
+    "edm_file_extensions",
+  ]) {
+    if (key in changes) patch[key] = changes[key].newValue;
+  }
+  if (Object.keys(patch).length > 0) {
+    applyCachedSettings(patch);
+  }
+  if (changes.edm_extension_enabled) {
+    syncExtensionPowerBadge(cachedExtEnabled);
   }
 });
 
@@ -1963,7 +2309,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       // 2. If EDM is not connected or asleep, auto-wake via NMH before testing
-      if (connectionStatus === "asleep" || connectionStatus === "disconnected" || !socket || socket.readyState !== WebSocket.OPEN) {
+      if (connectionStatus === "asleep" || connectionStatus === "disconnected" || (!socket && !nmhBridgeActive) || (socket && socket.readyState !== WebSocket.OPEN && !nmhBridgeActive)) {
         try {
           const wakeRes = await wakeDesktop(false);
           if (wakeRes) {
@@ -1977,6 +2323,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           }
         } catch (err: any) {
           sendResponse({ ok: false, error: err?.message || "Failed to wake EDM Desktop" });
+          return;
+        }
+      }
+
+      // On Firefox NMH bridge mode, verify live roundtrip over NMH so Test Link succeeds even when WS is blocked.
+      if (detectCurrentBrowser() === "firefox" && nmhBridgeActive && (!socket || socket.readyState !== WebSocket.OPEN)) {
+        const resp = await sendNmhRequest({ type: "get_status" });
+        if (resp && resp.type === "status" && resp.running) {
+          sendResponse({ ok: true, latency: Date.now() - start });
           return;
         }
       }
@@ -2251,10 +2606,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   } catch {}
   syncActionBadge();
 });
-chrome.tabs.onActivated.addListener(({ tabId }) => {
-  try {
-    chrome.action.setBadgeText({ text: "", tabId });
-  } catch {}
+chrome.tabs.onActivated.addListener(() => {
   syncActionBadge();
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -2263,9 +2615,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     detectedMediaByTab.delete(tabId);
     try {
       chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {});
-    } catch {}
-    try {
-      chrome.action.setBadgeText({ text: "", tabId });
     } catch {}
     syncActionBadge();
   }

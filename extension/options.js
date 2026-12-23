@@ -160,7 +160,7 @@
             updateFeedback.textContent = `New update available (v${resp.version})! Click Reload Extension to apply.`;
           } else if (resp.status === "throttled") {
             updateFeedback.className = "feedback-msg";
-            updateFeedback.textContent = "Update checks are throttled by Chrome. Try again shortly.";
+            updateFeedback.textContent = "Update checks are throttled. Try again shortly.";
           } else {
             updateFeedback.className = "feedback-msg success";
             updateFeedback.textContent = "Extension is fully up-to-date.";
