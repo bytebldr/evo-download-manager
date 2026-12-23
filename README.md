@@ -145,22 +145,22 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
-## Downloads (`v0.2.1`)
+## Downloads (`v0.2.2`)
 
 Pre-built binaries for **Windows 10 / 11 (x64)** and companion browser extensions:
 
 | Distribution | Format | Download |
 | :--- | :--- | :--- |
-| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.2.1_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/EDM_0.2.1_x64-setup.exe) |
-| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/edm-extension-chromium.zip) |
-| **Firefox Add-on** | Mozilla Firefox (`.xpi`) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/edm-firefox.xpi) |
-| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/edm-extension.tar.gz) |
-| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.1/SHA256SUMS.txt) |
+| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.2.2_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.2/EDM_0.2.2_x64-setup.exe) |
+| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.2/edm-extension-chromium.zip) |
+| **Firefox Add-on** | Mozilla Firefox (AMO / `.xpi`) | [**Install from Firefox Add-ons**](https://addons.mozilla.org/en-GB/firefox/addon/edm/) · [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.2/edm-firefox.xpi) |
+| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.2/edm-extension.tar.gz) |
+| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.2/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Browser Extension Installation:**
-> - **Chrome / Edge / Brave / Opera:** Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.1 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.1), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
-> - **Firefox:** Download `edm-firefox.xpi` and install via `about:addons` (or load `manifest.firefox.json` temporarily in `about:debugging`).
+> - **Firefox:** Install directly from [Mozilla Add-ons (EDM)](https://addons.mozilla.org/en-GB/firefox/addon/edm/) (or click **Add to Firefox** in the app's Setup Wizard).
+> - **Chrome / Edge / Brave / Opera:** Store listings are currently under review. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.2 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.2), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
 
 ---
 

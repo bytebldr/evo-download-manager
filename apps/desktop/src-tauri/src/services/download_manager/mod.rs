@@ -488,12 +488,14 @@ pub fn try_start_next_queued(state: &AppState) {
             .flatten()
             .and_then(|enc| edm_core::security::decrypt_dpapi(&enc).ok())
             .and_then(|dec| String::from_utf8(dec).ok());
+        // Always drain the in-memory fallback map so entries never leak after DB persistence succeeded.
+        let mem_selected = crate::lock_unpoisoned(queued_selected_files_map()).remove(&queued.id);
         let selected_files = state
             .store
             .get_selected_files(queued.id)
             .ok()
             .flatten()
-            .or_else(|| crate::lock_unpoisoned(queued_selected_files_map()).remove(&queued.id));
+            .or(mem_selected);
         let redacted_url = queued.url.split('?').next().unwrap_or(&queued.url);
         tracing::info!(
             "[QUEUE START] id={} url={} filename={} save_dir={} has_cookies={} has_referer={} has_ua={} conns={}",

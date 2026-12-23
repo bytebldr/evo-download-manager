@@ -73,38 +73,38 @@ test("1. Version comparison tests", async (t) => {
 // =========================================================
 // TEST 2: Version sync check test
 // =========================================================
-test("2. Version sync check across 7 manifest targets", async () => {
+test("2. Version sync check across app and extension manifest targets", async () => {
   const tauriConf = JSON.parse(
     fs.readFileSync(path.join(rootDir, "apps", "desktop", "src-tauri", "tauri.conf.json"), "utf-8")
   );
-  const targetVersion = tauriConf.version;
-  assert.ok(targetVersion, "tauri.conf.json must define a version");
+  const appVersion = tauriConf.version;
+  assert.ok(appVersion, "tauri.conf.json must define a version");
 
   // Cargo.toml
   const cargoToml = fs.readFileSync(path.join(rootDir, "Cargo.toml"), "utf-8");
   const cargoMatch = cargoToml.match(/\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/);
-  assert.equal(cargoMatch?.[1], targetVersion, "Cargo.toml workspace version must match");
+  assert.equal(cargoMatch?.[1], appVersion, "Cargo.toml workspace version must match app version");
 
   // apps/desktop/package.json
   const desktopPkg = JSON.parse(
     fs.readFileSync(path.join(rootDir, "apps", "desktop", "package.json"), "utf-8")
   );
-  assert.equal(desktopPkg.version, targetVersion, "apps/desktop/package.json must match");
+  assert.equal(desktopPkg.version, appVersion, "apps/desktop/package.json must match app version");
 
-  // extension/package.json
+  // extension/package.json and manifests share an independent extension version
   const extPkg = JSON.parse(
     fs.readFileSync(path.join(rootDir, "extension", "package.json"), "utf-8")
   );
-  assert.equal(extPkg.version, targetVersion, "extension/package.json must match");
+  const extVersion = extPkg.version;
+  assert.ok(extVersion, "extension/package.json must define a version");
 
-  // extension manifests
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "extension", "manifest.json"), "utf-8"));
   const manifestChromium = JSON.parse(fs.readFileSync(path.join(rootDir, "extension", "manifest.chromium.json"), "utf-8"));
   const manifestFirefox = JSON.parse(fs.readFileSync(path.join(rootDir, "extension", "manifest.firefox.json"), "utf-8"));
 
-  assert.equal(manifest.version, targetVersion, "manifest.json must match");
-  assert.equal(manifestChromium.version, targetVersion, "manifest.chromium.json must match");
-  assert.equal(manifestFirefox.version, targetVersion, "manifest.firefox.json must match");
+  assert.equal(manifest.version, extVersion, "manifest.json must match extension version");
+  assert.equal(manifestChromium.version, extVersion, "manifest.chromium.json must match extension version");
+  assert.equal(manifestFirefox.version, extVersion, "manifest.firefox.json must match extension version");
 });
 
 // =========================================================

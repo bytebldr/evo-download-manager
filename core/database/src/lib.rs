@@ -212,21 +212,18 @@ impl Store {
             "#,
         )?;
 
-        // Non-destructive column additions
-        let _ = conn.execute_batch(
-            r#"
-            ALTER TABLE downloads ADD COLUMN cookies_encrypted BLOB;
-            ALTER TABLE queues ADD COLUMN speed_limit_bytes_per_sec INTEGER;
-            ALTER TABLE queues ADD COLUMN schedule_start TEXT;
-            ALTER TABLE queues ADD COLUMN schedule_stop TEXT;
-            ALTER TABLE queues ADD COLUMN schedule_days TEXT;
-            "#,
-        );
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN aria2_gid TEXT", []);
-        let _ = conn.execute(
+        // Non-destructive column additions (executed individually so an existing column never skips later ones)
+        for stmt in [
+            "ALTER TABLE downloads ADD COLUMN cookies_encrypted BLOB",
+            "ALTER TABLE queues ADD COLUMN speed_limit_bytes_per_sec INTEGER",
+            "ALTER TABLE queues ADD COLUMN schedule_start TEXT",
+            "ALTER TABLE queues ADD COLUMN schedule_stop TEXT",
+            "ALTER TABLE queues ADD COLUMN schedule_days TEXT",
+            "ALTER TABLE downloads ADD COLUMN aria2_gid TEXT",
             "ALTER TABLE downloads ADD COLUMN selected_files_json TEXT",
-            [],
-        );
+        ] {
+            let _ = conn.execute(stmt, []);
+        }
         Ok(())
     }
 
@@ -406,9 +403,9 @@ impl Store {
                 params![
                     s.download_id.to_string(),
                     s.idx,
-                    s.start,
-                    s.end,
-                    s.pos,
+                    s.start.min(i64::MAX as u64) as i64,
+                    s.end.min(i64::MAX as u64) as i64,
+                    s.pos.min(i64::MAX as u64) as i64,
                     s.state,
                     s.retries
                 ],

@@ -458,12 +458,16 @@ export default function App() {
     if (selectedIds.length === 0) return;
     selectedIds.forEach((id) => {
       const item = downloads.find((d) => d.id === id);
-      if (item && item.state === "paused") {
+      if (item && (item.state === "paused" || item.state === "queued" || item.state === "failed")) {
         tauriResumeDownload(id);
       }
     });
     setDownloads((prev) =>
-      prev.map((d) => (selectedIds.includes(d.id) && d.state === "paused" ? { ...d, state: "downloading" } : d))
+      prev.map((d) =>
+        selectedIds.includes(d.id) && (d.state === "paused" || d.state === "queued" || d.state === "failed")
+          ? { ...d, state: "downloading", eta: "Connecting..." }
+          : d
+      )
     );
   };
 
@@ -476,7 +480,11 @@ export default function App() {
       }
     });
     setDownloads((prev) =>
-      prev.map((d) => (selectedIds.includes(d.id) && d.state === "downloading" ? { ...d, state: "paused", speed: "0 B/s" } : d))
+      prev.map((d) =>
+        selectedIds.includes(d.id) && d.state === "downloading"
+          ? { ...d, state: "paused", speed: "0 B/s", eta: "Paused", connections: 0 }
+          : d
+      )
     );
   };
 
@@ -489,7 +497,11 @@ export default function App() {
       }
     });
     setDownloads((prev) =>
-      prev.map((d) => (selectedIds.includes(d.id) && d.state === "downloading" ? { ...d, state: "paused", speed: "0 B/s" } : d))
+      prev.map((d) =>
+        selectedIds.includes(d.id) && d.state === "downloading"
+          ? { ...d, state: "paused", speed: "0 B/s", eta: "Paused", connections: 0 }
+          : d
+      )
     );
   };
 
@@ -545,7 +557,7 @@ export default function App() {
                 ...item,
                 createdAt: item.createdAt || (item.dateAdded && item.dateAdded !== "Just now" && item.dateAdded !== "Today" ? new Date(item.dateAdded).getTime() : 0) || Date.now(),
               };
-              if (item.state === "completed" || item.progress >= 100 || (item.sizeTotal > 0 && item.sizeDone >= item.sizeTotal)) {
+              if (item.state === "completed") {
                 const total = item.sizeTotal || item.sizeDone || 0;
                 return {
                   ...itemWithCreated,
@@ -564,7 +576,10 @@ export default function App() {
                   })),
                 };
               }
-              return itemWithCreated;
+              return {
+                ...itemWithCreated,
+                progress: Math.min(99, itemWithCreated.progress || 0),
+              };
             });
           }
         }
@@ -685,6 +700,9 @@ export default function App() {
           const calculatedPct = total > 0 ? Math.min(isCompleted ? 100 : 99, Math.floor((done / total) * 100)) : 0;
           const pct = isCompleted ? 100 : Math.min(99, Math.max(calculatedPct, existing?.progress || 0));
           const speedVal = b.speed_bytes_per_sec || 0;
+          const activelyReceiving = speedVal > 0 || (existing !== undefined && done > existing.sizeDone);
+          const effectiveState =
+            !isCompleted && rawState === "queued" && activelyReceiving ? ("downloading" as const) : rawState;
 
           const category = VALID_DOWNLOAD_CATEGORIES.includes(b.category as any)
             ? (b.category as DownloadItem["category"])
@@ -701,7 +719,7 @@ export default function App() {
           if (existing && existing.state !== "completed" && isCompleted) {
             triggerCompletionNotification(b.filename, b.id, b.save_dir ? `${b.save_dir}\\${b.filename}` : undefined);
           }
-          const itemState = isCompleted ? ("completed" as const) : rawState;
+          const itemState = isCompleted ? ("completed" as const) : effectiveState;
           const finalTotal = isCompleted && total === 0 && done > 0 ? done : total;
           const finalDone = isCompleted && finalTotal > 0 ? finalTotal : done;
           const cached = getPersistedTelemetryEntry(b.id);
@@ -778,7 +796,7 @@ export default function App() {
             totalBytes: finalTotal,
             sizeDone: finalDone,
             error_msg: b.error_msg || existing?.error_msg || null,
-            speed: isDownloading ? (existing?.speed || formatSpeed(speedVal)) : "0 B/s",
+            speed: isDownloading ? (speedVal > 0 ? formatSpeed(speedVal) : (existing?.speed || "0 B/s")) : "0 B/s",
             eta,
             connections: isDownloading ? (existing?.connections || b.connections || 1) : 0,
             state: itemState,
@@ -1075,12 +1093,7 @@ export default function App() {
             const isFinished =
               phase === "Completed" ||
               task.state === "completed" ||
-              task.eta === "Finished" ||
-              (telem.progress_pct >= 100 &&
-                phase !== "Failed" &&
-                phase !== "Merging" &&
-                phase !== "Verifying" &&
-                phase !== "Resolving");
+              task.eta === "Finished";
             const rawProgress = isFinished
               ? 100
               : isMediaStreamPhase
@@ -1359,39 +1372,26 @@ export default function App() {
 
   const toggleDownloadState = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setDownloads((prev) =>
-      prev.map((d) => {
-        if (d.id === id) {
-          // If already completed, safely open the downloaded file rather than re-downloading
-          if (d.state === "completed") {
-            tauriOpenFile(id);
-            return d;
-          }
-          const nextState = d.state === "downloading" ? "paused" : "downloading";
-          if (nextState === "paused") {
-            tauriPauseDownload(id);
-          } else {
-            tauriResumeDownload(id);
-          }
-          return {
-            ...d,
-            state: nextState,
-            speed: nextState === "downloading" ? d.speed : "0 B/s",
-          };
-        }
-        return d;
-      })
-    );
-    setSelectedDownload((prev) => {
-      if (!prev || prev.id !== id) return prev;
-      if (prev.state === "completed") return prev;
-      const nextState = prev.state === "downloading" ? "paused" : "downloading";
-      return {
-        ...prev,
-        state: nextState,
-        speed: nextState === "downloading" ? prev.speed : "0 B/s",
-      };
-    });
+    const target = downloads.find((d) => d.id === id);
+    if (!target) return;
+    if (target.state === "completed") {
+      tauriOpenFile(id);
+      return;
+    }
+    const nextState = target.state === "downloading" ? "paused" : "downloading";
+    if (nextState === "paused") {
+      tauriPauseDownload(id);
+    } else {
+      tauriResumeDownload(id);
+    }
+    const patch = {
+      state: nextState as DownloadItem["state"],
+      speed: nextState === "downloading" ? target.speed : "0 B/s",
+      eta: nextState === "paused" ? "Paused" : "Connecting...",
+      connections: nextState === "paused" ? 0 : target.connections || 1,
+    };
+    setDownloads((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+    setSelectedDownload((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
   };
 
   const handleRequestDelete = (id: string, name: string) => {
@@ -1910,7 +1910,7 @@ export default function App() {
                         key={item.id}
                         onClick={() => selectRow(item)}
                         onDoubleClick={() => {
-                          if (item.state === "completed" || item.progress >= 100) {
+                          if (item.state === "completed") {
                             tauriOpenFile(item.id);
                           } else {
                             setIsInspectorOpen(true);
@@ -1957,7 +1957,7 @@ export default function App() {
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
-                                    item.state === "completed" || item.progress >= 100
+                                    item.state === "completed"
                                       ? "bg-emerald-400"
                                       : item.state === "downloading"
                                         ? "bg-[var(--accent)]"
@@ -1969,11 +1969,11 @@ export default function App() {
                                   }`}
                                 />
                                 <span className="font-medium text-[var(--text-primary)]">
-                                  {item.state === "completed" || item.progress >= 100 ? 100 : item.progress}%
+                                  {item.state === "completed" ? 100 : Math.min(99, item.progress)}%
                                 </span>
                               </div>
                               <span className="text-[var(--text-secondary)] truncate text-right">
-                                {formatBytes(item.state === "completed" || item.progress >= 100 ? (item.sizeTotal || item.sizeDone) : item.sizeDone)} / {formatBytes(item.sizeTotal || item.sizeDone)}
+                                {formatBytes(item.state === "completed" ? (item.sizeTotal || item.sizeDone) : item.sizeDone)} / {formatBytes(item.sizeTotal || item.sizeDone)}
                               </span>
                             </div>
                             {/* Semantic Progress Bar (Completed=Emerald, Downloading=Accent+Sweep, Paused=Amber+Sweep, Failed=Rose, Queued=Zinc Sweep) */}
@@ -1984,7 +1984,7 @@ export default function App() {
                                 <>
                                   <div
                                     className={`h-full rounded-full transition-[width,background-color] duration-200 ease-linear ${
-                                      item.state === "completed" || item.progress >= 100
+                                      item.state === "completed"
                                         ? "bg-emerald-500"
                                         : item.state === "downloading"
                                           ? "bg-[var(--accent)]"
@@ -1995,10 +1995,10 @@ export default function App() {
                                               : "bg-zinc-500/70"
                                     }`}
                                     style={{
-                                      width: `${item.state === "completed" || item.progress >= 100 ? 100 : Math.min(100, Math.max(0, item.progress))}%`,
+                                      width: `${item.state === "completed" ? 100 : Math.min(99, Math.max(0, item.progress))}%`,
                                     }}
                                   />
-                                  {(item.state === "downloading" || item.state === "paused" || item.state === "queued") && item.progress < 100 && (
+                                  {(item.state === "downloading" || item.state === "paused" || item.state === "queued") && (
                                     <div
                                       className="absolute inset-y-0 right-0 overflow-hidden pointer-events-none"
                                       style={{ left: `${Math.min(100, Math.max(0, item.progress))}%` }}
@@ -2173,7 +2173,7 @@ export default function App() {
                     key={item.id}
                     onClick={() => selectRow(item)}
                     onDoubleClick={() => {
-                      if (item.state === "completed" || item.progress >= 100) {
+                      if (item.state === "completed") {
                         tauriOpenFile(item.id);
                       } else {
                         setIsInspectorOpen(true);
@@ -2215,7 +2215,7 @@ export default function App() {
                       <div className="text-[var(--text-muted)]">•</div>
                       <div
                         className={
-                          item.state === "completed" || item.progress >= 100
+                          item.state === "completed"
                             ? "text-emerald-400 font-semibold"
                             : item.state === "downloading"
                             ? "text-cyan-400 font-semibold"
@@ -2226,7 +2226,7 @@ export default function App() {
                             : "text-[var(--text-muted)]"
                         }
                       >
-                        {item.state === "completed" || item.progress >= 100
+                        {item.state === "completed"
                           ? "Verified"
                           : item.state === "downloading"
                           ? (item.connections > 1 ? "HTTP 206" : "HTTP 200")
@@ -2241,9 +2241,9 @@ export default function App() {
                     {/* Progress & Micro-Segment Track */}
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs font-mono tabular-nums">
-                        <span className="font-semibold text-[var(--accent)]">{item.state === "completed" || item.progress >= 100 ? 100 : item.progress}%</span>
+                        <span className="font-semibold text-[var(--accent)]">{item.state === "completed" ? 100 : Math.min(99, item.progress)}%</span>
                         <span className="text-[var(--text-muted)]">
-                          {formatBytes(item.state === "completed" || item.progress >= 100 ? (item.sizeTotal || item.sizeDone) : item.sizeDone)} / {formatBytes(item.sizeTotal || item.sizeDone)}
+                          {formatBytes(item.state === "completed" ? (item.sizeTotal || item.sizeDone) : item.sizeDone)} / {formatBytes(item.sizeTotal || item.sizeDone)}
                         </span>
                       </div>
                       {/* Plain Seamless Progress Bar (100% smooth, zero vertical lines) */}
@@ -2251,7 +2251,7 @@ export default function App() {
                         <div
                           className="h-full rounded bg-[var(--accent)] transition-[width] duration-200 ease-linear"
                           style={{
-                            width: `${item.state === "completed" || item.progress >= 100 ? 100 : Math.min(100, Math.max(0, item.progress))}%`,
+                            width: `${item.state === "completed" ? 100 : Math.min(99, Math.max(0, item.progress))}%`,
                             opacity: item.state === "paused" ? 0.6 : 1,
                           }}
                         />

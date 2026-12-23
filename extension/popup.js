@@ -352,7 +352,7 @@
       }
     }
     updateAllCounters() {
-      const isDone = (d) => d.state === "completed" || d.size_total != null && d.size_total > 0 && d.size_done >= d.size_total && d.speed_bytes_per_sec === 0 && d.state !== "paused" && d.state !== "failed" && d.state !== "queued";
+      const isDone = (d) => d.state === "completed";
       const activeDownloads = this.downloads.filter(
         (d) => (d.state === "downloading" || d.state === "probing" || d.state === "connecting" || d.state === "allocating" || d.state === "queued" || d.state === "finishing") && !isDone(d)
       );
@@ -1229,7 +1229,7 @@
       const sorted = this.downloads.slice().sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
       return sorted.filter((d) => {
         const matchesSearch = d.filename.toLowerCase().includes(this.searchQuery.toLowerCase()) || d.url.toLowerCase().includes(this.searchQuery.toLowerCase());
-        const isDone = d.state === "completed" || d.size_total != null && d.size_total > 0 && d.size_done >= d.size_total && d.speed_bytes_per_sec === 0 && d.state !== "paused" && d.state !== "failed" && d.state !== "queued";
+        const isDone = d.state === "completed";
         const matchesFilter = this.taskFilter === "all" || this.taskFilter === "active" && (d.state === "downloading" || d.state === "probing" || d.state === "connecting" || d.state === "allocating" || d.state === "queued" || d.state === "finishing") && !isDone || this.taskFilter === "completed" && isDone || this.taskFilter === "failed" && (d.state === "failed" || d.state === "cancelled");
         return matchesSearch && matchesFilter;
       });
@@ -1316,8 +1316,8 @@
     patchDownloadCard(card, item) {
       const total = item.size_total || 0;
       const done = item.size_done || 0;
-      const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
-      const isCompleted = item.state === "completed" || total > 0 && done >= total && item.speed_bytes_per_sec === 0 && item.state !== "paused" && item.state !== "failed" && item.state !== "queued";
+      const isCompleted = item.state === "completed";
+      const pct = isCompleted ? 100 : total > 0 ? Math.min(99, Math.floor(done / total * 100)) : 0;
       const isDownloading = (item.state === "downloading" || item.state === "probing" || item.state === "allocating" || item.state === "finishing") && !isCompleted;
       const isPaused = item.state === "paused";
       const isQueued = item.state === "queued" || item.state === "connecting";
@@ -1456,8 +1456,8 @@
       return staleBanner + filtered.map((item) => {
         const total = item.size_total || 0;
         const done = item.size_done || 0;
-        const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
-        const isCompleted = item.state === "completed" || total > 0 && done >= total && item.speed_bytes_per_sec === 0 && item.state !== "paused" && item.state !== "failed" && item.state !== "queued";
+        const isCompleted = item.state === "completed";
+        const pct = isCompleted ? 100 : total > 0 ? Math.min(99, Math.floor(done / total * 100)) : 0;
         const isDownloading = (item.state === "downloading" || item.state === "probing" || item.state === "allocating" || item.state === "finishing") && !isCompleted;
         const isPaused = item.state === "paused";
         const isQueued = item.state === "queued" || item.state === "connecting";
@@ -2381,7 +2381,7 @@
               ${this.connectionState.toUpperCase()}
             </span>
           </div>
-          ${this.lastWsError ? `<div class="diag-row"><span class="diag-label">Last WS Error</span><span class="diag-val" style="color:#F87171;" title="${escapeHtml(this.lastWsError)}">${escapeHtml(this.lastWsError)}</span></div>` : ""}
+          ${this.connectionState !== "connected" && this.lastWsError ? `<div class="diag-row"><span class="diag-label">Last WS Error</span><span class="diag-val" style="color:#F87171;" title="${escapeHtml(this.lastWsError)}">${escapeHtml(this.lastWsError)}</span></div>` : ""}
 
           <div class="diag-row">
             <span class="diag-label">Cold-Start Wake Time</span>

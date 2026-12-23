@@ -227,8 +227,8 @@ pub fn is_safe_to_open_directly(filename: &str) -> bool {
         | "mp4" | "mkv" | "webm" | "avi" | "mov" | "wmv" | "flv" | "m4v"
         // Audio
         | "mp3" | "flac" | "wav" | "aac" | "ogg" | "m4a" | "wma" | "opus"
-        // Images
-        | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "tiff" | "tif"
+        // Images (.svg omitted because browsers can execute embedded script content)
+        | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tiff" | "tif"
         // Standard non-executable compressed archives
         | "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz"
         // Office & generic documents
@@ -266,7 +266,8 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
         let ads_path_str = format!("{}:Zone.Identifier", file_path.to_string_lossy());
         let mut content = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
         if let Some(url) = source_url {
-            content.push_str(&format!("HostUrl={}\r\n", url));
+            let redacted = url.split('?').next().unwrap_or(url);
+            content.push_str(&format!("HostUrl={}\r\n", redacted));
         }
 
         match std::fs::write(&ads_path_str, content.as_bytes()) {
@@ -298,20 +299,42 @@ pub fn is_private_or_loopback_host(host: &str) -> bool {
         .trim()
         .trim_matches(|c| c == '[' || c == ']')
         .to_ascii_lowercase();
-    if h == "localhost" || h.ends_with(".localhost") {
+    if h == "localhost"
+        || h.ends_with(".localhost")
+        || h == "metadata.google.internal"
+        || h == "instance-data"
+        || h.ends_with(".internal")
+    {
         return true;
     }
     if let Ok(ip) = h.parse::<std::net::IpAddr>() {
         return match ip {
             std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                let octets = v4.octets();
+                let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+                    || v4.is_broadcast()
+                    || is_cgnat
             }
             std::net::IpAddr::V6(v6) => {
                 let mapped_private = v6.to_ipv4_mapped().is_some_and(|v4| {
-                    v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                    let octets = v4.octets();
+                    let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+                    v4.is_loopback()
+                        || v4.is_private()
+                        || v4.is_link_local()
+                        || v4.is_unspecified()
+                        || v4.is_multicast()
+                        || v4.is_broadcast()
+                        || is_cgnat
                 });
                 v6.is_loopback()
                     || v6.is_unspecified()
+                    || v6.is_multicast()
                     || (v6.segments()[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
                     || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
                     || mapped_private

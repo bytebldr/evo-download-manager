@@ -185,20 +185,10 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
         }
 
         if !copied_from_disk {
-            if let Ok(entries) = std::fs::read_dir(source_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Some(name) = path.file_name() {
-                            let dest = target_dir.join(name);
-                            let _ = std::fs::copy(&path, &dest);
-                        }
-                    }
-                }
-                if target_dir.join("manifest.json").exists() {
-                    copied_from_disk = true;
-                }
-            }
+            tracing::warn!(
+                "Refusing unverified extension copy from {:?} (missing or mismatched hashes.json)",
+                source_dir
+            );
         }
     }
 

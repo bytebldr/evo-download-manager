@@ -237,9 +237,23 @@
     }
     return mem || [];
   }
+  function isPrivateOrLoopbackHostname(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+      const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+      if (h === "localhost" || h === "0.0.0.0" || h === "::1" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "metadata.google.internal" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h) || /^fe80:/i.test(h)) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
   async function toThumb(src) {
     if (src.startsWith("data:")) return src;
     if (src.startsWith("blob:")) throw new Error("blob poster unreachable from SW");
+    if (isPrivateOrLoopbackHostname(src)) throw new Error("blocked poster URL");
     const res = await fetch(src);
     if (!res.ok) throw new Error("poster " + res.status);
     const img = await createImageBitmap(await res.blob());
@@ -785,8 +799,9 @@
             const st = await queryNmhRunning();
             if (st.running) {
               nmhBridgeActive = true;
+              lastWsError = null;
               connectionStatus = "connected";
-              if (popupPorts.size > 0) startNmhPolling();
+              if (popupPorts.size > 0 || hasActiveTasks(latestTasks)) startNmhPolling();
               notifyPopupPorts();
               return { ok: true, token: st.token || res.token };
             }
@@ -1140,6 +1155,11 @@
       if (socket === ws) {
         socket = null;
       }
+      for (const [reqId, pending] of pendingAcks) {
+        clearTimeout(pending.timer);
+        pending.resolve({ ok: false, error: "WebSocket connection closed" });
+        pendingAcks.delete(reqId);
+      }
       connectionStatus = "asleep";
       stopPingInterval();
       notifyPopupPorts();
@@ -1151,9 +1171,16 @@
       if (st.running) {
         if (detectCurrentBrowser() === "firefox" && failedBeforeReady) {
           nmhBridgeActive = true;
+          lastWsError = null;
           connectionStatus = "connected";
-          if (popupPorts.size > 0) startNmhPolling();
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          reconnectAttempts = 0;
+          if (popupPorts.size > 0 || hasActiveTasks(latestTasks)) startNmhPolling();
           notifyPopupPorts();
+          return;
         }
         let freshToken = st.token;
         if (freshToken && isValidToken(freshToken)) {
@@ -1694,6 +1721,12 @@
     if (isFallbackOnCreated && cachedExtEnabled && cachedInterceptionEnabled && !bypassNextDownload) {
       safeDownloadPause(item.id);
     }
+    handledDownloadIds.add(item.id);
+    if (handledDownloadIds.size > 500) {
+      const first = handledDownloadIds.values().next().value;
+      if (first !== void 0) handledDownloadIds.delete(first);
+    }
+    if (url) markUrlIntercepted(url);
     activeHandoffsCount++;
     (async () => {
       const store = await chrome.storage.local.get([
@@ -1732,11 +1765,6 @@
         if (isFallbackOnCreated) await safeDownloadResume(item.id);
         safeSuggest();
         return;
-      }
-      handledDownloadIds.add(item.id);
-      if (handledDownloadIds.size > 500) {
-        const first = handledDownloadIds.values().next().value;
-        if (first !== void 0) handledDownloadIds.delete(first);
       }
       let filename = void 0;
       if (item.filename) {
@@ -1842,6 +1870,7 @@
           if (details.statusCode === 204 || details.statusCode === 205) return;
           const url = details.url;
           if (!url || !url.startsWith("http://") && !url.startsWith("https://")) return;
+          if (wasRecentlyIntercepted(url)) return;
           if (bypassNextDownload) {
             bypassNextDownload = false;
             return;
@@ -2025,6 +2054,10 @@
       return true;
     }
     if (msg.action === "bypass_next") {
+      if (!isExtensionSender && _sender?.id !== chrome.runtime.id) {
+        sendResponse({ ok: false, error: "Unauthorized sender" });
+        return true;
+      }
       bypassNextDownload = true;
       setTimeout(() => {
         bypassNextDownload = false;
@@ -2201,8 +2234,8 @@
           type: "create_task",
           req_id,
           url: targetUrl,
-          filename: msg.filename,
-          referrer: msg.referrer,
+          filename: isExtensionSender ? msg.filename : typeof msg.filename === "string" ? msg.filename.slice(0, 255) : void 0,
+          referrer: isExtensionSender ? msg.referrer : _sender?.tab?.url || "",
           user_agent: navigator.userAgent,
           cookies
         });
@@ -2213,7 +2246,9 @@
     if (msg.action === "media_detected") {
       const tabId = _sender.tab?.id;
       if (tabId && Array.isArray(msg.media)) {
-        const videoOnly = msg.media.filter((m) => m && m.type !== "audio");
+        const videoOnly = msg.media.filter(
+          (m) => m && m.type !== "audio" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
+        );
         withTabMediaLock(tabId, (list) => {
           for (const m of videoOnly) {
             if (!m?.url) continue;
@@ -2401,7 +2436,13 @@
           else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
           else if (name === "content-disposition") {
             const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
-            if (m && m[1]) dispFilename = decodeURIComponent(m[1]).trim();
+            if (m && m[1]) {
+              try {
+                dispFilename = decodeURIComponent(m[1]).trim();
+              } catch {
+                dispFilename = m[1].trim();
+              }
+            }
           }
         }
         if (cleanPath.includes("pbs.twimg.com/") && /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[\w-]+/.test(cleanPath)) {
@@ -2605,6 +2646,12 @@
     }
   });
   async function initOnStartup() {
+    const pref = await chrome.storage.local.get("edm_auto_reconnect");
+    if (pref && pref.edm_auto_reconnect === false) {
+      connectionStatus = "asleep";
+      notifyPopupPorts();
+      return;
+    }
     const st = await checkIfEdmRunning();
     if (st.running) {
       if (st.token) {

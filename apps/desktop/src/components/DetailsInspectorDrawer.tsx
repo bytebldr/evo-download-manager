@@ -241,18 +241,15 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                       : "Segment progress by connections"}
                   </span>
                   <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                    {isCompleted || download.progress >= 100 ? 100 : download.progress}%{" "}
+                    {isCompleted && !isVerifying ? 100 : Math.min(99, download.progress)}%{" "}
                     <span className="text-[var(--text-muted)]">
-                      ({formatBytes(isCompleted || download.progress >= 100 ? download.sizeTotal || download.sizeDone : download.sizeDone)} / {formatBytes(download.sizeTotal || download.sizeDone)})
+                      ({formatBytes(isCompleted && !isVerifying ? download.sizeTotal || download.sizeDone : download.sizeDone)} / {formatBytes(download.sizeTotal || download.sizeDone)})
                     </span>
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-white/[0.06] relative overflow-hidden flex items-center">
                   {(() => {
-                    const isComplete =
-                      isCompleted ||
-                      download.progress >= 100 ||
-                      (totalBytes > 0 && download.sizeDone >= totalBytes);
+                    const isComplete = isCompleted && !isVerifying;
 
                     if (isComplete) {
                       return (

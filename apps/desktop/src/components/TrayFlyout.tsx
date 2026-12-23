@@ -182,7 +182,7 @@ export default function TrayFlyout() {
         );
         return;
       }
-      if (item.state === "paused") {
+      if (item.state === "paused" || item.state === "queued" || item.state === "failed") {
         await tauriResumeDownload(item.id);
       } else {
         await tauriPauseDownload(item.id);
@@ -268,11 +268,17 @@ export default function TrayFlyout() {
           ) : (
             sortedItems.map((item) => {
               const total = item.size_total ?? 0;
-              const pct = total > 0 ? Math.min(100, Math.round((item.size_done / total) * 100)) : 0;
+              const pct =
+                item.state === "completed"
+                  ? 100
+                  : total > 0
+                    ? Math.min(99, Math.floor((item.size_done / total) * 100))
+                    : 0;
               const isPaused = item.state === "paused";
-              const isDownloading = item.state === "downloading";
-              const queuePos = queueOrder.get(item.id);
-              const isQueued = queuePos != null || item.state === "queued";
+              const isDownloading =
+                item.state === "downloading" || (item.state === "queued" && item.speed_bytes_per_sec > 0);
+              const queuePos = isDownloading ? undefined : queueOrder.get(item.id);
+              const isQueued = !isDownloading && (queuePos != null || item.state === "queued");
               const speed = item.speed_bytes_per_sec > 0 ? `${formatBytes(item.speed_bytes_per_sec)}/s` : "0 B/s";
               const meta = isPaused
                 ? `${formatBytes(item.size_done)} / ${total > 0 ? formatBytes(total) : "?"} • Paused`

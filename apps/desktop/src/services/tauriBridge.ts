@@ -732,7 +732,7 @@ export async function tauriDetectInstalledBrowsers(): Promise<BrowserSetupInfo[]
     { id: "chrome", name: "Google Chrome", installed: true, exe_path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", helper_registered: true, extension_connected: false, store_url: null, extension_page_url: "chrome://extensions" },
     { id: "edge", name: "Microsoft Edge", installed: true, exe_path: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", helper_registered: true, extension_connected: false, store_url: null, extension_page_url: "edge://extensions" },
     { id: "brave", name: "Brave Browser", installed: true, exe_path: "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", helper_registered: true, extension_connected: false, store_url: null, extension_page_url: "brave://extensions" },
-    { id: "firefox", name: "Mozilla Firefox", installed: true, exe_path: "C:\\Program Files\\Mozilla Firefox\\firefox.exe", helper_registered: true, extension_connected: false, store_url: "http://127.0.0.1:14370/firefox.xpi", extension_page_url: "about:addons" },
+    { id: "firefox", name: "Mozilla Firefox", installed: true, exe_path: "C:\\Program Files\\Mozilla Firefox\\firefox.exe", helper_registered: true, extension_connected: false, store_url: "https://addons.mozilla.org/en-GB/firefox/addon/edm/", extension_page_url: "about:addons" },
   ];
 }
 

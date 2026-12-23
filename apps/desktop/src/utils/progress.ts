@@ -25,8 +25,8 @@ export function getMergedProgressSpans(
     return [];
   }
 
-  // When complete, render exactly ONE solid span with zero seams
-  if (isComplete || (sizeDone >= sizeTotal && sizeTotal > 0)) {
+  // When complete and verified, render exactly ONE solid span with zero seams
+  if (isComplete) {
     return [{ startPct: 0, widthPct: 100 }];
   }
 
@@ -81,9 +81,9 @@ export function getMergedProgressSpans(
   }
   merged.push([curStart, curEnd]);
 
-  // If the single merged span covers the full size, return 100%
+  // If the single merged span covers the full size, cap at 99% until verified complete
   if (merged.length === 1 && merged[0][0] === 0 && merged[0][1] >= sizeTotal - 1) {
-    return [{ startPct: 0, widthPct: 100 }];
+    return [{ startPct: 0, widthPct: isComplete ? 100 : 99 }];
   }
 
   // Convert byte spans to percentage spans

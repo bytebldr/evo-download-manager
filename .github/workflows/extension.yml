@@ -1,18 +1,53 @@
-name: Release Extension
+name: Extension
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "phase-*" ]
     tags: [ "ext-v[0-9]+.[0-9]+.[0-9]+" ]
     paths:
       - 'extension/**'
-      - '.github/workflows/release-extension.yml'
+      - '.github/workflows/extension.yml'
       - '!**.md'
+      - '!**/*.md'
       - '!docs/**'
+      - '!README*'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/extension.yml'
+      - '!**.md'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!README*'
   workflow_dispatch:
 
 jobs:
-  release-extension:
+  check:
+    name: Extension Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Typecheck, build & test extension
+        run: |
+          cd extension
+          npm ci
+          npx tsc --noEmit
+          npm run build
+          npm test
+      - name: Extension dependency audit (non-blocking)
+        continue-on-error: true
+        run: |
+          cd extension
+          npm audit
+
+  release:
+    name: Extension Release
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/ext-v')
     runs-on: windows-latest
     permissions:
       contents: write
@@ -21,14 +56,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build & Test Browser Extension
+      - name: Build & test extension
         run: |
           cd extension
-          npm install
+          npm ci
           npx tsc --noEmit
           npm run build
           npm test
-      - name: Package Extension Release
+      - name: Package extension release
         shell: bash
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
@@ -50,12 +85,12 @@ jobs:
           fi
           tar -czvf release-ext-dist/edm-extension.tar.gz -C extension/dist/chromium .
           (cd release-ext-dist && sha256sum * > SHA256SUMS.txt)
-      - name: Upload Extension Artifacts
+      - name: Upload extension artifacts
         uses: actions/upload-artifact@v4
         with:
           name: edm-extension-dist
           path: release-ext-dist/
-      - name: Publish Extension Release
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/ext-v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

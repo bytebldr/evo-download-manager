@@ -55,11 +55,12 @@ impl Sanitizer {
             cleaned = "download".to_string();
         }
 
-        // 4. Check for Windows reserved names (ignoring extension)
+        // 4. Check for Windows reserved names (ignoring extension and spaces/dots before '.')
         let stem = match cleaned.find('.') {
             Some(idx) => &cleaned[..idx],
             None => &cleaned,
-        };
+        }
+        .trim_end_matches(|c| c == '.' || c == ' ');
 
         if Self::RESERVED_NAMES
             .iter()
@@ -68,13 +69,16 @@ impl Sanitizer {
             cleaned = format!("_{}", cleaned);
         }
 
-        // 5. Truncate to 255 bytes if needed while keeping UTF-8 validity
+        // 5. Truncate to 255 bytes if needed while keeping UTF-8 validity, then re-trim trailing dots/spaces
         if cleaned.len() > 255 {
             let mut end_idx = 255;
             while !cleaned.is_char_boundary(end_idx) && end_idx > 0 {
                 end_idx -= 1;
             }
             cleaned.truncate(end_idx);
+            while cleaned.ends_with('.') || cleaned.ends_with(' ') {
+                cleaned.pop();
+            }
         }
 
         cleaned

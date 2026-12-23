@@ -369,11 +369,10 @@ async fn verify_release_sha256(
         return Ok(());
     }
 
-    append_update_log(&format!(
-        "No SHA256SUMS asset published for {}; computed SHA-256: {}",
+    Err(format!(
+        "Security violation: no SHA256SUMS asset published for {} (computed SHA-256: {}); refusing unverified update",
         asset_name, actual_sha256
-    ));
-    Ok(())
+    ))
 }
 
 fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {

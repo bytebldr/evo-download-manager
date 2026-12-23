@@ -273,10 +273,18 @@ pub async fn detect_installed_browsers_internal(
         use windows_registry::CURRENT_USER;
 
         let (chrome_store_url, edge_store_url, brave_store_url, firefox_xpi_url) = {
-            let mut c_url = Some(edm_ipc::extensions::DEFAULT_CHROME_STORE_URL.to_string());
-            let mut e_url = Some(edm_ipc::extensions::DEFAULT_EDGE_STORE_URL.to_string());
-            let mut b_url = Some(edm_ipc::extensions::DEFAULT_CHROME_STORE_URL.to_string());
-            let mut f_url = Some(edm_ipc::extensions::DEFAULT_FIREFOX_XPI_URL.to_string());
+            let non_empty = |s: &str| {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            };
+            let mut c_url = non_empty(edm_ipc::extensions::DEFAULT_CHROME_STORE_URL);
+            let mut e_url = non_empty(edm_ipc::extensions::DEFAULT_EDGE_STORE_URL);
+            let mut b_url = non_empty(edm_ipc::extensions::DEFAULT_CHROME_STORE_URL);
+            let mut f_url = non_empty(edm_ipc::extensions::DEFAULT_FIREFOX_XPI_URL);
 
             if let Ok(Some(json_str)) = state.store.get_setting("app_settings") {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json_str) {
@@ -398,7 +406,7 @@ pub async fn detect_installed_browsers_internal(
             .map(|p| p.exists())
             .unwrap_or(false);
 
-        if ff_path.is_some() && xpi_exists {
+        if ff_path.is_some() && (firefox_xpi_url.is_some() || xpi_exists) {
             results.push(edm_ipc::BrowserSetupInfo {
                 id: "firefox".to_string(),
                 name: "Mozilla Firefox".to_string(),

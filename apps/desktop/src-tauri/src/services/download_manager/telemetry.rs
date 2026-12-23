@@ -74,12 +74,12 @@ pub(super) fn build_telemetry_callback(
             *lock = Some(telem.clone());
         }
 
-        // Low-overhead throttled database persistence (every 1.5s or >= 1MB delta)
+        // Low-overhead throttled database persistence (at most once per 1.5s, only when bytes advance)
         let prev_bytes = last_db_bytes.load(Ordering::Relaxed);
         let should_update_db = {
             let mut inst = crate::lock_unpoisoned(&last_db_time);
             if inst.elapsed() >= Duration::from_millis(1500)
-                || telem.downloaded_bytes.saturating_sub(prev_bytes) >= 1024 * 1024
+                && telem.downloaded_bytes != prev_bytes
             {
                 *inst = Instant::now();
                 true
@@ -111,9 +111,8 @@ pub(super) fn build_telemetry_callback(
             let id_c = ws_id.clone();
             let speed_bytes =
                 (telem.rolling_throughput_bps / 8).max(telem.instant_throughput_bps / 8);
-            let is_phase_done = telem.phase.as_deref() == Some("Completed")
-                || (telem.phase.as_deref() != Some("Failed") && telem.progress_pct >= 100.0);
-            let status_str = if is_phase_done {
+            // Only report "completed" over WS once backend reports verified Completed phase.
+            let status_str = if telem.phase.as_deref() == Some("Completed") {
                 "completed"
             } else {
                 "downloading"
@@ -224,13 +223,17 @@ pub(super) async fn handle_download_completion(
     power_ctrl: &Arc<PowerCountdownController>,
     app_handle_opt: Option<tauri::AppHandle>,
 ) {
-    // Guard against post-deletion resurrection: only update store if the task still exists
-    let task_still_exists = store
+    // Guard against post-deletion resurrection and avoid overwriting explicit Cancelled with Paused
+    let existing = store
         .list_all_downloads()
-        .map(|list| list.iter().any(|d| d.id == id))
-        .unwrap_or(false);
+        .ok()
+        .and_then(|list| list.into_iter().find(|d| d.id == id));
 
-    if !task_still_exists {
+    let Some(existing_rec) = existing else {
+        return;
+    };
+
+    if final_state == DownloadState::Paused && existing_rec.state == DownloadState::Cancelled {
         return;
     }
 

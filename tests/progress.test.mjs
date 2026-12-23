@@ -29,7 +29,13 @@ test("getMergedProgressSpans: unsorted and adjacent completed ranges merge witho
   const resultMerged = getMergedProgressSpans(unsortedWorkers, 100, 100, false);
   assert.strictEqual(resultMerged.length, 1);
   assert.strictEqual(resultMerged[0].startPct, 0);
-  assert.strictEqual(resultMerged[0].widthPct, 100);
+  // Incomplete downloads must cap visual progress at 99% until finalized.
+  assert.strictEqual(resultMerged[0].widthPct, 99);
+
+  const resultCompleted = getMergedProgressSpans(unsortedWorkers, 100, 100, true);
+  assert.strictEqual(resultCompleted.length, 1);
+  assert.strictEqual(resultCompleted[0].startPct, 0);
+  assert.strictEqual(resultCompleted[0].widthPct, 100);
 });
 
 test("getMergedProgressSpans: partial download preserves gaps between completed spans", () => {

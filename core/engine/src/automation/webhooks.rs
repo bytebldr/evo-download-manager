@@ -27,20 +27,46 @@ impl Default for AutomationConfig {
     }
 }
 
-/// Validate that a webhook URL is well-formed and uses `http://` or `https://`.
+/// Validate that a webhook URL is well-formed, uses `http://` or `https://`, and does not target private/loopback hosts.
 pub fn validate_webhook_url(raw: &str) -> Result<Url, String> {
     let parsed = Url::parse(raw.trim()).map_err(|e| format!("Invalid webhook URL: {e}"))?;
     match parsed.scheme() {
-        "http" | "https" if parsed.has_host() => Ok(parsed),
+        "http" | "https" if parsed.has_host() => {
+            if let Some(host) = parsed.host_str() {
+                if crate::security::is_private_or_loopback_host(host) {
+                    return Err(
+                        "Webhook URL must not target loopback, private, or metadata hosts"
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(parsed)
+        }
         _ => Err("Webhook URL must use http:// or https:// with a valid host".to_string()),
     }
 }
 
-/// POST a JSON completion payload to `url` with a 10-second timeout.
+/// POST a JSON completion payload to `url` with a 10-second timeout and safe redirect policy.
 pub async fn dispatch_completion_webhook(url: &str, payload: Value) -> Result<u16, String> {
     let parsed = validate_webhook_url(url)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many webhook redirects");
+            }
+            let next = attempt.url();
+            if next.scheme() != "http" && next.scheme() != "https" {
+                return attempt.error("Blocked non-HTTP webhook redirect");
+            }
+            if next
+                .host_str()
+                .is_some_and(crate::security::is_private_or_loopback_host)
+            {
+                return attempt.error("Blocked webhook redirect to private/loopback host");
+            }
+            attempt.follow()
+        }))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 

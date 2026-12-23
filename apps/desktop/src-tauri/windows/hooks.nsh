@@ -224,17 +224,23 @@ done_torrent_cmd:
   RMDir /r "$INSTDIR\_up_"
   RMDir /r "$INSTDIR\logs"
 
-  ; 6. Completely remove user data and cache directories
-  RMDir /r "$LOCALAPPDATA\EDM"
-  RMDir /r "$APPDATA\EDM"
-  RMDir /r "$LOCALAPPDATA\com.edm.desktop"
-  RMDir /r "$LOCALAPPDATA\EDM_desktop"
+  ; 6. Remove user data only when user opted in and not running an upgrade/reinstall
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    RMDir /r "$LOCALAPPDATA\EDM"
+    RMDir /r "$APPDATA\EDM"
+    RMDir /r "$LOCALAPPDATA\com.edm.desktop"
+    RMDir /r "$LOCALAPPDATA\EDM_desktop"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Final sweep to ensure absolutely zero leftover files or directories remain
-  RMDir /r "$LOCALAPPDATA\EDM"
-  RMDir /r "$APPDATA\EDM"
-  RMDir /r "$LOCALAPPDATA\com.edm.desktop"
+  ; Final sweep respecting user data preservation and update mode
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    RMDir /r "$LOCALAPPDATA\EDM"
+    RMDir /r "$APPDATA\EDM"
+    RMDir /r "$LOCALAPPDATA\com.edm.desktop"
+  ${EndIf}
   RMDir /r "$INSTDIR"
 !macroend

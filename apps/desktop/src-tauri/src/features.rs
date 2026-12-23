@@ -235,7 +235,7 @@ pub async fn validate_and_refresh_link(
 
     let client = Client::builder()
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(crate::os::safe_redirect_policy())
         .build()
         .map_err(|e| e.to_string())?;
 

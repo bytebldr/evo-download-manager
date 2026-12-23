@@ -28,9 +28,16 @@ The EDM browser extension communicates exclusively with your local EDM desktop a
 | :--- | :--- |
 | `cookies` | Reads session cookies solely for the target download URL when handing off an authenticated user-initiated download to the local EDM desktop app. |
 | `downloads` | Intercepts and manages browser download events so downloads can be routed to EDM for multi-connection acceleration (with `Shift`/`Alt` bypass support). |
-| `nativeMessaging` | Communicates locally with `edm-nmh.exe` to wake the desktop app, exchange the local pairing token, and query installation status. |
+| `contextMenus` | Adds "Download with EDM" and "Download all links with EDM" right-click menu actions. |
+| `notifications` | Displays local completion, error, and wake-status notifications. |
+| `activeTab` | Reads the active tab's URL/title/preview when you open the popup's Media tab. |
+| `webRequest` | Observes response headers to detect downloadable media streams locally on the current tab. |
+| `webRequestBlocking` *(Firefox only)* | Cancels browser download responses before Firefox's built-in download panel opens so they can be handed straight to EDM (Firefox lacks `downloads.onDeterminingFilename`). |
+| `nativeMessaging` | Communicates locally with `edm-nmh.exe` to wake the desktop app, exchange the local pairing token, query installation status, and bridge download tasks. |
 | `storage` | Stores local extension preferences (e.g., auto-capture toggle, local pairing token, deletion policy) in `chrome.storage` / `browser.storage`. |
-| `<all_urls>` | Required to detect downloadable links, media streams, and request headers/cookies on pages you visit for strictly local handoff to EDM. |
+| `<all_urls>` / `http://*/*`, `https://*/*` | Required to detect downloadable links, media streams, and request headers/cookies on pages you visit for strictly local handoff to EDM. |
+
+Content scripts: `content.js` runs on web pages to support link capture and media controls; `social-buttons.js` adds download buttons on supported social sites (Reddit, X/Twitter, Instagram, Facebook); `yt-main.js` (unpacked Chromium builds only) reads YouTube stream metadata locally in the page context. No data leaves your device.
 
 ### Chrome Web Store Limited Use Compliance
 

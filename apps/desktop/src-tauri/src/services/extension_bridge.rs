@@ -302,9 +302,17 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
             let tasks = crate::lock_unpoisoned(&state.tasks);
 
             for r in records {
-                let is_active = r.state == DownloadState::Downloading;
-                let is_queued = r.state == DownloadState::Queued;
-                let is_completed = r.state == DownloadState::Completed;
+                let live_handle = tasks
+                    .get(&r.id.to_string())
+                    .filter(|h| !h.cancelled.load(Ordering::Relaxed));
+                let effective_state = if r.state == DownloadState::Queued && live_handle.is_some() {
+                    DownloadState::Downloading
+                } else {
+                    r.state
+                };
+                let is_active = effective_state == DownloadState::Downloading;
+                let is_queued = effective_state == DownloadState::Queued;
+                let is_completed = effective_state == DownloadState::Completed;
 
                 let mut current_speed = 0u64;
                 let mut current_done = r.size_done;
@@ -314,7 +322,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
 
                 if is_active {
                     active_count += 1;
-                    if let Some(h) = tasks.get(&r.id.to_string()) {
+                    if let Some(h) = live_handle {
                         if let Ok(lock) = h.telemetry.lock() {
                             if let Some(ref telem) = *lock {
                                 current_speed = telem.rolling_throughput_bps / 8;
@@ -360,7 +368,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                         filename: r.filename,
                         save_dir: r.save_dir,
                         category: r.category,
-                        state: r.state,
+                        state: effective_state,
                         size_total: current_total,
                         size_done: current_done,
                         resumable: r.resumable,
@@ -415,7 +423,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                         filename: r.filename,
                         save_dir: r.save_dir,
                         category: r.category,
-                        state: r.state,
+                        state: effective_state,
                         size_total: total,
                         size_done: done,
                         resumable: r.resumable,

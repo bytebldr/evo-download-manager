@@ -1,23 +1,69 @@
-name: Release App
+name: Application (UI & Core Engine)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "phase-*" ]
     tags: [ "v[0-9]+.[0-9]+.[0-9]+" ]
     paths:
-      - 'core/**'
       - 'apps/desktop/**'
+      - 'apps/cli/**'
+      - 'core/**'
+      - 'scripts/**'
+      - 'tests/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'scripts/**'
-      - '.github/workflows/release-app.yml'
+      - '.github/workflows/application.yml'
       - '!**.md'
+      - '!**/*.md'
       - '!docs/**'
+      - '!README*'
+      - '!assets/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'apps/desktop/**'
+      - 'apps/cli/**'
+      - 'core/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/application.yml'
+      - '!**.md'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!README*'
       - '!assets/**'
   workflow_dispatch:
 
 jobs:
-  verify-ci:
+  ui-check:
+    name: Desktop UI Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Typecheck & build desktop UI
+        run: |
+          cd apps/desktop
+          npm ci
+          npx tsc --noEmit
+          npm run build
+      - name: Desktop UI dependency audit (non-blocking)
+        continue-on-error: true
+        run: |
+          cd apps/desktop
+          npm audit --omit=dev
+      - name: Node verification suites
+        run: |
+          node tests/v0_14_verification_suite.test.mjs
+          node tests/v0_15_verification_suite.test.mjs
+          node tests/progress.test.mjs
+
+  core-check:
+    name: Core Engine & Tauri Check
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,36 +75,35 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build Extension & Run Manifest Tests
+      - name: Ensure frontend dist exists for Tauri context
+        shell: bash
+        run: |
+          mkdir -p apps/desktop/dist
+          echo '<!doctype html><html><head><title>EDM</title></head><body><div id="root"></div></body></html>' > apps/desktop/dist/index.html
+      - name: Build extension assets for Tauri context
         shell: bash
         run: |
           cd extension
           npm ci
           npm run build
-          npm test
-      - name: Build & Typecheck Desktop Frontend
-        shell: bash
-        run: |
-          cd apps/desktop
-          npm ci
-          npx tsc --noEmit
-          npm run build
-      - name: Verify Architecture Invariants
+      - name: Verify architecture invariants
         shell: powershell
         run: .\scripts\verify-invariants.ps1
-      - name: Format Check
+      - name: Format check
         run: cargo fmt --all -- --check
-      - name: Workspace Clippy
+      - name: Workspace clippy
         run: cargo clippy --workspace --all-targets
-      - name: Core, Store, IPC, CLI & Desktop Rust Tests
+      - name: Core, Store, IPC, NMH, CLI & Desktop tests
         shell: bash
         run: |
           cargo test -p edm-core --lib
           cargo test -p edm-core --test adaptive_http_integration --test chaos_integration --test reliability_phase2
-          cargo test -p edm-store -p edm-ipc -p edm-cli -p edm-desktop-app
+          cargo test -p edm-store -p edm-ipc -p edm-nmh -p edm-cli -p edm-desktop-app
 
-  release-app:
-    needs: verify-ci
+  release:
+    name: Application Release
+    needs: [ ui-check, core-check ]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
       contents: write
@@ -73,10 +118,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Execute Unified Release Build Script
+      - name: Execute unified release build script
         shell: powershell
         run: .\scripts\build-release.ps1
-      - name: Package App Release
+      - name: Package app release
         shell: bash
         run: |
           mkdir -p release-dist
@@ -91,11 +136,11 @@ jobs:
             tar -czvf release-dist/edm-extension.tar.gz -C extension/dist/chromium .
           fi
           (cd release-dist && sha256sum * > SHA256SUMS.txt)
-      - name: Attest Build Provenance
+      - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: 'release-dist/EDM_*_x64-setup.exe'
-      - name: Upload Artifacts
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: edm-windows-x64

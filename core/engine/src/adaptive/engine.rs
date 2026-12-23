@@ -551,11 +551,9 @@ impl AdaptiveEngine {
         };
 
         let part_path = task.save_dir.join(format!("{}.edmpart", filename));
-        let target_path = task.save_dir.join(&filename);
         let partial_or_target_exists = tokio::task::spawn_blocking({
             let part_path = part_path.clone();
-            let target_path = target_path.clone();
-            move || part_path.exists() || target_path.exists()
+            move || part_path.exists()
         })
         .await
         .map_err(|e| format!("Path existence check failed: {}", e))?;
@@ -721,6 +719,7 @@ impl AdaptiveEngine {
                     total_bytes: Some(0),
                     downloaded_bytes: 0,
                     progress_pct: 100.0,
+                    phase: Some("Completed".to_string()),
                     active_connections: 1,
                     target_connections: 1,
                     live_workers: 0,
@@ -1032,8 +1031,9 @@ impl AdaptiveEngine {
                     }
                 }
 
-                // Flush already-queued chunks (that w.pos already reflects) before aborting rename
-                let _ = writer_tx.flush().await;
+                // Flush already-queued chunks (that w.pos already reflects) before aborting rename;
+                // only persist segment positions when disk flush succeeds.
+                let flush_ok = writer_tx.flush().await.is_ok();
                 let _ = tokio::task::spawn_blocking(move || writer_handle.abort()).await;
                 await_checkpoint(&mut checkpoint_handle).await;
 
@@ -1043,8 +1043,10 @@ impl AdaptiveEngine {
                 let store = self.store.clone();
                 let id = task.id;
                 let _ = tokio::task::spawn_blocking(move || {
-                    let _ = store.save_segment_positions(&seg_records);
-                    let _ = store.update_download_progress(id, total_downloaded);
+                    if flush_ok {
+                        let _ = store.save_segment_positions(&seg_records);
+                        let _ = store.update_download_progress(id, total_downloaded);
+                    }
                     let _ = store.update_download_state(id, DownloadState::Paused, None);
                     let _ = store.checkpoint();
                 })
@@ -1068,21 +1070,23 @@ impl AdaptiveEngine {
                                 && checkpoint_handle.as_ref().is_none_or(|h| h.is_finished())
                             {
                                 await_checkpoint(&mut checkpoint_handle).await;
-                                let _ = writer_tx.flush().await;
-                                let seg_records = build_checkpoint_segments(
-                                    task.id,
-                                    &range_set,
-                                    &scheduler,
-                                    total_size,
-                                    false,
-                                );
-                                let store = self.store.clone();
-                                let id = task.id;
-                                let done = total_downloaded;
-                                checkpoint_handle = Some(tokio::task::spawn_blocking(move || {
-                                    let _ = store.save_segment_positions(&seg_records);
-                                    let _ = store.update_download_progress(id, done);
-                                }));
+                                // Never record byte ranges as committed if the disk flush failed.
+                                if writer_tx.flush().await.is_ok() {
+                                    let seg_records = build_checkpoint_segments(
+                                        task.id,
+                                        &range_set,
+                                        &scheduler,
+                                        total_size,
+                                        false,
+                                    );
+                                    let store = self.store.clone();
+                                    let id = task.id;
+                                    let done = total_downloaded;
+                                    checkpoint_handle = Some(tokio::task::spawn_blocking(move || {
+                                        let _ = store.save_segment_positions(&seg_records);
+                                        let _ = store.update_download_progress(id, done);
+                                    }));
+                                }
                                 last_checkpoint = Instant::now();
                             }
                         }

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use tracing::info;
 
 pub fn perform_silent_uninstallation() {
-    let _ = perform_native_uninstallation(false);
+    let purge = std::env::args()
+        .any(|a| a == "--clean-uninstall" || a == "--purge-data");
+    let _ = perform_native_uninstallation(purge);
 }
 
 pub fn perform_native_uninstallation(purge_user_data: bool) -> Result<(), String> {
@@ -71,7 +73,7 @@ fn perform_windows_uninstallation(purge_user_data: bool) -> Result<(), String> {
         .unwrap_or_default();
 
     let purge_clause = if purge_user_data {
-        "$localAppData = Join-Path $env:LOCALAPPDATA 'EDM'; $localDesktop = Join-Path $env:LOCALAPPDATA 'com.edm.desktop'; if (Test-Path $localAppData) { Remove-Item -LiteralPath $localAppData -Recurse -Force -ErrorAction SilentlyContinue }; if (Test-Path $localDesktop) { Remove-Item -LiteralPath $localDesktop -Recurse -Force -ErrorAction SilentlyContinue }"
+        "$localAppData = Join-Path $env:LOCALAPPDATA 'EDM'; $roamingAppData = Join-Path $env:APPDATA 'EDM'; $localDesktop = Join-Path $env:LOCALAPPDATA 'com.edm.desktop'; foreach ($p in @($localAppData, $roamingAppData, $localDesktop)) { if (Test-Path $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }"
     } else {
         ""
     };

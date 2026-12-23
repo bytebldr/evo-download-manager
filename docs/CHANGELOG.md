@@ -2,6 +2,20 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.2] - 2026-12-23
+
+### Added
+- **Direct Firefox Add-ons Setup**: Pointed the Setup Wizard and desktop app directly to [Mozilla Add-ons (`addons.mozilla.org/en-GB/firefox/addon/edm/`)](https://addons.mozilla.org/en-GB/firefox/addon/edm/) so clicking Firefox opens the official listing immediately even without a local `.xpi`. Chromium store URLs remain blank (`None`) while under review, cleanly falling back to the unpacked install flow.
+- **Consolidated GitHub Workflows**: Reduced CI/release workflows to `application.yml` (`Application (UI & Core Engine)`), `extension.yml` (`Extension`), and `pages.yml` (`Deploy GitHub Pages`), excluding `*.md`, `README*`, and `docs/**` from triggering CI builds.
+
+### Fixed
+- **Telemetry & Completion Accuracy**: Fixed 0-byte downloads missing `phase: Some("Completed")` in `AdaptiveTelemetry`, tightened WebSocket completion broadcasts so downloads never report `completed` or `100%` before finalization, capped incomplete UI progress bars at `99%`, and prevented cancelled tasks from being overwritten as `paused`.
+- **Pause / Resume & Queued Status Sync**: Fixed downloads showing as `queued` while actively downloading after resume across the main app, Tray Flyout, and extension bridge; cleared stale speed/ETA/connection counts on pause/stop; and fixed `toggleDownloadState()` side effects.
+- **Firefox Extension Parity & Bridge**: Cleared stale `Last WS Error` messages when Firefox uses the connected NMH bridge, removed the `(NMH)` suffix from the popup status pill, stopped background WS reconnect spam while NMH is active, preempted Firefox downloads via `webRequestBlocking`, restored badge count parity, and switched the OFF badge to a clean top-right red dot.
+- **Engine, Database & OS Reliability**: Added per-statement SQLite migrations and `i64::MAX` segment bounds clamping, graceful quit flush window with `store.checkpoint()`, `Verifying` crash recovery, `.edmbak` backup-swap on file rename, flush-before-checkpoint in `adaptive/engine.rs`, Windows drive-removal/write-protect I/O error detection, and HLS temp directory cleanup on remux failure.
+- **Security Hardening**: Tightened extension SSRF/sender/filename/URL guards and `decodeURIComponent` handling, enforced NMH-only token retrieval for Firefox (blocking wildcard `moz-extension://` `GET /token`), redacted query strings in logs and `:Zone.Identifier` `HostUrl`, expanded SSRF checks for webhooks/redirects, removed `.svg` direct-open, failed closed on missing update `SHA256SUMS.txt`, and removed unverified fallback copies on `hashes.json` mismatch.
+- **CI & Verification Suite Alignment**: Updated `v0_14`/`v0_15` version parity tests and `progress.test.mjs`, and moved `npm audit` to non-blocking steps so transitive advisories don't break CI builds.
+
 ## [v0.2.1] - 2026-12-17
 
 ### Added

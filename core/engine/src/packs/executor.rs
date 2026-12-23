@@ -383,16 +383,16 @@ impl PackExecutor {
             false
         };
 
-        let final_path = if is_ts_stream || target_ext == "ts" {
+        let remux_res = if is_ts_stream || target_ext == "ts" {
             let out_ts = target_file.with_extension("ts");
-            super::remux::NativeRemuxer::remux_segments(&segment_files, &out_ts).await?
+            super::remux::NativeRemuxer::remux_segments(&segment_files, &out_ts).await
         } else {
             let final_mp4 = target_file.with_extension("mp4");
-            super::remux::NativeRemuxer::remux_segments(&segment_files, &final_mp4).await?
+            super::remux::NativeRemuxer::remux_segments(&segment_files, &final_mp4).await
         };
 
         let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-        Ok(final_path)
+        Ok(remux_res?)
     }
 
     /// Media Extraction Pipeline: Native In-Process Extractors (YouTube, Vimeo)

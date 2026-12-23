@@ -436,22 +436,39 @@ impl PipelinedWriterHandle {
             }
         }
 
-        // Apply atomic rename only after size + hash verification succeed
-        if self.final_path.exists() {
-            let _ = std::fs::remove_file(&self.final_path);
+        // Swap existing destination to backup before rename so a failed rename never loses the old file.
+        let backup_path = if self.final_path.exists() {
+            let bak = self.final_path.with_extension("edmbak");
+            let _ = std::fs::remove_file(&bak);
+            if std::fs::rename(&self.final_path, &bak).is_ok() {
+                Some(bak)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Err(err) = std::fs::rename(&self.part_path, &self.final_path) {
+            if let Some(bak) = backup_path {
+                let _ = std::fs::rename(&bak, &self.final_path);
+            }
+            return Err(err);
         }
-        std::fs::rename(&self.part_path, &self.final_path)?;
+        if let Some(bak) = backup_path {
+            let _ = std::fs::remove_file(&bak);
+        }
 
-        // Attach Mark-of-the-Web (ZoneId=3) on Windows
+        // Attach Mark-of-the-Web (ZoneId=3) on Windows without leaking signed query tokens.
         #[cfg(windows)]
         if let Some(source_url) = referer_or_url {
             use std::io::Write;
+            let redacted_source = source_url.split('?').next().unwrap_or(source_url);
             let zone_path = format!("{}:Zone.Identifier", self.final_path.display());
             if let Ok(mut zone_file) = std::fs::File::create(&zone_path) {
                 let _ = writeln!(
                     zone_file,
                     "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}",
-                    source_url
+                    redacted_source
                 );
             }
         }

@@ -187,10 +187,16 @@ fn jittered_backoff(idx: u32, retries: u32) -> Duration {
 
 fn is_disk_full(err: &std::io::Error) -> bool {
     match err.raw_os_error() {
-        Some(112) | Some(28) => true,
+        // Disk full (112 Win / 28 Unix) plus fatal media/device removal & write-protect errors
+        Some(112) | Some(28) | Some(19) | Some(20) | Some(21) | Some(3) | Some(1117)
+        | Some(1167) => true,
         _ => {
             let msg = err.to_string().to_ascii_lowercase();
-            msg.contains("disk is full") || msg.contains("no space left")
+            msg.contains("disk is full")
+                || msg.contains("no space left")
+                || msg.contains("device is not ready")
+                || msg.contains("device is not connected")
+                || msg.contains("write protected")
         }
     }
 }

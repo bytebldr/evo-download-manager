@@ -82,14 +82,25 @@ fn get_db_path() -> PathBuf {
 
 fn open_persistent_store() -> Store {
     let path = get_db_path();
-    Store::open(&path).unwrap_or_else(|e| {
-        tracing::error!(
-            "Failed to open persistent store at {:?}: {}; falling back to in-memory store",
-            path,
-            e
-        );
-        Store::open_in_memory().expect("Failed to open fallback in-memory store")
-    })
+    match Store::open(&path) {
+        Ok(s) => s,
+        Err(first_err) => {
+            tracing::warn!(
+                "Initial open of persistent store at {:?} failed ({}); retrying once...",
+                path,
+                first_err
+            );
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            Store::open(&path).unwrap_or_else(|e| {
+                tracing::error!(
+                    "Failed to open persistent store at {:?}: {}; falling back to in-memory store",
+                    path,
+                    e
+                );
+                Store::open_in_memory().expect("Failed to open fallback in-memory store")
+            })
+        }
+    }
 }
 
 static LAST_FLYOUT_BLUR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -251,7 +262,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args
         .iter()
-        .any(|a| a == "--clean-uninstall" || a == "--purge-data" || a == "/S")
+        .any(|a| a == "--clean-uninstall" || a == "--purge-data")
     {
         #[cfg(windows)]
         crate::commands::system::perform_silent_uninstallation();
@@ -259,7 +270,11 @@ fn main() {
     }
 
     init_logging();
-    tracing::info!("EDM starting up. Args: {:?}", args);
+    let redacted_args: Vec<&str> = args
+        .iter()
+        .map(|a| a.split('?').next().unwrap_or(a.as_str()))
+        .collect();
+    tracing::info!("EDM starting up. Args: {:?}", redacted_args);
 
     #[cfg(windows)]
     set_app_user_model_id();
@@ -304,11 +319,14 @@ fn main() {
     let power_countdown = Arc::new(features::PowerCountdownController::new());
     let global_limiter = Arc::new(edm_core::TokenBucketLimiter::new(0));
 
-    // Startup crash recovery: Reset interrupted 'Downloading' or 'Probing' tasks to 'Paused'
+    // Startup crash recovery: Reset interrupted 'Downloading', 'Probing', or 'Verifying' tasks to 'Paused'
     if let Ok(records) = store.list_all_downloads() {
         let mut recovered = 0usize;
         for r in records {
-            if r.state == DownloadState::Downloading || r.state == DownloadState::Probing {
+            if r.state == DownloadState::Downloading
+                || r.state == DownloadState::Probing
+                || r.state == DownloadState::Verifying
+            {
                 let _ = store.update_download_state(
                     r.id,
                     DownloadState::Paused,

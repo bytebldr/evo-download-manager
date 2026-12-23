@@ -97,7 +97,8 @@ pub fn app_start_dragging(window: tauri::WebviewWindow) {
 pub fn trigger_graceful_quit(app_handle: tauri::AppHandle, state: AppState) {
     IS_QUITTING.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        // Give active writers/DB checkpoints up to 2.5s to flush cleanly before force-exiting.
+        std::thread::sleep(std::time::Duration::from_millis(2500));
         std::process::exit(0);
     });
 
@@ -109,15 +110,19 @@ pub fn trigger_graceful_quit(app_handle: tauri::AppHandle, state: AppState) {
         h.cancelled.store(true, Ordering::SeqCst);
     }
 
+    // Wait briefly for active download workers to flush buffers and persist segment positions.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+
     if let Ok(records) = state.store.list_all_downloads() {
         for r in records {
-            if r.state == DownloadState::Downloading {
+            if r.state == DownloadState::Downloading || r.state == DownloadState::Probing {
                 let _ = state
                     .store
                     .update_download_state(r.id, DownloadState::Paused, None);
             }
         }
     }
+    let _ = state.store.checkpoint();
 
     app_handle.exit(0);
 }
