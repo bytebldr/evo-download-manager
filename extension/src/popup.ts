@@ -153,7 +153,7 @@ class PopupController {
   private notifyFail: boolean = true;
   private youtubePillEnabled: boolean = true;
   private auditLogs: string[] = ["Popup initialized"];
-  private currentVersion: string = "0.2.0";
+  private currentVersion: string = "0.2.3";
   private expectedVersion: string = "";
   private updateStatus: string = "latest";
   private detectedBrowser: string = "browser";
@@ -172,7 +172,7 @@ class PopupController {
     try {
       this.currentVersion = chrome.runtime.getManifest().version;
     } catch {
-      this.currentVersion = "0.2.0";
+      this.currentVersion = "0.2.3";
     }
     const verBadge = document.getElementById("extVersionBadge");
     if (verBadge) verBadge.textContent = `v${this.currentVersion}`;
