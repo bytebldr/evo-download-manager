@@ -371,6 +371,10 @@ fn main() {
         });
 
         spawn_extension_bridge(app_state.clone(), rt_handle.clone());
+        services::download_manager::spawn_missing_file_reconciler(
+            app_state.clone(),
+            rt_handle.clone(),
+        );
     }
 
     // Register Native Messaging Host and provision extension files immediately on boot (normal mode only)
@@ -1024,6 +1028,7 @@ fn main() {
             get_firefox_xpi_url,
             is_wizard_completed,
             set_wizard_completed,
+            detect_antivirus_products,
             get_system_downloads_dir,
             get_system_user_dirs,
             send_system_notification,

@@ -362,6 +362,11 @@ export interface BackendDownloadItem {
   created_at: string;
   completed_at: string | null;
   error_msg: string | null;
+  elapsed_seconds?: number | null;
+  peak_speed_bps?: number | null;
+  speed_history?: number[] | null;
+  upload_history?: number[] | null;
+  uploaded_bytes?: number | null;
 }
 
 export async function tauriListDownloads(): Promise<BackendDownloadItem[] | null> {

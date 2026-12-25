@@ -1,4 +1,3 @@
-use chrono::Utc;
 use edm_ipc::{AppReply, DownloadOverview, DownloadState, ExtensionMessage, PROTOCOL_VERSION};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -292,6 +291,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
 
         ExtensionMessage::ListDownloads { filter } => {
             let records = state.store.list_all_downloads().unwrap_or_default();
+            let meta_map = state.store.list_all_downloads_meta().unwrap_or_default();
             let filter_lower = filter.unwrap_or_else(|| "all".into()).to_lowercase();
             let mut overviews = Vec::new();
             let mut active_count = 0;
@@ -362,6 +362,10 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 };
 
                 if matches_filter {
+                    let (completed_at, snap) = meta_map
+                        .get(&r.id)
+                        .cloned()
+                        .unwrap_or((None, None));
                     overviews.push(DownloadOverview {
                         id: r.id,
                         url: r.url,
@@ -376,8 +380,18 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                         connections: current_connections,
                         eta_seconds: current_eta,
                         created_at: r.created_at,
-                        completed_at: if is_completed { Some(Utc::now()) } else { None },
+                        completed_at,
                         error_msg: r.error_msg,
+                        elapsed_seconds: snap.as_ref().map(|t| t.elapsed_seconds),
+                        peak_speed_bps: snap.as_ref().map(|t| t.peak_speed_bps),
+                        speed_history: snap.as_ref().and_then(|t| {
+                            (!t.speed_history.is_empty()).then(|| t.speed_history.clone())
+                        }),
+                        upload_history: snap.as_ref().and_then(|t| {
+                            (!t.upload_history.is_empty()).then(|| t.upload_history.clone())
+                        }),
+                        uploaded_bytes: snap.as_ref().map(|t| t.uploaded_bytes),
+                        scan_status: state.store.get_scan_status(r.id).ok().flatten(),
                     });
                 }
             }
@@ -403,7 +417,6 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 } else {
                     r.state
                 };
-                let is_comp = effective_state == DownloadState::Completed;
                 let mut speed = 0u64;
                 let mut done = r.size_done;
                 let mut total = r.size_total;
@@ -423,8 +436,22 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                             }
                         }
                     }
+                } else if effective_state == DownloadState::Completed {
+                    if let Some(tot) = total {
+                        if tot > 0 {
+                            done = tot;
+                        }
+                    }
+                    speed = 0;
+                    connections = 0;
+                    eta_seconds = None;
                 }
                 drop(tasks);
+                let snap = state
+                    .store
+                    .get_download_telemetry_snapshot(r.id)
+                    .ok()
+                    .flatten();
                 AppReply::DownloadDetail {
                     download: DownloadOverview {
                         id: r.id,
@@ -440,8 +467,18 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                         connections,
                         eta_seconds,
                         created_at: r.created_at,
-                        completed_at: if is_comp { Some(Utc::now()) } else { None },
+                        completed_at: state.store.get_completed_at(r.id).ok().flatten(),
                         error_msg: r.error_msg,
+                        elapsed_seconds: snap.as_ref().map(|t| t.elapsed_seconds),
+                        peak_speed_bps: snap.as_ref().map(|t| t.peak_speed_bps),
+                        speed_history: snap.as_ref().and_then(|t| {
+                            (!t.speed_history.is_empty()).then(|| t.speed_history.clone())
+                        }),
+                        upload_history: snap.as_ref().and_then(|t| {
+                            (!t.upload_history.is_empty()).then(|| t.upload_history.clone())
+                        }),
+                        uploaded_bytes: snap.as_ref().map(|t| t.uploaded_bytes),
+                        scan_status: state.store.get_scan_status(r.id).ok().flatten(),
                     },
                 }
             } else {
@@ -525,6 +562,8 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
             let _ = state
                 .store
                 .update_download_state(id, DownloadState::Paused, None);
+            state.ws_manager.sync_from_store().await;
+            state.ws_manager.broadcast_snapshot().await;
             crate::services::download_manager::try_start_next_queued(state);
             AppReply::Success {
                 action: "pause".into(),
@@ -538,6 +577,8 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 let _ = state
                     .store
                     .update_download_state(id, DownloadState::Queued, None);
+                state.ws_manager.sync_from_store().await;
+                state.ws_manager.broadcast_snapshot().await;
                 crate::services::download_manager::try_start_next_queued(state);
             }
             AppReply::Success {
@@ -558,6 +599,8 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 DownloadState::Cancelled,
                 Some("Cancelled by user"),
             );
+            state.ws_manager.sync_from_store().await;
+            state.ws_manager.broadcast_snapshot().await;
             crate::services::download_manager::try_start_next_queued(state);
             AppReply::Success {
                 action: "cancel".into(),
@@ -583,6 +626,8 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 let _ = state
                     .store
                     .update_download_state(id, DownloadState::Downloading, None);
+                state.ws_manager.sync_from_store().await;
+                state.ws_manager.broadcast_snapshot().await;
             }
             AppReply::Success {
                 action: "retry".into(),

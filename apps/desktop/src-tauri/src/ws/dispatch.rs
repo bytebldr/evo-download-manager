@@ -176,7 +176,13 @@ pub async fn handle_ws_connection(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
-                        debug!("WebSocket client lagged by {} messages", n);
+                        debug!("WebSocket client lagged by {} messages; sending recovery snapshot", n);
+                        let snapshot = manager.build_snapshot().await;
+                        if let Ok(json) = serde_json::to_string(&snapshot) {
+                            if ws_tx.send(Message::Text(json.into())).await.is_err() {
+                                break;
+                            }
+                        }
                     }
                     Err(broadcast::error::RecvError::Closed) => {
                         break;

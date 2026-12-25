@@ -30,6 +30,7 @@ interface DownloadItem {
   created_at: number;
   completed_at?: string | null;
   error_msg?: string | null;
+  scan_status?: string | null;
 }
 
 const SVG_ICONS = {
@@ -274,21 +275,27 @@ class PopupController {
             }
           }
           if (Array.isArray(msg.tasks)) {
-            this.downloads = msg.tasks.map((t: any) => ({
-              id: t.id,
-              url: t.url || "",
-              filename: t.filename,
-              save_dir: t.save_dir || "Downloads",
-              category: t.category || "General",
-              state: t.status,
-              size_total: t.total,
-              size_done: t.downloaded,
-              resumable: true,
-              speed_bytes_per_sec: t.speed,
-              connections: 8,
-              created_at: Number(t.created_at) || (t.created_at ? Date.parse(t.created_at) : 0) || Date.now(),
-              error_msg: t.error_msg || null,
-            }));
+            const deduped = new Map<string, DownloadItem>();
+            for (const t of msg.tasks) {
+              if (!t || typeof t.id !== "string") continue;
+              deduped.set(t.id, {
+                id: t.id,
+                url: t.url || "",
+                filename: t.filename,
+                save_dir: t.save_dir || "Downloads",
+                category: t.category || "General",
+                state: t.status,
+                size_total: t.total,
+                size_done: t.downloaded,
+                resumable: true,
+                speed_bytes_per_sec: t.speed,
+                connections: 8,
+                created_at: Number(t.created_at) || (t.created_at ? Date.parse(t.created_at) : 0) || Date.now(),
+                error_msg: t.error_msg || null,
+                scan_status: typeof t.scan_status === "string" ? t.scan_status : null,
+              });
+            }
+            this.downloads = Array.from(deduped.values());
             this.downloads.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
             this.updateAllCounters();
             if (this.activeTab === "tasks") {
@@ -1163,9 +1170,7 @@ class PopupController {
   // 1. TASKS TAB
   // ─────────────────────────────────────────────────────────────
   private renderTasksTab(): string {
-    const isDone = (d: DownloadItem) =>
-      d.state === "completed" ||
-      (d.size_total != null && d.size_total > 0 && d.size_done >= d.size_total && d.speed_bytes_per_sec === 0 && d.state !== "paused" && d.state !== "failed" && d.state !== "queued");
+    const isDone = (d: DownloadItem) => d.state === "completed";
     const activeDownloads = this.downloads.filter(
       (d) =>
         (d.state === "downloading" ||
@@ -1378,6 +1383,18 @@ class PopupController {
         <span>${formatEta(total, done, item.speed_bytes_per_sec)}</span>
       `;
     } else if (isCompleted) {
+      let scanBadge = "";
+      if (item.scan_status === "clean") {
+        scanBadge = ` <span>•</span> <span style="color: #34D399; font-weight: 600;">Clean</span>`;
+      } else if (item.scan_status === "scanning") {
+        scanBadge = ` <span>•</span> <span style="color: #60A5FA; font-weight: 600;">Scanning...</span>`;
+      } else if (item.scan_status === "quarantined") {
+        scanBadge = ` <span>•</span> <span style="color: #F87171; font-weight: 600;">Quarantined</span>`;
+      } else if (item.scan_status === "threat_detected") {
+        scanBadge = ` <span>•</span> <span style="color: #F87171; font-weight: 600;">Threat detected</span>`;
+      } else if (item.scan_status === "not_scanned") {
+        scanBadge = ` <span>•</span> <span style="color: var(--text-muted);">Not scanned</span>`;
+      }
       return `
         <span>${formatBytes(done || total)}</span>
         <span>•</span>
@@ -1385,7 +1402,7 @@ class PopupController {
         <span>•</span>
         <span style="color: #34D399; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
           <span style="display: inline-block; width: 11px; height: 11px;">${SVG_ICONS.check}</span> Finished
-        </span>
+        </span>${scanBadge}
       `;
     } else if (isPaused) {
       return `

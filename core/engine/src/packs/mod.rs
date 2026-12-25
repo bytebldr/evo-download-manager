@@ -177,7 +177,7 @@ impl FeaturePackManager {
             FeaturePackStatus {
                 id: "bittorrent_pack".to_string(),
                 name: "BitTorrent Swarm Pack".to_string(),
-                version: "9.0.1 (Built-in librqbit)".to_string(),
+                version: "9.1.0 (Built-in librqbit)".to_string(),
                 active: true,
                 installed: true,
                 description: "Native peer wire, DHT, and magnet swarm engine".to_string(),
@@ -234,7 +234,7 @@ impl FeaturePackManager {
             FeaturePackStatus {
                 id: "ffmpeg_pack".to_string(),
                 name: "Native Media Remux Pack".to_string(),
-                version: "7.1.0 (Toolchain Bridge)".to_string(),
+                version: "9.1.0 (Toolchain Bridge)".to_string(),
                 active: true,
                 installed: true,
                 description: "In-process container synthesis and stream concatenation".to_string(),
@@ -248,7 +248,7 @@ impl FeaturePackManager {
             FeaturePackStatus {
                 id: "yt_dlp_pack".to_string(),
                 name: "Media Site Extractor Pack".to_string(),
-                version: "2026.02.01 (Dual-Pipeline Engine)".to_string(),
+                version: "2026.11.23 (Dual-Pipeline Engine)".to_string(),
                 active: true,
                 installed: true,
                 description: "In-process video & audio extraction for YouTube and Vimeo"

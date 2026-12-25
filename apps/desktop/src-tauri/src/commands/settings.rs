@@ -106,3 +106,8 @@ pub fn set_wizard_completed(state: State<'_, AppState>, completed: bool) -> Resu
     let _ = state.store.set_setting("wizard_completed", val);
     Ok(())
 }
+
+#[command]
+pub async fn detect_antivirus_products() -> Vec<crate::os::security_scan::AntivirusProduct> {
+    crate::os::security_scan::detect_antivirus_products_internal().await
+}

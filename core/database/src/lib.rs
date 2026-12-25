@@ -78,6 +78,15 @@ pub struct SegmentRecord {
     pub retries: u32,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistedDownloadTelemetry {
+    pub elapsed_seconds: u64,
+    pub peak_speed_bps: u64,
+    pub speed_history: Vec<u64>,
+    pub upload_history: Vec<u64>,
+    pub uploaded_bytes: u64,
+}
+
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
@@ -221,6 +230,12 @@ impl Store {
             "ALTER TABLE queues ADD COLUMN schedule_days TEXT",
             "ALTER TABLE downloads ADD COLUMN aria2_gid TEXT",
             "ALTER TABLE downloads ADD COLUMN selected_files_json TEXT",
+            "ALTER TABLE downloads ADD COLUMN scan_status TEXT",
+            "ALTER TABLE downloads ADD COLUMN elapsed_seconds INTEGER",
+            "ALTER TABLE downloads ADD COLUMN peak_speed_bps INTEGER",
+            "ALTER TABLE downloads ADD COLUMN speed_history_json TEXT",
+            "ALTER TABLE downloads ADD COLUMN upload_history_json TEXT",
+            "ALTER TABLE downloads ADD COLUMN uploaded_bytes INTEGER",
         ] {
             let _ = conn.execute(stmt, []);
         }
@@ -246,6 +261,194 @@ impl Store {
         } else {
             Ok(None)
         }
+    }
+
+    pub fn set_scan_status(&self, id: Uuid, status: &str) -> std::result::Result<(), StoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE downloads SET scan_status = ?1 WHERE id = ?2",
+            rusqlite::params![status, id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_scan_status(&self, id: Uuid) -> std::result::Result<Option<String>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT scan_status FROM downloads WHERE id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            let st: Option<String> = row.get(0)?;
+            Ok(st)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn get_completed_at(
+        &self,
+        id: Uuid,
+    ) -> std::result::Result<Option<DateTime<Utc>>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT completed_at FROM downloads WHERE id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            let raw: Option<String> = row.get(0)?;
+            Ok(raw
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn set_download_telemetry_snapshot(
+        &self,
+        id: Uuid,
+        snap: &PersistedDownloadTelemetry,
+    ) -> std::result::Result<(), StoreError> {
+        let conn = self.lock_conn()?;
+        let encode_u64_list = |vals: &[u64]| -> String {
+            vals.iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let speed_json = encode_u64_list(&snap.speed_history);
+        let upload_json = encode_u64_list(&snap.upload_history);
+        conn.execute(
+            r#"
+            UPDATE downloads
+            SET elapsed_seconds = ?1,
+                peak_speed_bps = ?2,
+                speed_history_json = ?3,
+                upload_history_json = ?4,
+                uploaded_bytes = ?5
+            WHERE id = ?6
+            "#,
+            params![
+                snap.elapsed_seconds.min(i64::MAX as u64) as i64,
+                snap.peak_speed_bps.min(i64::MAX as u64) as i64,
+                speed_json,
+                upload_json,
+                snap.uploaded_bytes.min(i64::MAX as u64) as i64,
+                id.to_string(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_download_telemetry_snapshot(
+        &self,
+        id: Uuid,
+    ) -> std::result::Result<Option<PersistedDownloadTelemetry>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT elapsed_seconds, peak_speed_bps, speed_history_json, upload_history_json, uploaded_bytes FROM downloads WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id.to_string()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let elapsed: Option<i64> = row.get(0)?;
+        let peak: Option<i64> = row.get(1)?;
+        let speed_json: Option<String> = row.get(2)?;
+        let upload_json: Option<String> = row.get(3)?;
+        let uploaded: Option<i64> = row.get(4)?;
+        if elapsed.is_none()
+            && peak.is_none()
+            && speed_json.is_none()
+            && upload_json.is_none()
+            && uploaded.is_none()
+        {
+            return Ok(None);
+        }
+        let decode_u64_list = |raw: Option<&str>| -> Vec<u64> {
+            raw.unwrap_or("")
+                .trim_matches(|c| c == '[' || c == ']' || c == ' ')
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u64>().ok())
+                .collect()
+        };
+        let speed_history = decode_u64_list(speed_json.as_deref());
+        let upload_history = decode_u64_list(upload_json.as_deref());
+        Ok(Some(PersistedDownloadTelemetry {
+            elapsed_seconds: elapsed.unwrap_or(0).max(0) as u64,
+            peak_speed_bps: peak.unwrap_or(0).max(0) as u64,
+            speed_history,
+            upload_history,
+            uploaded_bytes: uploaded.unwrap_or(0).max(0) as u64,
+        }))
+    }
+
+    /// Bulk-loads `completed_at` and persisted telemetry snapshots for all downloads in one query.
+    pub fn list_all_downloads_meta(
+        &self,
+    ) -> std::result::Result<
+        std::collections::HashMap<
+            Uuid,
+            (Option<DateTime<Utc>>, Option<PersistedDownloadTelemetry>),
+        >,
+        StoreError,
+    > {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, completed_at, elapsed_seconds, peak_speed_bps, speed_history_json, upload_history_json, uploaded_bytes FROM downloads",
+        )?;
+        let decode_u64_list = |raw: Option<&str>| -> Vec<u64> {
+            raw.unwrap_or("")
+                .trim_matches(|c| c == '[' || c == ']' || c == ' ')
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u64>().ok())
+                .collect()
+        };
+        let mut map = std::collections::HashMap::new();
+        let rows = stmt.query_map([], |row| {
+            let id_str: String = row.get(0)?;
+            let completed_raw: Option<String> = row.get(1)?;
+            let elapsed: Option<i64> = row.get(2)?;
+            let peak: Option<i64> = row.get(3)?;
+            let speed_json: Option<String> = row.get(4)?;
+            let upload_json: Option<String> = row.get(5)?;
+            let uploaded: Option<i64> = row.get(6)?;
+            Ok((
+                id_str,
+                completed_raw,
+                elapsed,
+                peak,
+                speed_json,
+                upload_json,
+                uploaded,
+            ))
+        })?;
+        for item in rows.flatten() {
+            let Ok(id) = Uuid::parse_str(&item.0) else {
+                continue;
+            };
+            let completed_at = item
+                .1
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            let telem = if item.2.is_some()
+                || item.3.is_some()
+                || item.4.is_some()
+                || item.5.is_some()
+                || item.6.is_some()
+            {
+                Some(PersistedDownloadTelemetry {
+                    elapsed_seconds: item.2.unwrap_or(0).max(0) as u64,
+                    peak_speed_bps: item.3.unwrap_or(0).max(0) as u64,
+                    speed_history: decode_u64_list(item.4.as_deref()),
+                    upload_history: decode_u64_list(item.5.as_deref()),
+                    uploaded_bytes: item.6.unwrap_or(0).max(0) as u64,
+                })
+            } else {
+                None
+            };
+            map.insert(id, (completed_at, telem));
+        }
+        Ok(map)
     }
 
     pub fn insert_download(&self, dl: &DownloadRecord) -> std::result::Result<(), StoreError> {
@@ -292,14 +495,26 @@ impl Store {
         error_msg: Option<&str>,
     ) -> std::result::Result<(), StoreError> {
         let conn = self.lock_conn()?;
-        conn.execute(
-            "UPDATE downloads SET state = ?1, error_msg = ?2 WHERE id = ?3",
-            params![
-                format!("{:?}", state).to_lowercase(),
-                error_msg,
-                id.to_string()
-            ],
-        )?;
+        if state == DownloadState::Completed {
+            conn.execute(
+                "UPDATE downloads SET state = ?1, error_msg = ?2, completed_at = COALESCE(completed_at, ?4) WHERE id = ?3",
+                params![
+                    format!("{:?}", state).to_lowercase(),
+                    error_msg,
+                    id.to_string(),
+                    Utc::now().to_rfc3339(),
+                ],
+            )?;
+        } else {
+            conn.execute(
+                "UPDATE downloads SET state = ?1, error_msg = ?2 WHERE id = ?3",
+                params![
+                    format!("{:?}", state).to_lowercase(),
+                    error_msg,
+                    id.to_string()
+                ],
+            )?;
+        }
         Ok(())
     }
 
@@ -1209,5 +1424,76 @@ mod tests {
             (segs[1].start, segs[1].end, segs[1].pos, segs[1].retries),
             (500, 999, 750, 2)
         );
+    }
+
+    #[test]
+    fn test_completed_at_and_telemetry_snapshot_persist_across_reopen() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("edm_db_telem_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("test.db");
+        let id = Uuid::new_v4();
+
+        let first_completed_at = {
+            let store = Store::open(&db_path).unwrap();
+            let rec = DownloadRecord {
+                id,
+                url: "https://example.com/file.bin".into(),
+                final_url: None,
+                filename: "file.bin".into(),
+                save_dir: "C:\\Downloads".into(),
+                category: "General".into(),
+                state: DownloadState::Downloading,
+                size_total: Some(2048),
+                size_done: 1024,
+                resumable: true,
+                etag: None,
+                last_modified: None,
+                content_type: None,
+                referer: None,
+                user_agent: None,
+                connections: 4,
+                created_at: Utc::now(),
+                error_msg: None,
+            };
+            store.insert_download(&rec).unwrap();
+            assert!(store.get_completed_at(id).unwrap().is_none());
+
+            let snap = PersistedDownloadTelemetry {
+                elapsed_seconds: 42,
+                peak_speed_bps: 15_000_000,
+                speed_history: vec![5_000_000, 12_000_000, 15_000_000],
+                upload_history: vec![0, 100, 50],
+                uploaded_bytes: 150,
+            };
+            store.set_download_telemetry_snapshot(id, &snap).unwrap();
+            store
+                .update_download_state(id, DownloadState::Completed, None)
+                .unwrap();
+            let ts1 = store.get_completed_at(id).unwrap().expect("completed_at set");
+
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            store
+                .update_download_state(id, DownloadState::Completed, None)
+                .unwrap();
+            let ts2 = store.get_completed_at(id).unwrap().unwrap();
+            assert_eq!(ts1, ts2, "completed_at must not drift on repeated updates");
+            ts1
+        };
+
+        // Reopen database from disk to verify persistence across app restart.
+        let reopened = Store::open(&db_path).unwrap();
+        assert_eq!(reopened.get_completed_at(id).unwrap(), Some(first_completed_at));
+        let loaded = reopened
+            .get_download_telemetry_snapshot(id)
+            .unwrap()
+            .expect("snapshot persisted");
+        assert_eq!(loaded.elapsed_seconds, 42);
+        assert_eq!(loaded.peak_speed_bps, 15_000_000);
+        assert_eq!(loaded.speed_history, vec![5_000_000, 12_000_000, 15_000_000]);
+        assert_eq!(loaded.upload_history, vec![0, 100, 50]);
+        assert_eq!(loaded.uploaded_bytes, 150);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

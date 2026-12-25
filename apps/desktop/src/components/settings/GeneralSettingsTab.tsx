@@ -1,10 +1,17 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Laptop, Moon, Sliders, Sun } from "lucide-react";
 import type { EdmSettings } from "../../types/settings";
 import { FONT_OPTIONS, type FontFamilyId } from "../../lib/fonts";
 import type { Locale } from "../../features/i18n";
 import { Select } from "../Select";
 import { tauriSetAutostart } from "../../services/tauriBridge";
+
+interface DetectedAntivirus {
+  name: string;
+  is_defender: boolean;
+  enabled: boolean;
+}
 
 interface GeneralSettingsTabProps {
   settings: EdmSettings;
@@ -25,6 +32,25 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
   setLocale,
   availableLocales,
 }) => {
+  const [detectedAvs, setDetectedAvs] = useState<DetectedAntivirus[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    invoke<DetectedAntivirus[]>("detect_antivirus_products")
+      .then((list) => {
+        if (active && Array.isArray(list)) setDetectedAvs(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const avSummary =
+    detectedAvs.length > 0
+      ? `Detected: ${detectedAvs.map((a) => `${a.name}${a.enabled ? "" : " (off)"}`).join(", ")}`
+      : "No antivirus product reported by Windows Security Center.";
+
   return (
     <section id="section-general" className="space-y-5">
       <div>
@@ -324,6 +350,29 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
               { value: "always_ask", label: "Always ask (show confirmation)" },
               { value: "list_only", label: "Remove from list only (keep files)" },
               { value: "delete_file", label: "Delete file and remove from list" },
+            ]}
+          />
+        </div>
+
+        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="font-medium text-xs text-[var(--text-primary)] block">Post-Download Security Scan</span>
+            <span className="text-[11px] text-[var(--text-muted)] block">
+              Runs only when a download finishes (zero idle memory overhead).
+            </span>
+            <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">{avSummary}</span>
+          </div>
+          <Select
+            value={settings.security?.scanMode || "motw_only"}
+            onChange={(val) => handleSettingChange("security", "scanMode", val)}
+            ariaLabel="Post-Download Security Scan"
+            align="right"
+            className="w-64 shrink-0"
+            options={[
+              { value: "motw_only", label: "Mark of the Web only (Default)" },
+              { value: "auto", label: "Auto-detect (respect 3rd-party AV)" },
+              { value: "defender", label: "Windows Defender scan (MpCmdRun)" },
+              { value: "off", label: "Off (no scan or Mark of the Web)" },
             ]}
           />
         </div>

@@ -25,6 +25,8 @@ pub struct WsTaskItem {
     pub error_msg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub created_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub scan_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

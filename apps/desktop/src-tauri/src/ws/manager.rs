@@ -222,6 +222,7 @@ impl WsManager {
                 error_msg: None,
                 created_at: created_at
                     .or_else(|| Some(chrono::Utc::now().timestamp_millis() as u64)),
+                scan_status: None,
             },
         );
         drop(map);
@@ -292,6 +293,15 @@ impl WsManager {
         }
     }
 
+    pub async fn update_task_scan_status(&self, id: &str, scan_status: &str) {
+        let mut map = self.tasks.write().await;
+        if let Some(item) = map.get_mut(id) {
+            item.scan_status = Some(scan_status.to_string());
+            drop(map);
+            self.bump_rev();
+        }
+    }
+
     pub async fn sync_from_store(&self) {
         if let Ok(records) = self.store.list_all_downloads() {
             let mut map = self.tasks.write().await;
@@ -317,9 +327,12 @@ impl WsManager {
                         status: status.to_string(),
                         error_msg: r.error_msg,
                         created_at: Some(r.created_at.timestamp_millis() as u64),
+                        scan_status: self.store.get_scan_status(r.id).ok().flatten(),
                     },
                 );
             }
+            drop(map);
+            self.bump_rev();
         }
     }
 }

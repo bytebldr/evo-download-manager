@@ -896,6 +896,39 @@ export default function SettingsPage({
                   />
                 </div>
 
+                {/* Auto-Extract Downloaded Archives Toggle */}
+                <div className="px-4 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                        Auto-extract downloaded archives
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)] block">
+                        Safely extract .zip, .tar.gz, and .7z files into a subfolder after download completes (off by default).
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.downloads.autoExtractArchives ?? false}
+                      onChange={(e) => update("downloads", { autoExtractArchives: e.target.checked })}
+                      className="edm-checkbox shrink-0"
+                    />
+                  </div>
+                  {settings.downloads.autoExtractArchives && (
+                    <label className="flex items-center justify-between gap-4 pl-4 pt-1 border-t border-[var(--border-dim)] cursor-pointer">
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        Move archive to Recycle Bin after successful extraction
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={settings.downloads.deleteArchiveAfterExtract ?? false}
+                        onChange={(e) => update("downloads", { deleteArchiveAfterExtract: e.target.checked })}
+                        className="edm-checkbox shrink-0"
+                      />
+                    </label>
+                  )}
+                </div>
+
                 {/* Auto-Adaptive Engine Toggle */}
                 <div className="px-4 py-3 flex items-center justify-between gap-4">
                   <div className="space-y-0.5">

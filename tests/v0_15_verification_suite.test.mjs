@@ -200,7 +200,7 @@ test("6. Torrent Upload Telemetry and Elapsed time support (Bug 2)", () => {
   );
 
   const speedChart = fs.readFileSync(
-    path.join(rootDir, "apps", "desktop", "src", "components", "SpeedChartInteractive.tsx"),
+    path.join(rootDir, "apps", "desktop", "src", "features", "download-status", "SpeedChart.tsx"),
     "utf8"
   );
   assert.ok(
@@ -209,7 +209,7 @@ test("6. Torrent Upload Telemetry and Elapsed time support (Bug 2)", () => {
   );
 
   const drawer = fs.readFileSync(
-    path.join(rootDir, "apps", "desktop", "src", "components", "DetailsInspectorDrawer.tsx"),
+    path.join(rootDir, "apps", "desktop", "src", "features", "download-status", "DownloadStatusModal.tsx"),
     "utf8"
   );
   assert.ok(

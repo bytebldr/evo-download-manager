@@ -482,11 +482,22 @@ impl PackExecutor {
         engine.download(actual_task, telemetry_cb).await
     }
 
-    /// FTP Pack: Async TCP wire connection & file streaming
+    /// FTP / FTPS / SFTP Pack: Async TCP wire connection for ftp://, injection-safe client for ftps:// & sftp://
     pub(crate) async fn execute_ftp(
         task: AdaptiveDownloadTask,
         telemetry_cb: Option<TelemetryCallback>,
     ) -> Result<PathBuf, String> {
+        let lower_url = task.url.trim().to_ascii_lowercase();
+        if lower_url.starts_with("ftps://") || lower_url.starts_with("sftp://") {
+            let spec = super::sftp_ftps::parse_sftp_or_ftps_url(&task.url)?;
+            tokio::fs::create_dir_all(&task.save_dir)
+                .await
+                .map_err(|e| format!("Failed to create save directory: {}", e))?;
+            let target_file = task.save_dir.join(&task.filename);
+            super::sftp_ftps::execute_remote_transfer(&spec, &target_file).await?;
+            return Ok(target_file);
+        }
+
         let target = FtpPack::parse_url(&task.url)?;
         tokio::fs::create_dir_all(&task.save_dir)
             .await
@@ -680,6 +691,6 @@ impl PackExecutor {
         _telemetry_cb: Option<TelemetryCallback>,
     ) -> Result<PathBuf, String> {
         let _ed2k = Ed2kPack::parse_link(&task.url)?;
-        Err("eD2k/Kad P2P protocol transfer is not supported in EDM v0.0.12. Please use HTTP/HTTPS, FTP, HLS/DASH, or BitTorrent/Magnet.".into())
+        Err("eD2k/Kad P2P protocol transfer is not supported in EDM v0.2.3. Please use HTTP/HTTPS, FTP, HLS/DASH, or BitTorrent/Magnet.".into())
     }
 }

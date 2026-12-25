@@ -1,11 +1,11 @@
 import React from "react";
 import { X, CheckCircle2, Radio, Users, ArrowUp } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { backdropVariants, modalVariants } from "../utils/motion";
-import { formatBytes } from "../utils/format";
-import { getMergedProgressSpans } from "../utils/progress";
-import { SpeedChartInteractive } from "./SpeedChartInteractive";
-import { EdmSettings } from "../types/settings";
+import { backdropVariants, modalVariants } from "../../utils/motion";
+import { formatBytes } from "../../utils/format";
+import { getMergedProgressSpans } from "../../utils/progress";
+import { SpeedChart } from "./SpeedChart";
+import { EdmSettings } from "../../types/settings";
 
 export interface WorkerInfo {
   idx: number;
@@ -39,7 +39,7 @@ export interface InspectorDownloadItem {
   uploadedBytes?: number;
 }
 
-interface DetailsInspectorDrawerProps {
+interface DownloadStatusModalProps {
   isOpen: boolean;
   download: InspectorDownloadItem | null;
   onClose: () => void;
@@ -48,7 +48,7 @@ interface DetailsInspectorDrawerProps {
   onOpenFile: (id: string) => void;
 }
 
-export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
+export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
   isOpen,
   download,
   onClose,
@@ -98,7 +98,7 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
           const range = end - start;
           const done = Math.floor((range * download.progress) / 100);
           return {
-            idx: idx + 1,
+            idx,
             start,
             end,
             pos: start + done,
@@ -318,7 +318,7 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
               </div>
 
               {/* Real-time Dual-Stream Interactive Area Chart */}
-              <SpeedChartInteractive
+              <SpeedChart
                 speedHistory={download.speedHistory}
                 uploadHistory={download.uploadHistory}
                 currentSpeed={download.speed}
@@ -402,7 +402,7 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
                           return (
                             <tr key={w.idx || idx + 1} className="hover:bg-[var(--bg-card-hover)]">
                               <td className="py-1 px-2.5 font-semibold text-sky-400">
-                                Peer #{w.idx || idx + 1} (uTP/DHT)
+                                Peer #{idx + 1} (uTP/DHT)
                               </td>
                               <td className="py-1 px-2.5 text-[var(--text-secondary)]">
                                 Block [{formatBytes(w.start)} - {formatBytes(w.end)}]
@@ -501,7 +501,9 @@ export const DetailsInspectorDrawer: React.FC<DetailsInspectorDrawerProps> = ({
             {/* Modal Actions */}
             <div className="px-4 py-3 border-t border-[var(--border-dim)] flex items-center justify-between shrink-0">
               <div className="text-[11px] text-[var(--text-muted)] truncate mr-2">
-                NTFS sparse allocation • Mark-of-the-Web attached
+                {settings?.security?.scanMode === "off"
+                  ? "NTFS sparse allocation"
+                  : "NTFS sparse allocation • Mark-of-the-Web attached"}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {download.state === "completed" && (

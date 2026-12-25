@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EDM",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "High-performance live download dashboard and acceleration integration for EDM",
   "permissions": [
     "downloads",
@@ -12,7 +12,8 @@
     "nativeMessaging",
     "activeTab",
     "webRequest",
-    "webRequestBlocking"
+    "webRequestBlocking",
+    "alarms"
   ],
   "host_permissions": [
     "http://*/*",

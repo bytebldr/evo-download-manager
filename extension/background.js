@@ -99,6 +99,7 @@
   var currentTheme = "dark";
   var currentPalette = "blue";
   var currentFontFamily = "system";
+  var currentDeletePreference = "always_ask";
   var cachedExtEnabled = true;
   var cachedInterceptionEnabled = true;
   var cachedMinSizeKb = 0;
@@ -554,7 +555,8 @@
         speed: d.speed_bytes_per_sec ?? 0,
         status: mapNmhStateToWs(d.state),
         created_at: d.created_at,
-        error_msg: d.error_msg ?? null
+        error_msg: d.error_msg ?? null,
+        scan_status: d.scan_status ?? null
       }));
       notifyTaskTransitions(latestTasks);
       notifyPopupPorts();
@@ -640,6 +642,7 @@
       theme: currentTheme,
       palette: currentPalette,
       fontFamily: currentFontFamily,
+      delete_preference: currentDeletePreference,
       currentVersion: chrome.runtime.getManifest().version,
       browser: detectCurrentBrowser()
     };
@@ -1030,9 +1033,16 @@
             const epoch = typeof data.epoch === "string" ? data.epoch : "";
             const rev = typeof data.rev === "number" ? data.rev : 0;
             let tasksUpdated = false;
-            const validTasks = Array.isArray(data.tasks) ? data.tasks.filter(
-              (t) => Boolean(t && typeof t === "object" && typeof t.id === "string" && typeof t.status === "string")
-            ) : null;
+            let validTasks = null;
+            if (Array.isArray(data.tasks)) {
+              const deduped = /* @__PURE__ */ new Map();
+              for (const t of data.tasks) {
+                if (t && typeof t === "object" && typeof t.id === "string" && typeof t.status === "string") {
+                  deduped.set(t.id, t);
+                }
+              }
+              validTasks = Array.from(deduped.values());
+            }
             if (epoch !== currentEpoch) {
               currentEpoch = epoch;
               currentRev = rev;
@@ -1042,8 +1052,8 @@
               }
             } else if (rev >= currentRev) {
               currentRev = rev;
-              if (Array.isArray(data.tasks)) {
-                latestTasks = data.tasks;
+              if (validTasks) {
+                latestTasks = validTasks;
                 tasksUpdated = true;
               }
             }
@@ -1064,6 +1074,10 @@
             }
             if (data.lifecycle_state) {
               latestLifecycleState = data.lifecycle_state;
+            }
+            if (typeof data.delete_preference === "string" && data.delete_preference) {
+              currentDeletePreference = data.delete_preference;
+              chrome.storage.local.set({ deletePreference: data.delete_preference });
             }
             notifyPopupPorts();
             break;
@@ -1405,7 +1419,21 @@
     if (port.name === "popup") {
       popupPorts.add(port);
       checkNmhHealth();
-      if (nmhBridgeActive) startNmhPolling();
+      if (nmhBridgeActive) {
+        startNmhPolling(true);
+      } else if (socket && socket.readyState === WebSocket.OPEN && socketAuthenticated) {
+        try {
+          socket.send(JSON.stringify({ type: "subscribe" }));
+        } catch {
+        }
+      } else {
+        checkIfEdmRunning().then((st) => {
+          if (st.running) {
+            if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
+            connectWebSocket(false, st.token);
+          }
+        });
+      }
       port.postMessage({
         type: "snapshot",
         tasks: latestTasks,
@@ -2664,4 +2692,30 @@
     }
   }
   initOnStartup();
+  if (typeof chrome !== "undefined" && chrome.alarms) {
+    chrome.alarms.create("edm-ws-keepalive", { periodInMinutes: 0.5 });
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name !== "edm-ws-keepalive") return;
+      if (socket && socket.readyState === WebSocket.OPEN && socketAuthenticated) {
+        try {
+          socket.send(JSON.stringify({ type: "ping" }));
+        } catch {
+        }
+        return;
+      }
+      if (nmhBridgeActive) {
+        syncTasksViaNmh();
+        return;
+      }
+      chrome.storage.local.get("edm_auto_reconnect").then((pref) => {
+        if (pref && pref.edm_auto_reconnect === false) return;
+        checkIfEdmRunning().then((st) => {
+          if (st.running) {
+            if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
+            connectWebSocket(false, st.token);
+          }
+        });
+      });
+    });
+  }
 })();

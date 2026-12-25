@@ -53,6 +53,8 @@ export interface EdmSettings {
     retryInitialDelaySeconds: number;
     retryMaxDelaySeconds: number;
     resumeEnabled: boolean;
+    autoExtractArchives?: boolean;
+    deleteArchiveAfterExtract?: boolean;
   };
   storage: {
     folderMode: "auto" | "fixed";
@@ -107,6 +109,7 @@ export interface EdmSettings {
     sanitizeFilenames: boolean;
     redactLogs: boolean;
     blockInsecureHttp: boolean;
+    scanMode?: "motw_only" | "auto" | "defender" | "off";
   };
   advanced: {
     sqliteJournalMode: "WAL" | "DELETE" | "MEMORY";
@@ -276,6 +279,7 @@ export const defaultSettings: EdmSettings = {
     sanitizeFilenames: true,
     redactLogs: true,
     blockInsecureHttp: false,
+    scanMode: "motw_only",
   },
   advanced: {
     sqliteJournalMode: "WAL",

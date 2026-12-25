@@ -383,14 +383,21 @@ fn execute_download_internal(
     let state_drain = state.clone();
 
     state.rt_handle.spawn(async move {
+        let recorder = Arc::new(Mutex::new(telemetry::ActiveTelemetryRecorder::from_store(
+            &store_clone,
+            id,
+        )));
         let cb = telemetry::build_telemetry_callback(
             id,
             ws_id_cb.clone(),
             telemetry_store,
+            recorder.clone(),
             store_clone.clone(),
             ws_mgr_cb.clone(),
         );
         let result = edm_core::PackExecutor::execute(task, engine, client, Some(cb)).await;
+        let final_telemetry = crate::lock_unpoisoned(&recorder).snapshot();
+        drop(recorder);
         let (final_state, error_msg, verified_size, actual_final_path) =
             telemetry::classify_execution_result(result);
         let app_handle_opt = crate::lock_unpoisoned(&state_drain.app_handle).clone();
@@ -407,6 +414,7 @@ fn execute_download_internal(
             final_state,
             error_msg,
             verified_size,
+            final_telemetry,
             &store_clone,
             &ws_mgr_cb,
             &power_ctrl,
@@ -692,6 +700,71 @@ pub async fn remove_download_task(
     try_start_next_queued(state);
 
     Ok(())
+}
+
+/// Remove completed download entries whose files were deleted from an accessible download folder.
+/// Skips entries whose download folder is unavailable (e.g. disconnected drive) and never touches
+/// active, queued, paused, failed, or partial downloads.
+pub async fn reconcile_missing_files(state: &AppState) -> usize {
+    let Ok(records) = state.store.list_all_downloads() else {
+        return 0;
+    };
+
+    let mut removed = 0usize;
+    for r in records {
+        if r.state != DownloadState::Completed {
+            continue;
+        }
+        let id_str = r.id.to_string();
+        if crate::lock_unpoisoned(&state.tasks).contains_key(&id_str) {
+            continue;
+        }
+        // Never auto-remove quarantined files or files currently being scanned by Defender.
+        if matches!(
+            state.store.get_scan_status(r.id).ok().flatten().as_deref(),
+            Some("quarantined" | "scanning")
+        ) {
+            continue;
+        }
+        let save_dir = PathBuf::from(&r.save_dir);
+        // If folder/drive is disconnected or unreadable, keep the entry intact.
+        let Ok(meta) = std::fs::metadata(&save_dir) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let target = save_dir.join(&r.filename);
+        // Only remove when the OS explicitly reports NotFound; ignore PermissionDenied or transient I/O errors.
+        if matches!(
+            std::fs::symlink_metadata(&target),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        ) {
+            tracing::info!(
+                "[RECONCILE] Completed file missing from accessible folder; removing entry id={} path={}",
+                id_str,
+                target.display()
+            );
+            let _ = state.store.delete_download(r.id);
+            state.ws_manager.broadcast_task_removed(&id_str).await;
+            telemetry::emit_downloads_changed(&state.app_handle, &id_str, "removed");
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub fn spawn_missing_file_reconciler(state: AppState, rt_handle: tokio::runtime::Handle) {
+    rt_handle.spawn(async move {
+        // Immediate check on app start / wake.
+        let _ = reconcile_missing_files(&state).await;
+        // shortcut: polls every 5s instead of OS directory watcher; upgrade to ReadDirectoryChangesW if instant deletion detection is needed.
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let _ = reconcile_missing_files(&state).await;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1188,6 +1261,98 @@ mod tests {
             payload
         );
         srv_handle.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn reconcile_missing_files_removes_only_deleted_in_accessible_dir() {
+        let temp_dir = std::env::temp_dir().join(format!("edm_reconcile_test_{}", Uuid::new_v4()));
+        let accessible_dir = temp_dir.join("downloads");
+        let disconnected_dir = temp_dir.join("unmounted_drive");
+        std::fs::create_dir_all(&accessible_dir).unwrap();
+        let db_path = temp_dir.join("test.db");
+
+        let state = make_test_state(&db_path, &accessible_dir);
+
+        let make_rec = |id: Uuid, name: &str, dir: &Path, st: DownloadState| DownloadRecord {
+            id,
+            url: format!("https://example.com/{}", name),
+            final_url: None,
+            filename: name.into(),
+            save_dir: dir.to_string_lossy().to_string(),
+            category: "General".into(),
+            state: st,
+            size_total: Some(12),
+            size_done: 12,
+            resumable: true,
+            etag: None,
+            last_modified: None,
+            content_type: None,
+            referer: None,
+            user_agent: None,
+            connections: 4,
+            created_at: Utc::now(),
+            error_msg: None,
+        };
+
+        let id_deleted = Uuid::new_v4();
+        let id_present = Uuid::new_v4();
+        let id_disconnected = Uuid::new_v4();
+        let id_paused = Uuid::new_v4();
+
+        std::fs::write(accessible_dir.join("present.bin"), b"hello world!").unwrap();
+        state
+            .store
+            .insert_download(&make_rec(
+                id_deleted,
+                "deleted.bin",
+                &accessible_dir,
+                DownloadState::Completed,
+            ))
+            .unwrap();
+        state
+            .store
+            .insert_download(&make_rec(
+                id_present,
+                "present.bin",
+                &accessible_dir,
+                DownloadState::Completed,
+            ))
+            .unwrap();
+        state
+            .store
+            .insert_download(&make_rec(
+                id_disconnected,
+                "offline.bin",
+                &disconnected_dir,
+                DownloadState::Completed,
+            ))
+            .unwrap();
+        state
+            .store
+            .insert_download(&make_rec(
+                id_paused,
+                "paused.bin",
+                &accessible_dir,
+                DownloadState::Paused,
+            ))
+            .unwrap();
+
+        let removed = reconcile_missing_files(&state).await;
+        assert_eq!(removed, 1, "only deleted.bin in accessible dir should be removed");
+
+        let remaining: Vec<Uuid> = state
+            .store
+            .list_all_downloads()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert!(!remaining.contains(&id_deleted));
+        assert!(remaining.contains(&id_present));
+        assert!(remaining.contains(&id_disconnected));
+        assert!(remaining.contains(&id_paused));
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

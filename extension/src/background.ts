@@ -11,6 +11,7 @@ interface WsTaskItem {
   downloaded: number;
   speed: number;
   status: "queued" | "downloading" | "paused" | "completed" | "failed";
+  scan_status?: string | null;
 }
 
 interface PendingAck {
@@ -42,6 +43,7 @@ let currentRev: number = 0;
 let currentTheme: string = "dark";
 let currentPalette: string = "blue";
 let currentFontFamily: string = "system";
+let currentDeletePreference: string = "always_ask";
 
 // Synchronous filter/power cache so Firefox's blocking webRequest.onHeadersReceived can decide with zero async wait.
 let cachedExtEnabled = true;
@@ -589,6 +591,7 @@ async function syncTasksViaNmh() {
       status: mapNmhStateToWs(d.state),
       created_at: d.created_at,
       error_msg: d.error_msg ?? null,
+      scan_status: d.scan_status ?? null,
     }));
     notifyTaskTransitions(latestTasks);
     notifyPopupPorts();
@@ -684,6 +687,7 @@ function notifyPopupPorts() {
     theme: currentTheme,
     palette: currentPalette,
     fontFamily: currentFontFamily,
+    delete_preference: currentDeletePreference,
     currentVersion: chrome.runtime.getManifest().version,
     browser: detectCurrentBrowser(),
   };
@@ -1120,12 +1124,21 @@ async function connectWebSocket(force = false, overrideToken?: string) {
           const epoch = typeof data.epoch === "string" ? data.epoch : "";
           const rev = typeof data.rev === "number" ? data.rev : 0;
           let tasksUpdated = false;
-          const validTasks = Array.isArray(data.tasks)
-            ? data.tasks.filter(
-                (t: unknown): t is Record<string, any> =>
-                  Boolean(t && typeof t === "object" && typeof (t as any).id === "string" && typeof (t as any).status === "string")
-              )
-            : null;
+          let validTasks: WsTaskItem[] | null = null;
+          if (Array.isArray(data.tasks)) {
+            const deduped = new Map<string, WsTaskItem>();
+            for (const t of data.tasks) {
+              if (
+                t &&
+                typeof t === "object" &&
+                typeof (t as any).id === "string" &&
+                typeof (t as any).status === "string"
+              ) {
+                deduped.set((t as any).id, t as WsTaskItem);
+              }
+            }
+            validTasks = Array.from(deduped.values());
+          }
           if (epoch !== currentEpoch) {
             currentEpoch = epoch;
             currentRev = rev;
@@ -1135,8 +1148,8 @@ async function connectWebSocket(force = false, overrideToken?: string) {
             }
           } else if (rev >= currentRev) {
             currentRev = rev;
-            if (Array.isArray(data.tasks)) {
-              latestTasks = data.tasks;
+            if (validTasks) {
+              latestTasks = validTasks;
               tasksUpdated = true;
             }
           }
@@ -1158,6 +1171,10 @@ async function connectWebSocket(force = false, overrideToken?: string) {
           }
           if (data.lifecycle_state) {
             latestLifecycleState = data.lifecycle_state;
+          }
+          if (typeof data.delete_preference === "string" && data.delete_preference) {
+            currentDeletePreference = data.delete_preference;
+            chrome.storage.local.set({ deletePreference: data.delete_preference });
           }
           notifyPopupPorts();
           break;
@@ -1567,7 +1584,21 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "popup") {
     popupPorts.add(port);
     checkNmhHealth();
-    if (nmhBridgeActive) startNmhPolling();
+    if (nmhBridgeActive) {
+      startNmhPolling(true);
+    } else if (socket && socket.readyState === WebSocket.OPEN && socketAuthenticated) {
+      try {
+        socket.send(JSON.stringify({ type: "subscribe" }));
+      } catch {}
+    } else {
+      // Service worker may have just woken from suspension; probe & reconnect immediately.
+      checkIfEdmRunning().then((st) => {
+        if (st.running) {
+          if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
+          connectWebSocket(false, st.token);
+        }
+      });
+    }
 
     // Instantly receive last snapshot and connection status on connect
     port.postMessage({
@@ -3001,3 +3032,30 @@ async function initOnStartup() {
   }
 }
 initOnStartup();
+
+// MV3 keepalive: wake suspended service worker / background script to verify WS sync.
+if (typeof chrome !== "undefined" && chrome.alarms) {
+  chrome.alarms.create("edm-ws-keepalive", { periodInMinutes: 0.5 });
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== "edm-ws-keepalive") return;
+    if (socket && socket.readyState === WebSocket.OPEN && socketAuthenticated) {
+      try {
+        socket.send(JSON.stringify({ type: "ping" }));
+      } catch {}
+      return;
+    }
+    if (nmhBridgeActive) {
+      syncTasksViaNmh();
+      return;
+    }
+    chrome.storage.local.get("edm_auto_reconnect").then((pref) => {
+      if (pref && pref.edm_auto_reconnect === false) return;
+      checkIfEdmRunning().then((st) => {
+        if (st.running) {
+          if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
+          connectWebSocket(false, st.token);
+        }
+      });
+    });
+  });
+}

@@ -27,7 +27,7 @@ url.workspace = true
 urlencoding = "2.1"
 aes = "0.9.3"
 cbc = "0.2.1"
-librqbit = { version = "9.0.1" }
+librqbit = { version = "9.1.0" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [

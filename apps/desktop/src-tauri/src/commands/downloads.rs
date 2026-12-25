@@ -124,6 +124,8 @@ pub async fn resume_download(
                 .store
                 .update_download_state(uuid, DownloadState::Queued, None);
 
+            state.ws_manager.sync_from_store().await;
+            state.ws_manager.broadcast_snapshot().await;
             crate::services::download_manager::try_start_next_queued(&state);
 
             if let Ok(guard) = state.app_handle.lock() {
@@ -159,6 +161,11 @@ pub fn cancel_download(
             Some("Cancelled by user"),
         );
     }
+    let ws_mgr = state.ws_manager.clone();
+    state.rt_handle.spawn(async move {
+        ws_mgr.sync_from_store().await;
+        ws_mgr.broadcast_snapshot().await;
+    });
     crate::services::download_manager::try_start_next_queued(&state);
 
     if let Ok(guard) = state.app_handle.lock() {
@@ -222,6 +229,11 @@ pub fn pause_download(state: State<'_, AppState>, id: String) -> Result<serde_js
             .store
             .update_download_state(uuid, DownloadState::Paused, None);
     }
+    let ws_mgr = state.ws_manager.clone();
+    state.rt_handle.spawn(async move {
+        ws_mgr.sync_from_store().await;
+        ws_mgr.broadcast_snapshot().await;
+    });
     crate::services::download_manager::try_start_next_queued(&state);
 
     if let Ok(guard) = state.app_handle.lock() {

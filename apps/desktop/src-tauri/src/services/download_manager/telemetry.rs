@@ -57,11 +57,85 @@ pub(super) fn spawn_ws_register(
     });
 }
 
+/// Bounded 60-sample ring buffer held only while a download is active (freed on completion).
+pub(super) struct ActiveTelemetryRecorder {
+    started_at: Instant,
+    base_elapsed: u64,
+    last_sample: Instant,
+    last_flush: Instant,
+    speed_history: Vec<u64>,
+    upload_history: Vec<u64>,
+    peak_speed_bps: u64,
+    uploaded_bytes: u64,
+}
+
+impl ActiveTelemetryRecorder {
+    pub(super) fn from_store(store: &Store, id: Uuid) -> Self {
+        let now = Instant::now();
+        let prev = store
+            .get_download_telemetry_snapshot(id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        Self {
+            started_at: now,
+            base_elapsed: prev.elapsed_seconds,
+            last_sample: now,
+            last_flush: now,
+            speed_history: prev.speed_history,
+            upload_history: prev.upload_history,
+            peak_speed_bps: prev.peak_speed_bps,
+            uploaded_bytes: prev.uploaded_bytes,
+        }
+    }
+
+    pub(super) fn record(&mut self, speed_bps: u64, upload_bps: u64, uploaded_bytes: u64) -> bool {
+        self.peak_speed_bps = self.peak_speed_bps.max(speed_bps);
+        self.uploaded_bytes = self.uploaded_bytes.max(uploaded_bytes);
+        if self.last_sample.elapsed() >= Duration::from_secs(1) {
+            self.last_sample = Instant::now();
+            self.speed_history.push(speed_bps);
+            if self.speed_history.len() > 60 {
+                let overflow = self.speed_history.len() - 60;
+                self.speed_history.drain(..overflow);
+            }
+            self.upload_history.push(upload_bps);
+            if self.upload_history.len() > 60 {
+                let overflow = self.upload_history.len() - 60;
+                self.upload_history.drain(..overflow);
+            }
+        }
+        if self.last_flush.elapsed() >= Duration::from_secs(5) {
+            self.last_flush = Instant::now();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn snapshot(&self) -> edm_store::PersistedDownloadTelemetry {
+        let elapsed = self
+            .base_elapsed
+            .saturating_add(self.started_at.elapsed().as_secs());
+        let mut speed_history = self.speed_history.clone();
+        if speed_history.is_empty() && self.peak_speed_bps > 0 {
+            speed_history.push(self.peak_speed_bps);
+        }
+        edm_store::PersistedDownloadTelemetry {
+            elapsed_seconds: elapsed,
+            peak_speed_bps: self.peak_speed_bps,
+            speed_history,
+            upload_history: self.upload_history.clone(),
+            uploaded_bytes: self.uploaded_bytes,
+        }
+    }
+}
+
 /// Build the throttled telemetry callback for DB progress persistence and WS broadcasts.
 pub(super) fn build_telemetry_callback(
     id: Uuid,
     ws_id: String,
     telem_target: Arc<Mutex<Option<AdaptiveTelemetry>>>,
+    recorder: Arc<Mutex<ActiveTelemetryRecorder>>,
     store: Store,
     ws_mgr: Arc<WsManager>,
 ) -> Arc<dyn Fn(AdaptiveTelemetry) + Send + Sync> {
@@ -72,6 +146,20 @@ pub(super) fn build_telemetry_callback(
     Arc::new(move |telem: AdaptiveTelemetry| {
         if let Ok(mut lock) = telem_target.lock() {
             *lock = Some(telem.clone());
+        }
+
+        let speed_bytes = (telem.rolling_throughput_bps / 8).max(telem.instant_throughput_bps / 8);
+        let upload_bytes_per_sec = telem.upload_throughput_bps / 8;
+        let maybe_snap = {
+            let mut rec = crate::lock_unpoisoned(&recorder);
+            if rec.record(speed_bytes, upload_bytes_per_sec, telem.uploaded_bytes) {
+                Some(rec.snapshot())
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = maybe_snap {
+            let _ = store.set_download_telemetry_snapshot(id, &snap);
         }
 
         // Low-overhead throttled database persistence (at most once per 1.5s, only when bytes advance)
@@ -109,8 +197,6 @@ pub(super) fn build_telemetry_callback(
         if should_update_ws {
             let ws_mgr_c = ws_mgr.clone();
             let id_c = ws_id.clone();
-            let speed_bytes =
-                (telem.rolling_throughput_bps / 8).max(telem.instant_throughput_bps / 8);
             // Only report "completed" over WS once backend reports verified Completed phase.
             let status_str = if telem.phase.as_deref() == Some("Completed") {
                 "completed"
@@ -218,6 +304,7 @@ pub(super) async fn handle_download_completion(
     final_state: DownloadState,
     error_msg: Option<String>,
     verified_size: Option<u64>,
+    final_telemetry: edm_store::PersistedDownloadTelemetry,
     store: &Store,
     ws_mgr: &Arc<WsManager>,
     power_ctrl: &Arc<PowerCountdownController>,
@@ -237,6 +324,11 @@ pub(super) async fn handle_download_completion(
         return;
     }
 
+    let mut final_telemetry = final_telemetry;
+    if final_state == DownloadState::Completed && final_telemetry.elapsed_seconds == 0 {
+        final_telemetry.elapsed_seconds = 1;
+    }
+    let _ = store.set_download_telemetry_snapshot(id, &final_telemetry);
     let _ = store.update_download_state(id, final_state, error_msg.as_deref());
     if let Some(vs) = verified_size {
         let _ = store.update_download_size_and_progress(id, vs, Some(vs));
@@ -253,7 +345,15 @@ pub(super) async fn handle_download_completion(
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(filename);
-        let _ = edm_core::security::apply_mark_of_the_web(&full_path, Some(url));
+        crate::os::security_scan::spawn_post_download_scan(
+            id,
+            ws_id.to_string(),
+            full_path.clone(),
+            url.to_string(),
+            store.clone(),
+            ws_mgr.clone(),
+        );
+        crate::os::archive::spawn_post_download_extract(full_path.clone(), store.clone());
         let _ = store.purge_encrypted_cookies(id);
         let notify_completed = store
             .get_setting("app_settings")

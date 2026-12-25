@@ -2,6 +2,27 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.3] - 2026-12-25
+
+### Added
+- **Optional Post-Download Security Scan (`security_scan.rs`)**: Added a zero-idle-overhead post-download security scan dropdown (`Mark of the Web only` default, `Auto-detect` respecting 3rd-party AVs via Windows Security Center, `Windows Defender` via `MpCmdRun.exe -Scan -ScanType 3`, or `Off`). Runs strictly on completion, fails closed to `Not scanned` (never `Safe`/`Clean`), and surfaces scan status badges across the app, WebSocket, and Firefox NMH bridge.
+- **Opt-In Archive Auto-Extraction (`os/archive.rs`)**: Added **Auto-extract downloaded archives** (off by default) and optional **Move archive to Recycle Bin after successful extraction** under **Settings → Downloads**, using system `tar.exe` with pre-flight Zip-Slip / path-traversal checks (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz2`, `.7z`).
+- **FTPS & SFTP Transfer Wiring**: Wired the existing injection-safe `sftp_ftps` client (`curl.exe --ssl-reqd` / `sftp.exe` with `CREATE_NO_WINDOW`) into `PackExecutor::execute_ftp()` and allowed `sftp://` in `validate_url_security()`.
+- **BitTorrent DHT & PEX / LSD Controls**: Added `Enable DHT` and `Enable PEX / LSD` toggles directly in `TorrentPowerOptions`.
+- **Persistent Download Status Telemetry**: Persisted real `completed_at` timestamps and bounded 60-sample speed/upload history snapshots (`elapsed_seconds`, `peak_speed_bps`, `speed_history`, `upload_history`, `uploaded_bytes`) in SQLite so the speed graph and elapsed timer survive app restarts and background completions.
+- **Automatic Missing-File Reconciliation**: Added a startup/wake and periodic 5s check that removes completed entries only when the OS explicitly reports `ErrorKind::NotFound` inside an accessible folder—skipping disconnected drives, active/paused tasks, `scanning`, and `quarantined` entries.
+- **Isolated `features/download-status/` Module**: Extracted `DownloadStatusModal.tsx`, `SpeedChart.tsx`, and `telemetryStore.ts` out of `App.tsx` and legacy `components/` so unrelated updates cannot regress the Download Status view.
+
+### Changed
+- **Feature Pack Upgrades**: Upgraded `librqbit` from `9.0.1` to `9.1.0` and aligned reported pack version strings for FFmpeg (`9.1.0`), yt-dlp (`2026.11.23`), and eD2k error messaging (`v0.2.3`).
+- **Bulk Telemetry Lookup**: Added `Store::list_all_downloads_meta()` to eliminate N+1 SQLite queries in `ListDownloads` and loaded the frontend telemetry cache once per sync instead of per row.
+
+### Fixed
+- **Cross-Browser Extension Sync (Firefox & Brave)**: Added `chrome.alarms` keepalive permission & wake listener so suspended MV3 workers reconnect automatically, triggered fresh `subscribe` snapshot requests on popup open, sent recovery snapshots on broadcast lag (`RecvError::Lagged`), called `bump_rev()` in `WsManager::sync_from_store()`, synced `ws_manager` on pause/resume/cancel/retry across Tauri and bridge handlers, and forwarded `delete_preference` and `scan_status` to the popup.
+- **Download Numbering Consistency**: Unified `isDone` logic between `updateAllCounters()` and `renderTasksTab()` and deduplicated task lists by `id` in both `background.ts` and `popup.ts`.
+- **Download Status Graph & Timer Bugs**: Replaced fabricated `completed_at: Some(Utc::now())` timestamps in `extension_bridge.rs` and `core/bridge/src/handlers.rs` with real stored timestamps, fixed `SpeedChart` peak inflation from synthetic padding, zeroed stale upload speed when not downloading, fixed fallback worker `#2` off-by-one indexing, and clamped sub-second completed elapsed time to `>= 1s`.
+- **CI, Docs & Dependency Hygiene**: Fixed `README.md` CI badge (`engine-ci.yml` → `application.yml`), updated `tests/v0_15_verification_suite.test.mjs` paths for `features/download-status/`, and resolved `apps/desktop` `npm audit` advisories (`0 vulnerabilities`).
+
 ## [v0.2.2] - 2026-12-23
 
 ### Added

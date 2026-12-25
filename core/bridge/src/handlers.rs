@@ -288,6 +288,7 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                 Err(reply) => return reply,
             };
             let records = s.list_all_downloads().unwrap_or_default();
+            let meta_map = s.list_all_downloads_meta().unwrap_or_default();
 
             let filter_lower = filter.unwrap_or_else(|| "all".into()).to_lowercase();
             let mut overviews = Vec::new();
@@ -327,6 +328,10 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                     } else {
                         r.size_done
                     };
+                    let (completed_at, snap) = meta_map
+                        .get(&r.id)
+                        .cloned()
+                        .unwrap_or((None, None));
                     overviews.push(DownloadOverview {
                         id: r.id,
                         url: r.url,
@@ -340,9 +345,19 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                         speed_bytes_per_sec: speed,
                         connections: r.connections,
                         created_at: r.created_at,
-                        completed_at: if is_completed { Some(Utc::now()) } else { None },
+                        completed_at,
                         error_msg: r.error_msg,
                         eta_seconds: None,
+                        elapsed_seconds: snap.as_ref().map(|t| t.elapsed_seconds),
+                        peak_speed_bps: snap.as_ref().map(|t| t.peak_speed_bps),
+                        speed_history: snap.as_ref().and_then(|t| {
+                            (!t.speed_history.is_empty()).then(|| t.speed_history.clone())
+                        }),
+                        upload_history: snap.as_ref().and_then(|t| {
+                            (!t.upload_history.is_empty()).then(|| t.upload_history.clone())
+                        }),
+                        uploaded_bytes: snap.as_ref().map(|t| t.uploaded_bytes),
+                        scan_status: s.get_scan_status(r.id).ok().flatten(),
                     });
                 }
             }
@@ -369,6 +384,7 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                 } else {
                     r.size_done
                 };
+                let snap = s.get_download_telemetry_snapshot(r.id).ok().flatten();
                 AppReply::DownloadDetail {
                     download: DownloadOverview {
                         id: r.id,
@@ -383,9 +399,19 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
                         speed_bytes_per_sec: 0,
                         connections: r.connections,
                         created_at: r.created_at,
-                        completed_at: if is_comp { Some(Utc::now()) } else { None },
+                        completed_at: s.get_completed_at(r.id).ok().flatten(),
                         error_msg: r.error_msg,
                         eta_seconds: None,
+                        elapsed_seconds: snap.as_ref().map(|t| t.elapsed_seconds),
+                        peak_speed_bps: snap.as_ref().map(|t| t.peak_speed_bps),
+                        speed_history: snap.as_ref().and_then(|t| {
+                            (!t.speed_history.is_empty()).then(|| t.speed_history.clone())
+                        }),
+                        upload_history: snap.as_ref().and_then(|t| {
+                            (!t.upload_history.is_empty()).then(|| t.upload_history.clone())
+                        }),
+                        uploaded_bytes: snap.as_ref().map(|t| t.uploaded_bytes),
+                        scan_status: s.get_scan_status(r.id).ok().flatten(),
                     },
                 }
             } else {

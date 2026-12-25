@@ -111,6 +111,28 @@ export const TorrentPowerOptions: React.FC<TorrentPowerOptionsProps> = ({
             <span>Auto-update trackers</span>
           </label>
 
+          <div className="flex flex-wrap items-center gap-4 pt-0.5">
+            <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={value.enable_dht}
+                onChange={(e) => update({ enable_dht: e.target.checked })}
+                className="accent-[var(--accent)] cursor-pointer"
+              />
+              <span>Enable DHT</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={value.enable_pex}
+                onChange={(e) => update({ enable_pex: e.target.checked })}
+                className="accent-[var(--accent)] cursor-pointer"
+              />
+              <span>Enable PEX / LSD</span>
+            </label>
+          </div>
+
           <div className="grid grid-cols-2 gap-2.5 pt-1">
             <div>
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">

@@ -31,8 +31,16 @@ const SetupWizard = React.lazy(() => import("./components/SetupWizard"));
 import { RefreshLinkModal } from "./components/RefreshLinkModal";
 import { PowerCountdownModal } from "./components/PowerCountdownModal";
 import { AddDownloadModal } from "./components/AddDownloadModal";
+import {
+  loadTelemetryCacheMap,
+  savePersistedTelemetryEntry,
+  resolveDownloadTelemetry,
+  generateSpeedSvgPath,
+} from "./features/download-status";
+export { generateSpeedSvgPath };
+
 const DetailsInspectorDrawer = React.lazy(() =>
-  import("./components/DetailsInspectorDrawer").then((m) => ({ default: m.DetailsInspectorDrawer }))
+  import("./features/download-status").then((m) => ({ default: m.DownloadStatusModal }))
 );
 import { AppToolbar } from "./components/AppToolbar";
 import { StatusFooter } from "./components/StatusFooter";
@@ -132,111 +140,6 @@ export interface DownloadItem {
 }
 
 export type DownloadTask = DownloadItem;
-
-interface PersistedTelemetrySnapshot {
-  speedHistory: number[];
-  uploadHistory: number[];
-  peakSpeedBps: number;
-  elapsedSeconds: number;
-  uploadedBytes: number;
-  updatedAt: number;
-}
-
-const TELEMETRY_CACHE_KEY = "edm_telemetry_snapshots_v1";
-
-function loadTelemetryCacheMap(): Record<string, PersistedTelemetrySnapshot> {
-  try {
-    const raw = localStorage.getItem(TELEMETRY_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function getPersistedTelemetryEntry(id: string): PersistedTelemetrySnapshot | undefined {
-  return loadTelemetryCacheMap()[id];
-}
-
-function savePersistedTelemetryEntry(
-  id: string,
-  entry: Omit<PersistedTelemetrySnapshot, "updatedAt">
-) {
-  try {
-    const map = loadTelemetryCacheMap();
-    map[id] = { ...entry, updatedAt: Date.now() };
-    const keys = Object.keys(map);
-    if (keys.length > 100) {
-      keys
-        .sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0))
-        .slice(0, keys.length - 100)
-        .forEach((k) => delete map[k]);
-    }
-    localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0) => {
-  const VIEW_WIDTH = 100;
-  const VIEW_HEIGHT = 44;
-  const TOP_PAD = 4;
-  const BOTTOM_PAD = 38;
-  const USABLE_H = BOTTOM_PAD - TOP_PAD;
-
-  if (!history || history.length === 0) {
-    return {
-      linePath: `M 0,${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD}`,
-      areaPath: `M 0,${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
-    };
-  }
-
-  // Ensure sufficient rolling resolution (between 24 and 60 points) for fluid NetPulse spline
-  let data = [...history];
-  const targetMin = 24;
-  if (data.length < targetMin) {
-    const firstVal = data[0] || 0;
-    data = [...Array(targetMin - data.length).fill(firstVal), ...data];
-  } else if (data.length > 60) {
-    data = data.slice(-60);
-  }
-
-  const maxVal = Math.max(peakBps, ...data, 1024);
-  const n = data.length;
-
-  const points = data.map((val, idx) => {
-    const x = (idx / (n - 1)) * VIEW_WIDTH;
-    const ratio = Math.max(0, Math.min(1, val / maxVal));
-    const y = BOTTOM_PAD - ratio * USABLE_H;
-    return { x, y };
-  });
-
-  if (points.length === 1) {
-    return {
-      linePath: `M 0,${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${points[0].y.toFixed(2)}`,
-      areaPath: `M 0,${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
-    };
-  }
-
-  // Centripetal Catmull-Rom spline with bounded control points to guarantee smooth, organic curves (NetPulse style)
-  let linePath = `M ${points[0].x.toFixed(2)},${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < n - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(n - 1, i + 2)];
-
-    const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = Math.max(TOP_PAD - 1, Math.min(BOTTOM_PAD + 1, p1.y + (p2.y - p0.y) / 6));
-    const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = Math.max(TOP_PAD - 1, Math.min(BOTTOM_PAD + 1, p2.y - (p3.y - p1.y) / 6));
-
-    linePath += ` C ${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${p2.x.toFixed(2)},${p2.y.toFixed(2)}`;
-  }
-
-  const areaPath = `${linePath} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`;
-  return { linePath, areaPath };
-};
 
 export default function App() {
   const [activeView, setActiveView] = useState<"downloads" | "settings">(
@@ -690,6 +593,7 @@ export default function App() {
 
       setDownloads((prev) => {
         const existingMap = new Map(prev.map((item) => [item.id, item]));
+        const cacheMap = loadTelemetryCacheMap();
 
         const updated: DownloadItem[] = backendItems.map((b) => {
           const existing = existingMap.get(b.id);
@@ -722,34 +626,22 @@ export default function App() {
           const itemState = isCompleted ? ("completed" as const) : effectiveState;
           const finalTotal = isCompleted && total === 0 && done > 0 ? done : total;
           const finalDone = isCompleted && finalTotal > 0 ? finalTotal : done;
-          const cached = getPersistedTelemetryEntry(b.id);
+          const cached = cacheMap[b.id];
           const isDownloading = itemState === "downloading";
           const currentBps = isDownloading ? speedVal : 0;
-          const existingHist = existing?.speedHistory;
-          const cachedHist = cached?.speedHistory;
-          const baseSpeedHist =
-            existingHist && existingHist.some((v) => v > 0)
-              ? existingHist
-              : cachedHist && cachedHist.some((v) => v > 0)
-              ? cachedHist
-              : existingHist ?? cachedHist;
-          const history = isDownloading
-            ? baseSpeedHist
-              ? [...baseSpeedHist.slice(-59), currentBps]
-              : [currentBps]
-            : baseSpeedHist && baseSpeedHist.length > 0
-              ? baseSpeedHist
-              : [0];
-          const baseUploadHist = existing?.uploadHistory ?? cached?.uploadHistory ?? [];
-          const basePeak = Math.max(existing?.peakSpeedBps ?? 0, cached?.peakSpeedBps ?? 0, speedVal);
-          const createdMs = b.created_at ? new Date(b.created_at).getTime() : 0;
-          const completedMs = b.completed_at ? new Date(b.completed_at).getTime() : 0;
-          const dbElapsed =
-            isCompleted && createdMs > 0 && completedMs >= createdMs
-              ? Math.round((completedMs - createdMs) / 1000)
-              : 0;
-          const baseElapsed = Math.max(existing?.elapsedSeconds ?? 0, cached?.elapsedSeconds ?? 0, dbElapsed);
-          const baseUploaded = (b as any).uploaded_bytes || existing?.uploadedBytes || cached?.uploadedBytes || 0;
+          const resolvedTelem = resolveDownloadTelemetry({
+            isDownloading,
+            isCompleted,
+            currentSpeedBps: currentBps,
+            existing,
+            cached,
+            backend: b,
+          });
+          const history = resolvedTelem.speedHistory;
+          const baseUploadHist = resolvedTelem.uploadHistory;
+          const basePeak = resolvedTelem.peakSpeedBps;
+          const baseElapsed = resolvedTelem.elapsedSeconds;
+          const baseUploaded = resolvedTelem.uploadedBytes;
 
           if (isDownloading || (existing && existing.state !== "completed" && isCompleted)) {
             if (history.some((v) => v > 0) || basePeak > 0 || baseElapsed > 0) {

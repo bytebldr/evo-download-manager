@@ -53,7 +53,12 @@ pub fn validate_url_security(raw_url: &str) -> Result<url::Url, String> {
         .map_err(|e| format!("Security violation: Invalid URL format: {}", e))?;
 
     let scheme = parsed.scheme();
-    if scheme != "http" && scheme != "https" && scheme != "ftp" && scheme != "ftps" {
+    if scheme != "http"
+        && scheme != "https"
+        && scheme != "ftp"
+        && scheme != "ftps"
+        && scheme != "sftp"
+    {
         return Err(format!(
             "Security violation: Protocol '{}' is not supported",
             scheme
