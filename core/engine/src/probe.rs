@@ -231,11 +231,24 @@ impl Probe {
                 .get(&final_url)
                 .header(ACCEPT_ENCODING, "identity")
                 .header(RANGE, "bytes=0-0");
-            if let Some(c) = cookies {
-                range_test = range_test.header(reqwest::header::COOKIE, c);
-            }
-            if let Some(r) = referer {
-                range_test = range_test.header(reqwest::header::REFERER, r);
+            // Only send sensitive headers when redirect stayed on the initial origin.
+            let same_origin = match (url::Url::parse(url), url::Url::parse(&final_url)) {
+                (Ok(a), Ok(b)) => {
+                    a.scheme().eq_ignore_ascii_case(b.scheme())
+                        && a.host_str()
+                            .map(|h| h.to_ascii_lowercase())
+                            == b.host_str().map(|h| h.to_ascii_lowercase())
+                        && a.port_or_known_default() == b.port_or_known_default()
+                }
+                _ => false,
+            };
+            if same_origin {
+                if let Some(c) = cookies {
+                    range_test = range_test.header(reqwest::header::COOKIE, c);
+                }
+                if let Some(r) = referer {
+                    range_test = range_test.header(reqwest::header::REFERER, r);
+                }
             }
             if let Some(u) = user_agent {
                 range_test = range_test.header(reqwest::header::USER_AGENT, u);

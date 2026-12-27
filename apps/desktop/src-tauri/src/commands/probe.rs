@@ -124,10 +124,11 @@ pub async fn probe_url(url: String) -> Result<serde_json::Value, String> {
 
     // 4. Standard HTTP / M3U8 / GitHub / HuggingFace Probe
     let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
         .redirect(crate::os::safe_redirect_policy())
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0")
         .build()
-        .unwrap_or_default();
+        .map_err(|e| format!("Failed to build probe HTTP client: {}", e))?;
     let res = Probe::probe_url(&client, &url)
         .await
         .map_err(|e| e.to_string())?;
@@ -142,7 +143,7 @@ pub async fn refresh_download_link(
 ) -> Result<(), String> {
     let id = Uuid::parse_str(&task_id).map_err(|e| e.to_string())?;
     let task = features::validate_and_refresh_link(&state.store, id, &new_url, None).await?;
-    let _ = execute_download(
+    execute_download(
         &state,
         task.id,
         task.url,
@@ -153,7 +154,7 @@ pub async fn refresh_download_link(
         None,
         task.referer,
         task.user_agent,
-    );
+    )?;
     Ok(())
 }
 

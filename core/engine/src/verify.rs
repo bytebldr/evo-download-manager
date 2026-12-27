@@ -171,9 +171,22 @@ pub fn compare_files(
     let mut current_offset = 0u64;
     let mut active_diff_start: Option<u64> = None;
 
+    fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+        let mut total = 0usize;
+        while total < buf.len() {
+            match reader.read(&mut buf[total..]) {
+                Ok(0) => break,
+                Ok(n) => total += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(total)
+    }
+
     loop {
-        let n_a = file_a.read(&mut buf_a)?;
-        let n_b = file_b.read(&mut buf_b)?;
+        let n_a = read_full(&mut file_a, &mut buf_a)?;
+        let n_b = read_full(&mut file_b, &mut buf_b)?;
 
         if n_a > 0 {
             hasher_a.update(&buf_a[..n_a]);

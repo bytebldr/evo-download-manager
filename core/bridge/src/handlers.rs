@@ -91,52 +91,71 @@ async fn forward_to_edm_desktop(msg: &ExtensionMessage) -> Option<AppReply> {
 }
 
 pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) -> AppReply {
-    // FAKE-05: If live EDM desktop application is running, delegate execution directly to its engine
-    match &msg {
-        ExtensionMessage::GetStatus
-        | ExtensionMessage::ListDownloads { .. }
-        | ExtensionMessage::GetDownload { .. }
-        | ExtensionMessage::PauseDownload { .. }
-        | ExtensionMessage::ResumeDownload { .. }
-        | ExtensionMessage::CancelDownload { .. }
-        | ExtensionMessage::RetryDownload { .. } => {
-            if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
-                return forwarded;
-            }
-        }
-        ExtensionMessage::AddDownload { .. } => {
-            if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
-                return forwarded;
-            }
-            // Wake desktop and retry forwarding so the "Add Download" prompt isn't bypassed on cold boot
-            let _ = nmh::wake_desktop(false);
-            for _ in 0..6 {
-                tokio::time::sleep(Duration::from_millis(400)).await;
+    handle_message_with_options(msg, store, false).await
+}
+
+pub async fn handle_message_with_options(
+    msg: ExtensionMessage,
+    store: &Arc<Mutex<Store>>,
+    skip_forward: bool,
+) -> AppReply {
+    // Skip forwarding when handling a request on the bridge's own HTTP listener to prevent self-recursion.
+    if !skip_forward {
+        match &msg {
+            ExtensionMessage::GetStatus
+            | ExtensionMessage::ListDownloads { .. }
+            | ExtensionMessage::GetDownload { .. }
+            | ExtensionMessage::PauseDownload { .. }
+            | ExtensionMessage::ResumeDownload { .. }
+            | ExtensionMessage::CancelDownload { .. }
+            | ExtensionMessage::RetryDownload { .. } => {
                 if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
                     return forwarded;
                 }
             }
-            let ask_before_download = lock_store(store)
-                .ok()
-                .and_then(|s| s.get_setting("app_settings").ok().flatten())
-                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                .and_then(|v| {
-                    v.get("downloads")
-                        .and_then(|d| d.get("askBeforeDownload"))
-                        .and_then(|b| b.as_bool())
-                })
-                .unwrap_or(true);
-            if ask_before_download {
-                return AppReply::Error {
-                    message: "EDM desktop is still starting up; please retry download".into(),
-                };
+            ExtensionMessage::AddDownload { .. } => {
+                if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
+                    return forwarded;
+                }
+                // Wake desktop off the async worker thread so the "Add Download" prompt isn't bypassed.
+                let _ = tokio::task::spawn_blocking(|| nmh::wake_desktop(false)).await;
+                for _ in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    if let Some(forwarded) = forward_to_edm_desktop(&msg).await {
+                        return forwarded;
+                    }
+                }
+                let ask_before_download = lock_store(store)
+                    .ok()
+                    .and_then(|s| s.get_setting("app_settings").ok().flatten())
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .and_then(|v| {
+                        v.get("downloads")
+                            .and_then(|d| d.get("askBeforeDownload"))
+                            .and_then(|b| b.as_bool())
+                    })
+                    .unwrap_or(true);
+                if ask_before_download {
+                    return AppReply::Error {
+                        message: "EDM desktop is still starting up; please retry download".into(),
+                    };
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
 
     match msg {
-        ExtensionMessage::Wake { show_window } => nmh::wake_desktop(show_window),
+        ExtensionMessage::Wake { show_window } => {
+            tokio::task::spawn_blocking(move || nmh::wake_desktop(show_window))
+                .await
+                .unwrap_or_else(|e| AppReply::WakeResult {
+                    ok: false,
+                    status: "error".into(),
+                    token: None,
+                    error: Some(format!("Wake task panicked: {}", e)),
+                })
+        }
 
         ExtensionMessage::GetDiagnostics { extension_id } => {
             tracing::info!(
@@ -171,7 +190,16 @@ pub async fn handle_message(msg: ExtensionMessage, store: &Arc<Mutex<Store>>) ->
 
         ExtensionMessage::Ping => AppReply::Pong,
 
-        ExtensionMessage::Hello { .. } => {
+        ExtensionMessage::Hello { protocol, .. } => {
+            if protocol != edm_ipc::PROTOCOL_VERSION {
+                return AppReply::Error {
+                    message: format!(
+                        "Protocol version mismatch: got {}, expected {}",
+                        protocol,
+                        edm_ipc::PROTOCOL_VERSION
+                    ),
+                };
+            }
             let default_exts = || {
                 vec![
                     "zip", "iso", "exe", "msi", "7z", "tar", "gz", "mp4", "mkv", "pdf",

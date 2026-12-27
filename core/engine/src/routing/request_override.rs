@@ -32,8 +32,13 @@ impl RequestOverride {
                     ));
                 }
             }
-            if parsed.host_str().is_none() {
-                return Err("Override URL must include a host".into());
+            let host = parsed
+                .host_str()
+                .ok_or_else(|| "Override URL must include a host".to_string())?;
+            if crate::security::is_private_or_loopback_host(host) {
+                return Err(format!(
+                    "Override URL must not target private, loopback, or metadata host '{host}'"
+                ));
             }
         }
 

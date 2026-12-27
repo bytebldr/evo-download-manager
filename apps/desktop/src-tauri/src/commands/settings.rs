@@ -72,6 +72,11 @@ pub async fn save_settings(
     if let Some(limit) = settings
         .get("downloads")
         .and_then(|d| d.get("globalSpeedLimitBytesPerSecond"))
+        .or_else(|| {
+            settings
+                .get("network")
+                .and_then(|n| n.get("globalSpeedLimitBytesPerSecond"))
+        })
         .and_then(|v| v.as_u64())
     {
         state.global_limiter.set_limit(limit);

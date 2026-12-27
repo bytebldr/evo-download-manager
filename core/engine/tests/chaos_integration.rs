@@ -149,7 +149,7 @@ async fn test_adaptive_download_full_integrity() {
 
     let dir = tempdir().expect("tempdir");
     let store = Store::open_in_memory().expect("store");
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let config = AdaptiveConfig {
         initial_connections: 2,
@@ -203,7 +203,7 @@ async fn test_single_stream_fallback_norange() {
 
     let dir = tempdir().expect("tempdir");
     let store = Store::open_in_memory().expect("store");
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let task = AdaptiveDownloadTask {
         id: Uuid::new_v4(),
@@ -270,7 +270,7 @@ fn test_adaptive_controller_decisions() {
         other => panic!("Expected ScaleUp 1->2, got {:?}", other),
     }
 
-    // Warmup tick for lane 2, then Window 2 at N=2 (2 MB in 1 sec = 16 Mbps) -> linear step 2 -> 3
+    // Warmup tick for lane 2, then Window 2 at N=2 (2 MB in 1 sec = 16 Mbps) -> slow-start step 2 -> 4
     now += Duration::from_secs(1);
     let _ = controller.evaluate_sample_at(now, 1_500_000, Duration::from_secs(1), 0, false, None);
     now += Duration::from_secs(1);
@@ -279,9 +279,9 @@ fn test_adaptive_controller_decisions() {
     match dec2 {
         AdaptiveDecision::ScaleUp { from, to, .. } => {
             assert_eq!(from, 2);
-            assert_eq!(to, 3);
+            assert_eq!(to, 4);
         }
-        other => panic!("Expected ScaleUp 2->3, got {:?}", other),
+        other => panic!("Expected ScaleUp 2->4, got {:?}", other),
     }
 
     // HTTP 429 rate limit
@@ -311,7 +311,7 @@ async fn test_cancellation_and_persistence() {
 
     let dir = tempdir().expect("tempdir");
     let store = Store::open_in_memory().expect("store");
-    let engine = AdaptiveEngine::new(store.clone());
+    let engine = AdaptiveEngine::new(store.clone()).with_allow_loopback(true);
 
     let cancelled = Arc::new(AtomicBool::new(true));
     let id = Uuid::new_v4();
@@ -352,7 +352,7 @@ async fn test_bandwidth_limiter() {
 
     let dir = tempdir().expect("tempdir");
     let store = Store::open_in_memory().expect("store");
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     // Limit to 500 KB/s
     let limiter = TokenBucketLimiter::new(500 * 1024);

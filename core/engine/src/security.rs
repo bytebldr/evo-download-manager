@@ -93,8 +93,8 @@ pub fn encrypt_dpapi(data: &[u8]) -> Result<Vec<u8>, String> {
 
     #[cfg(not(windows))]
     {
-        // Transparent fallback for non-Windows development/testing
-        Ok(data.to_vec())
+        let _ = data;
+        Err("DPAPI secret encryption is only supported on Windows".into())
     }
 }
 
@@ -137,7 +137,8 @@ pub fn decrypt_dpapi(cipher: &[u8]) -> Result<Vec<u8>, String> {
 
     #[cfg(not(windows))]
     {
-        Ok(cipher.to_vec())
+        let _ = cipher;
+        Err("DPAPI secret decryption is only supported on Windows".into())
     }
 }
 
@@ -191,17 +192,22 @@ pub fn check_disk_space(target_dir: &Path, needed_bytes: u64) -> Result<(), Stri
             &mut total_free,
         );
 
-        if ret != 0 {
-            // Reserve a safe buffer of 50 MB
-            let buffer_bytes = 50 * 1024 * 1024;
-            if free_available < needed_bytes.saturating_add(buffer_bytes) {
-                let free_mb = free_available / (1024 * 1024);
-                let needed_mb = needed_bytes / (1024 * 1024);
-                return Err(format!(
-                    "Insufficient disk space: {} MB available, but {} MB required",
-                    free_mb, needed_mb
-                ));
-            }
+        if ret == 0 {
+            return Err(format!(
+                "Failed to query free disk space for {:?}: {}",
+                canonical_or_target,
+                std::io::Error::last_os_error()
+            ));
+        }
+        // Reserve a safe buffer of 50 MB
+        let buffer_bytes = 50 * 1024 * 1024;
+        if free_available < needed_bytes.saturating_add(buffer_bytes) {
+            let free_mb = free_available / (1024 * 1024);
+            let needed_mb = needed_bytes / (1024 * 1024);
+            return Err(format!(
+                "Insufficient disk space: {} MB available, but {} MB required",
+                free_mb, needed_mb
+            ));
         }
         Ok(())
     }
@@ -266,7 +272,11 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
         let ads_path_str = format!("{}:Zone.Identifier", file_path.to_string_lossy());
         let mut content = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
         if let Some(url) = source_url {
-            let redacted = url.split('?').next().unwrap_or(url);
+            let redacted = url
+                .split('?')
+                .next()
+                .unwrap_or(url)
+                .replace(['\r', '\n', '\0'], "");
             content.push_str(&format!("HostUrl={}\r\n", redacted));
         }
 
@@ -297,6 +307,7 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
 pub fn is_private_or_loopback_host(host: &str) -> bool {
     let h = host
         .trim()
+        .trim_end_matches('.')
         .trim_matches(|c| c == '[' || c == ']')
         .to_ascii_lowercase();
     if h == "localhost"
@@ -342,6 +353,73 @@ pub fn is_private_or_loopback_host(host: &str) -> bool {
         };
     }
     false
+}
+
+/// Resolves a hostname and rejects any private, loopback, link-local, or CGNAT address.
+/// Blocks DNS records that point to internal hosts (literal check alone cannot catch these).
+pub async fn validate_resolved_host_not_private(url: &url::Url) -> Result<Vec<std::net::SocketAddr>, String> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| "URL is missing host".to_string())?;
+    if is_private_or_loopback_host(host) {
+        return Err(format!("Blocked private/loopback host '{}'", host));
+    }
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("DNS resolution failed for '{}': {}", host, e))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("DNS resolution returned no addresses for '{}'", host));
+    }
+    for addr in &addrs {
+        let ip_str = addr.ip().to_string();
+        if is_private_or_loopback_host(&ip_str) {
+            return Err(format!(
+                "Blocked SSRF: '{}' resolved to private/loopback address {}",
+                host, addr.ip()
+            ));
+        }
+    }
+    Ok(addrs)
+}
+
+/// `reqwest` DNS resolver that rejects private, loopback, link-local, and CGNAT hosts/IPs
+/// at connect time, pinning resolved `SocketAddr`s to prevent DNS-rebinding TOCTOU windows.
+pub struct SafeDnsResolver {
+    pub allow_loopback: bool,
+}
+
+impl reqwest::dns::Resolve for SafeDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        let allow_loopback = self.allow_loopback;
+        Box::pin(async move {
+            if !allow_loopback && is_private_or_loopback_host(&host) {
+                return Err(format!("Blocked private/loopback host '{}'", host).into());
+            }
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .collect();
+            if addrs.is_empty() {
+                return Err(format!("DNS resolution returned no addresses for '{}'", host).into());
+            }
+            if !allow_loopback {
+                for addr in &addrs {
+                    if is_private_or_loopback_host(&addr.ip().to_string()) {
+                        return Err(format!(
+                            "Blocked SSRF: '{}' resolved to private/loopback IP {}",
+                            host,
+                            addr.ip()
+                        )
+                        .into());
+                    }
+                }
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 /// Validates redirect hops:
@@ -447,6 +525,7 @@ mod tests {
         println!("Runtime security status: {:?}", rep);
     }
 
+    #[cfg(windows)]
     #[test]
     fn test_dpapi_roundtrip() {
         let secret = b"my_secret_auth_cookie=session12345";

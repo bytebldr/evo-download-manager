@@ -74,7 +74,7 @@ async fn test_crash_mid_write_resume_and_duplicate_detection() {
 
     let tmp = TempDir::new().unwrap();
     let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
-    let engine = AdaptiveEngine::new(store.clone());
+    let engine = AdaptiveEngine::new(store.clone()).with_allow_loopback(true);
 
     let id = Uuid::new_v4();
     let cancel1 = Arc::new(AtomicBool::new(false));

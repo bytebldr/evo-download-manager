@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { Select } from "../../components/Select";
+import { Select } from "../../components/ui/Select";
 import {
   X,
   Upload,

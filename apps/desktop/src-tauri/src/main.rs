@@ -20,14 +20,14 @@ pub mod os;
 pub mod services;
 pub mod state;
 pub mod updater;
-pub mod ws;
+pub mod websocket;
 pub mod ws_server;
 
 pub use commands::*;
 pub use os::*;
 pub use services::*;
 pub use state::*;
-pub use ws::*;
+pub use websocket::*;
 
 fn init_logging() {
     let log_dir = match std::env::var("APPDATA") {
@@ -113,146 +113,8 @@ fn epoch_ms_now() -> u64 {
         .as_millis() as u64
 }
 
-fn is_main_window_visible(app: &tauri::AppHandle) -> bool {
-    if let Some(main_win) = app.get_webview_window("main") {
-        let visible = main_win.is_visible().unwrap_or(false);
-        let minimized = main_win.is_minimized().unwrap_or(false);
-        return visible && !minimized;
-    }
-    false
-}
-
-fn toggle_tray_flyout(app: &tauri::AppHandle, rect: tauri::Rect) {
-    const FLYOUT_W: f64 = 360.0;
-    const FLYOUT_H: f64 = 300.0;
-
-    // Mutual exclusion invariant: never open tray-flyout when main app window is already open
-    if is_main_window_visible(app) {
-        if let Some(existing) = app.get_webview_window("tray-flyout") {
-            let _ = existing.destroy();
-            crate::os::trim_process_working_set();
-        }
-        if let Some(main_win) = app.get_webview_window("main") {
-            let _ = main_win.set_focus();
-        }
-        return;
-    }
-
-    let now_ms = epoch_ms_now();
-    let last_blur = LAST_FLYOUT_BLUR_MS.load(Ordering::Relaxed);
-    if now_ms.saturating_sub(last_blur) < 300 && app.get_webview_window("tray-flyout").is_none() {
-        return;
-    }
-
-    let win = if let Some(existing) = app.get_webview_window("tray-flyout") {
-        if existing.is_visible().unwrap_or(false) {
-            let _ = existing.destroy();
-            crate::os::trim_process_working_set();
-            return;
-        }
-        existing
-    } else {
-        let builder = tauri::WebviewWindowBuilder::new(
-            app,
-            "tray-flyout",
-            tauri::WebviewUrl::App("index.html#tray-flyout".into()),
-        )
-        .title("EDM Downloads")
-        .inner_size(FLYOUT_W, FLYOUT_H)
-        .decorations(false)
-        .transparent(true)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false);
-
-        match builder.build() {
-            Ok(w) => {
-                let w_clone = w.clone();
-                w.on_window_event(move |event| {
-                    if let tauri::WindowEvent::Focused(false) = event {
-                        let now = epoch_ms_now();
-                        let opened_at = LAST_FLYOUT_OPEN_MS.load(Ordering::Relaxed);
-                        // Ignore transient Windows taskbar focus bounce immediately after opening
-                        if now.saturating_sub(opened_at) < 450 {
-                            return;
-                        }
-                        LAST_FLYOUT_BLUR_MS.store(now, Ordering::Relaxed);
-                        let _ = w_clone.destroy();
-                        crate::os::trim_process_working_set();
-                    }
-                });
-                w
-            }
-            Err(e) => {
-                tracing::error!("Failed to build tray-flyout window: {}", e);
-                return;
-            }
-        }
-    };
-
-    let monitors = app.available_monitors().unwrap_or_default();
-    let mut chosen_monitor = app.primary_monitor().ok().flatten();
-
-    let (raw_ix, raw_iy, raw_iw, raw_ih) = match (rect.position, rect.size) {
-        (tauri::Position::Physical(p), tauri::Size::Physical(s)) => {
-            (p.x as f64, p.y as f64, s.width as f64, s.height as f64)
-        }
-        (tauri::Position::Logical(p), tauri::Size::Logical(s)) => (p.x, p.y, s.width, s.height),
-        (tauri::Position::Physical(p), tauri::Size::Logical(s)) => {
-            (p.x as f64, p.y as f64, s.width, s.height)
-        }
-        (tauri::Position::Logical(p), tauri::Size::Physical(s)) => {
-            (p.x, p.y, s.width as f64, s.height as f64)
-        }
-    };
-
-    for m in &monitors {
-        let pos = m.position();
-        let size = m.size();
-        let scale = m.scale_factor();
-        let (cx, cy) = match rect.position {
-            tauri::Position::Logical(_) => (
-                (raw_ix + raw_iw / 2.0) * scale,
-                (raw_iy + raw_ih / 2.0) * scale,
-            ),
-            tauri::Position::Physical(_) => (raw_ix + raw_iw / 2.0, raw_iy + raw_ih / 2.0),
-        };
-        if cx >= pos.x as f64
-            && cx < (pos.x + size.width as i32) as f64
-            && cy >= pos.y as f64
-            && cy < (pos.y + size.height as i32) as f64
-        {
-            chosen_monitor = Some(m.clone());
-            break;
-        }
-    }
-
-    if let Some(monitor) = chosen_monitor {
-        let scale = monitor.scale_factor();
-        let wa = monitor.work_area();
-        let fw = (FLYOUT_W * scale).round() as i32;
-        let fh = (FLYOUT_H * scale).round() as i32;
-        let wa_x = wa.position.x;
-        let wa_y = wa.position.y;
-        let wa_w = wa.size.width as i32;
-        let wa_h = wa.size.height as i32;
-
-        let margin = (12.0 * scale).round() as i32;
-        let target_x = (wa_x + wa_w - fw - margin).max(wa_x);
-        let target_y = (wa_y + wa_h - fh - margin).max(wa_y);
-
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            target_x, target_y,
-        )));
-    }
-
-    LAST_FLYOUT_OPEN_MS.store(epoch_ms_now(), Ordering::Relaxed);
-    let _ = win.show();
-    let _ = win.unminimize();
-    let _ = win.set_focus();
-    crate::os::assets::schedule_working_set_trim(1200);
-}
+mod tray;
+use tray::toggle_tray_flyout;
 
 fn main() {
     #[cfg(windows)]
@@ -317,7 +179,19 @@ fn main() {
     ));
 
     let power_countdown = Arc::new(features::PowerCountdownController::new());
-    let global_limiter = Arc::new(edm_core::TokenBucketLimiter::new(0));
+    let startup_speed_limit = store
+        .get_setting("app_settings")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("downloads")
+                .and_then(|d| d.get("globalSpeedLimitBytesPerSecond"))
+                .or_else(|| v.get("network").and_then(|n| n.get("globalSpeedLimitBytesPerSecond")))
+                .and_then(|n| n.as_u64())
+        })
+        .unwrap_or(0);
+    let global_limiter = Arc::new(edm_core::TokenBucketLimiter::new(startup_speed_limit));
 
     // Startup crash recovery: Reset interrupted 'Downloading', 'Probing', or 'Verifying' tasks to 'Paused'
     if let Ok(records) = store.list_all_downloads() {
@@ -622,7 +496,7 @@ fn main() {
                 .await;
                 match res {
                     Ok(task) => {
-                        let _ = execute_download(
+                        let exec_res = execute_download(
                             &refresh_state,
                             task.id,
                             task.url,
@@ -633,8 +507,9 @@ fn main() {
                             None,
                             task.referer,
                             task.user_agent,
-                        );
-                        let _ = cmd.resp_tx.send(Ok(()));
+                        )
+                        .map(|_| ());
+                        let _ = cmd.resp_tx.send(exec_res);
                     }
                     Err(e) => {
                         let _ = cmd.resp_tx.send(Err(e));
@@ -939,12 +814,13 @@ fn main() {
                 });
 
                 // Background queue schedule evaluator (every 30 seconds)
-                let sched_store = app_state_ref.store.clone();
+                let sched_app_handle = app.handle().clone();
                 app_state_ref.rt_handle.spawn(async move {
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
                     loop {
                         interval.tick().await;
-                        if let Ok(Some(raw)) = sched_store.get_setting("edm_queues") {
+                        let sched_state = sched_app_handle.state::<AppState>();
+                        if let Ok(Some(raw)) = sched_state.store.get_setting("edm_queues") {
                             if let Ok(queues) = serde_json::from_str::<Vec<commands::scheduler::ScheduledQueue>>(&raw) {
                                 let now = chrono::Local::now();
                                 let active_windows = queues
@@ -952,7 +828,8 @@ fn main() {
                                     .filter(|q| q.enabled && q.schedule.enabled && q.schedule.is_within_window(now))
                                     .count();
                                 if active_windows > 0 {
-                                    tracing::debug!("Scheduler tick: {} scheduled queue window(s) active", active_windows);
+                                    tracing::debug!("Scheduler tick: {} scheduled queue window(s) active; checking queued downloads", active_windows);
+                                    services::download_manager::try_start_next_queued(&sched_state);
                                 }
                             }
                         }
@@ -1089,32 +966,6 @@ fn main() {
         });
 }
 
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_prepare_extension_files_integrity() {
-        let res = prepare_extension_files_internal();
-        assert!(res.is_ok(), "prepare_extension_files failed: {:?}", res);
-        let path = PathBuf::from(res.unwrap());
-        assert!(path.exists(), "Target folder should exist");
-        assert!(
-            path.join("manifest.json").exists(),
-            "manifest.json should exist"
-        );
-        assert!(
-            path.join("hashes.json").exists(),
-            "hashes.json should exist"
-        );
-    }
-
-    #[test]
-    fn test_system_downloads_dir() {
-        let dir = get_system_downloads_dir_internal();
-        assert!(
-            !dir.is_empty(),
-            "System downloads directory should not be empty"
-        );
-    }
-}
+mod tests;

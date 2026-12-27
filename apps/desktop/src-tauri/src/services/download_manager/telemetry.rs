@@ -355,18 +355,25 @@ pub(super) async fn handle_download_completion(
         );
         crate::os::archive::spawn_post_download_extract(full_path.clone(), store.clone());
         let _ = store.purge_encrypted_cookies(id);
-        let notify_completed = store
+        let app_settings = store
             .get_setting("app_settings")
             .ok()
             .flatten()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+        let notify_completed = app_settings
+            .as_ref()
             .and_then(|v| v.get("notifications")?.get("downloadCompleted")?.as_bool())
             .unwrap_or(true);
+        let play_sound = app_settings
+            .as_ref()
+            .and_then(|v| v.get("notifications")?.get("playSound")?.as_bool())
+            .unwrap_or(true);
         if notify_completed {
-            let _ = crate::os::notifications::send_system_notification_internal(
+            let _ = crate::os::notifications::send_system_notification_with_sound(
                 "EDM Download Complete",
                 &format!("{} has finished downloading.", display_name),
                 Some(&full_path.to_string_lossy()),
+                play_sound,
             );
         }
         if let Ok(records) = store.list_all_downloads() {
@@ -398,6 +405,45 @@ pub(super) async fn handle_download_completion(
         ws_mgr
             .broadcast_refresh_link(&id.to_string(), referer, filename, effective_size)
             .await;
+    }
+
+    if matches!(final_state, DownloadState::Completed | DownloadState::Failed) {
+        if let Ok(Some(raw_cfg)) = store.get_setting("edm_automation_config") {
+            if let Ok(cfg) =
+                serde_json::from_str::<edm_core::automation::webhooks::AutomationConfig>(&raw_cfg)
+            {
+                if cfg.on_complete_enabled {
+                    if let Some(ref hook_url) = cfg.webhook_url {
+                        let hook_url = hook_url.trim().to_string();
+                        if !hook_url.is_empty() {
+                            let event = if final_state == DownloadState::Completed {
+                                "edm.download.completed"
+                            } else {
+                                "edm.download.failed"
+                            };
+                            let payload = serde_json::json!({
+                                "event": event,
+                                "id": id.to_string(),
+                                "filename": filename,
+                                "url": url.split('?').next().unwrap_or(url),
+                                "sizeBytes": verified_size.or(effective_size),
+                                "error": error_msg,
+                            });
+                            tokio::spawn(async move {
+                                if let Err(e) =
+                                    edm_core::automation::webhooks::dispatch_completion_webhook(
+                                        &hook_url, payload,
+                                    )
+                                    .await
+                                {
+                                    tracing::warn!("Completion webhook failed: {}", e);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let final_status_str = match final_state {

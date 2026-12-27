@@ -60,7 +60,7 @@
     }
     broadcastData();
     window.addEventListener("message", (event) => {
-      if (event.source === window && event.data?.type === "EDM_REQUEST_STREAM_DATA") {
+      if (event.source === window && event.origin === window.location.origin && event.data?.type === "EDM_REQUEST_STREAM_DATA") {
         const res = broadcastData();
         window.postMessage(
           {

@@ -20,24 +20,30 @@ impl AdaptiveWrapperAdapter for GithubAdapter {
         client: &Client,
     ) -> Result<PreFlightPlan, String> {
         let clean_url = task.url.trim().to_string();
+        // Never send cookies or signed query tokens through third-party proxy mirrors.
+        let has_sensitive_auth = task
+            .cookies
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty())
+            || crate::adaptive::engine::has_expiry_query_params(&clean_url);
 
-        let candidates = vec![
-            EndpointCandidate {
-                name: "origin".to_string(),
-                url: clean_url.clone(),
-                priority: 1,
-            },
-            EndpointCandidate {
+        let mut candidates = vec![EndpointCandidate {
+            name: "origin".to_string(),
+            url: clean_url.clone(),
+            priority: 1,
+        }];
+        if !has_sensitive_auth {
+            candidates.push(EndpointCandidate {
                 name: "ghproxy".to_string(),
                 url: GithubPack::accelerate_url(&clean_url, "ghproxy"),
                 priority: 2,
-            },
-            EndpointCandidate {
+            });
+            candidates.push(EndpointCandidate {
                 name: "kgithub".to_string(),
                 url: GithubPack::accelerate_url(&clean_url, "kgithub"),
                 priority: 3,
-            },
-        ];
+            });
+        }
 
         let winning_url = Scout::race_endpoints(&candidates, &clean_url, client).await;
 

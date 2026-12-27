@@ -70,7 +70,15 @@ async fn load_add_torrent(
     }
 
     if url.starts_with("http://") || url.starts_with("https://") {
-        let mut req = reqwest::Client::new().get(url);
+        use futures_util::StreamExt;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .dns_resolver(std::sync::Arc::new(crate::security::SafeDnsResolver {
+                allow_loopback: false,
+            }))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client for .torrent fetch: {}", e))?;
+        let mut req = client.get(url);
         if let Some(c) = cookies {
             req = req.header("Cookie", c);
         }
@@ -90,16 +98,22 @@ async fn load_add_torrent(
             return Err(format!("Failed to fetch .torrent: HTTP {}", resp.status()));
         }
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Failed to read .torrent response bytes: {}", e))?;
+        let mut stream = resp.bytes_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk
+                .map_err(|e| format!("Failed to read .torrent response bytes: {}", e))?;
+            if bytes.len().saturating_add(chunk.len()) > MAX_TORRENT_BYTES {
+                return Err("Remote .torrent file exceeds 10 MiB limit".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         validate_torrent_bytes(
-            bytes.as_ref(),
+            &bytes,
             "received HTML authentication page or invalid response instead of bencode data",
         )?;
-        return Ok(AddTorrent::from_bytes(bytes.to_vec()));
+        return Ok(AddTorrent::from_bytes(bytes));
     }
 
     let path = if url.starts_with("file://") {
@@ -271,7 +285,7 @@ impl BitTorrentPack {
                 env!("CARGO_PKG_VERSION")
             )),
             listen: Some(listener_opts),
-            disable_local_service_discovery: !power_cfg.enable_pex,
+            // Note: librqbit 9.1 does not expose a separate PEX toggle; avoid conflating LSD with PEX.
             ..Default::default()
         };
         if !power_cfg.enable_dht {
@@ -669,9 +683,8 @@ impl BitTorrentPack {
                     "Seeding Swarm (ratio {:.2}, {}s elapsed)",
                     current_ratio, seeding_elapsed_secs
                 )
-            } else if power_cfg.sequential && !is_initializing {
-                format!("[Sequential] {}", decision_reason)
             } else {
+                // shortcut: librqbit 9.1 AddTorrentOptions lacks sequential piece ordering; avoid misleading prefix.
                 decision_reason
             };
 
@@ -729,6 +742,7 @@ impl BitTorrentPack {
 
         let _ = session.stop().await;
 
+        let _ = crate::security::apply_mark_of_the_web(&target_file_path, Some(&task.url));
         Ok(target_file_path)
     }
     /// Parse a magnet URI into info hash, display name, and tracker list

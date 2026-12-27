@@ -187,32 +187,13 @@ impl M3u8Pack {
         })
     }
 
-    /// Resolve relative path or URL against the base URL
+    /// Resolve relative path or URL against the base URL using RFC 3986 `Url::join`
     pub fn resolve_url(base: &str, path: &str) -> String {
-        if path.starts_with("http://") || path.starts_with("https://") {
-            return path.to_string();
-        }
-        let base_trimmed = base.trim_end_matches('/');
-        let base_dir = if let Some(last_slash) = base_trimmed.rfind('/') {
-            &base_trimmed[..last_slash]
-        } else {
-            base_trimmed
-        };
-
-        if path.starts_with('/') {
-            // Absolute from host domain
-            if let Ok(parsed) = url::Url::parse(base) {
-                format!(
-                    "{}://{}{}",
-                    parsed.scheme(),
-                    parsed.host_str().unwrap_or(""),
-                    path
-                )
-            } else {
-                format!("{}/{}", base_dir, path.trim_start_matches('/'))
+        if let Ok(base_url) = url::Url::parse(base) {
+            if let Ok(joined) = base_url.join(path) {
+                return joined.to_string();
             }
-        } else {
-            format!("{}/{}", base_dir, path)
         }
+        path.to_string()
     }
 }

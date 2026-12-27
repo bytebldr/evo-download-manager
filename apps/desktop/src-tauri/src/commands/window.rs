@@ -31,10 +31,7 @@ pub async fn app_close(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .iter()
-        .any(|a| a == "--setup" || a == "--uninstall" || a == "-uninstall")
-    {
+    if crate::lifecycle::RuntimeMode::from_args(&args).is_lifecycle_wizard() {
         std::process::exit(0);
     }
 
@@ -115,7 +112,10 @@ pub fn trigger_graceful_quit(app_handle: tauri::AppHandle, state: AppState) {
 
     if let Ok(records) = state.store.list_all_downloads() {
         for r in records {
-            if r.state == DownloadState::Downloading || r.state == DownloadState::Probing {
+            if matches!(
+                r.state,
+                DownloadState::Downloading | DownloadState::Probing | DownloadState::Verifying
+            ) {
                 let _ = state
                     .store
                     .update_download_state(r.id, DownloadState::Paused, None);

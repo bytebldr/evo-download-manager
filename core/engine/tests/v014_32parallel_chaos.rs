@@ -273,7 +273,7 @@ async fn test_v014_32_parallel_saturation_and_speedup() {
 
     let dir = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let max_reported_workers = Arc::new(AtomicU32::new(0));
     let max_rep_clone = max_reported_workers.clone();
@@ -343,7 +343,7 @@ async fn test_v014_pre_rename_hash_quarantine_and_repr_digest() {
 
     let dir = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     // 1. Wrong expected_hash -> must quarantine to .edmpart.corrupt and NOT expose final file
     let bad_task = AdaptiveDownloadTask {
@@ -394,7 +394,7 @@ async fn test_v014_content_encoding_guard_rejects_compressed_range() {
 
     let dir = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let task = AdaptiveDownloadTask {
         id: Uuid::new_v4(),
@@ -420,7 +420,7 @@ async fn test_v014_m3u8_32way_parallel_speedup() {
 
     let dir = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = Arc::new(AdaptiveEngine::new(store));
+    let engine = Arc::new(AdaptiveEngine::new(store).with_allow_loopback(true));
 
     let segs_done = Arc::new(AtomicUsize::new(0));
     let segs_clone = segs_done.clone();
@@ -475,7 +475,7 @@ async fn test_v014_link_expired_preserves_segments() {
 
     let dir = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = AdaptiveEngine::new(store.clone());
+    let engine = AdaptiveEngine::new(store.clone()).with_allow_loopback(true);
 
     let id = Uuid::new_v4();
     let task = AdaptiveDownloadTask {

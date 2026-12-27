@@ -256,7 +256,7 @@ pub async fn run_diagnostic_matrix_test(
 
     let temp_dir = TempDir::new().unwrap();
     let store = Store::open_in_memory().unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let config = AdaptiveConfig {
         initial_connections: connections,
@@ -390,6 +390,11 @@ async fn test_phase1_diagnostic_matrix() {
         "Diagnostic Matrix Completed: {} / {} passed, {} failed.",
         total_tests - failure_count,
         total_tests,
+        failure_count
+    );
+    assert_eq!(
+        failure_count, 0,
+        "Video integrity diagnostic matrix reported {} failure(s)",
         failure_count
     );
 }

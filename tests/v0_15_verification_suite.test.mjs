@@ -105,10 +105,16 @@ test("3. 'PRO ' text removed from Settings About section badge (Bug 3)", () => {
 // TEST 4: 'OTA' text removed across entire application (Bug 5)
 // ---------------------------------------------------------
 test("4. 'OTA' text removed across entire application UI (Bug 5)", () => {
-  const settingsPage = fs.readFileSync(
-    path.join(rootDir, "apps", "desktop", "src", "components", "SettingsPage.tsx"),
-    "utf8"
-  );
+  const settingsPage =
+    fs.readFileSync(
+      path.join(rootDir, "apps", "desktop", "src", "components", "SettingsPage.tsx"),
+      "utf8"
+    ) +
+    "\n" +
+    fs.readFileSync(
+      path.join(rootDir, "apps", "desktop", "src", "components", "settings", "AboutSettingsTab.tsx"),
+      "utf8"
+    );
   assert.ok(
     !settingsPage.includes("Update Now (OTA)"),
     "SettingsPage.tsx must not contain 'Update Now (OTA)'"
@@ -138,9 +144,10 @@ test("5. Dedicated Reinstall & Repair UI (#repair / --repair) (Bug 4)", () => {
     "desktop",
     "src",
     "components",
+    "wizards",
     "RepairWizard.tsx"
   );
-  assert.ok(fs.existsSync(repairWizardBarrelPath), "components/RepairWizard.tsx must exist");
+  assert.ok(fs.existsSync(repairWizardBarrelPath), "components/wizards/RepairWizard.tsx must exist");
 
   const repairWizardPath = path.join(
     rootDir,
@@ -230,7 +237,11 @@ test("7. File Collision and Concurrency Policy (Bug 6 & Bug 8)", () => {
   const dm =
     fs.readFileSync(path.join(dmDir, "mod.rs"), "utf8") +
     "\n" +
-    fs.readFileSync(path.join(dmDir, "config.rs"), "utf8");
+    fs.readFileSync(path.join(dmDir, "config", "mod.rs"), "utf8") +
+    "\n" +
+    fs.readFileSync(path.join(dmDir, "config", "routing.rs"), "utf8") +
+    "\n" +
+    fs.readFileSync(path.join(dmDir, "config", "conflicts.rs"), "utf8");
   assert.ok(
     dm.includes("filenameConflictPolicy"),
     "download_manager.rs must check filenameConflictPolicy"

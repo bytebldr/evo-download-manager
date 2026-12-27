@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Tooltip } from "../../components/Tooltip";
-import { Select } from "../../components/Select";
+import { Tooltip } from "../../components/ui/Tooltip";
+import { Select } from "../../components/ui/Select";
 import { CalendarClock, Gauge, Layers, Plus, Power, Trash2, Check, X } from "lucide-react";
 
 export type QueuePostAction = "none" | "shutdown" | "sleep" | "hibernate" | "exit" | "notify";
@@ -57,7 +57,15 @@ async function invokeScheduler<T>(cmd: string, args?: Record<string, unknown>): 
     return invoke<T>(cmd, args);
   }
   const raw = localStorage.getItem(STORAGE_KEY);
-  const current: ScheduledQueueConfig[] = raw ? JSON.parse(raw) : [];
+  let current: ScheduledQueueConfig[] = [];
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) current = parsed;
+    } catch {
+      current = [];
+    }
+  }
 
   if (cmd === "list_queues") {
     return current as unknown as T;

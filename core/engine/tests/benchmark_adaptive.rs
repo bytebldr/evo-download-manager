@@ -162,7 +162,7 @@ async fn benchmark_baseline_vs_adaptive() {
     // 2. Run Adaptive Acceleration Engine (Dynamic work stealing + adaptive controller)
     let dir2 = tempdir().expect("tempdir2");
     let store2 = Store::open_in_memory().expect("store2");
-    let adaptive_engine = AdaptiveEngine::new(store2);
+    let adaptive_engine = AdaptiveEngine::new(store2).with_allow_loopback(true);
 
     let config = AdaptiveConfig {
         initial_connections: 4,

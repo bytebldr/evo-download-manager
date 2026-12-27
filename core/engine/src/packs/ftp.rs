@@ -15,6 +15,13 @@ pub struct FtpTarget {
 
 pub struct FtpPack;
 
+fn reject_crlf(label: &str, value: &str) -> Result<String, String> {
+    if value.contains('\r') || value.contains('\n') || value.contains('\0') {
+        return Err(format!("FTP {} contains forbidden control characters", label));
+    }
+    Ok(value.to_string())
+}
+
 impl FtpPack {
     /// Parse an FTP/FTPS URL into structured target parameters
     pub fn parse_url(url_str: &str) -> Result<FtpTarget, String> {
@@ -26,19 +33,21 @@ impl FtpPack {
             _ => return Err("URL scheme is not ftp".into()),
         };
 
-        let host = parsed
-            .host_str()
-            .ok_or_else(|| "FTP URL missing host".to_string())?
-            .to_string();
+        let host = reject_crlf(
+            "host",
+            parsed
+                .host_str()
+                .ok_or_else(|| "FTP URL missing host".to_string())?,
+        )?;
 
         let port = parsed.port().unwrap_or(if is_secure { 990 } else { 21 });
         let user = if parsed.username().is_empty() {
             "anonymous".to_string()
         } else {
-            parsed.username().to_string()
+            reject_crlf("username", parsed.username())?
         };
-        let pass = parsed.password().unwrap_or("anonymous@edm.net").to_string();
-        let path = parsed.path().to_string();
+        let pass = reject_crlf("password", parsed.password().unwrap_or("anonymous@edm.net"))?;
+        let path = reject_crlf("path", parsed.path())?;
 
         Ok(FtpTarget {
             host,
@@ -55,33 +64,39 @@ impl FtpPack {
         let open_paren = resp
             .find('(')
             .ok_or_else(|| "Missing '(' in PASV response".to_string())?;
-        let close_paren = resp
+        let close_paren = resp[open_paren + 1..]
             .find(')')
+            .map(|rel| open_paren + 1 + rel)
             .ok_or_else(|| "Missing ')' in PASV response".to_string())?;
 
         let numbers_str = &resp[open_paren + 1..close_paren];
-        let nums: Vec<u16> = numbers_str
+        let nums: Vec<u8> = numbers_str
             .split(',')
-            .filter_map(|s| s.trim().parse::<u16>().ok())
-            .collect();
+            .map(|s| s.trim().parse::<u8>())
+            .collect::<Result<Vec<u8>, _>>()
+            .map_err(|_| "Invalid octet in PASV response".to_string())?;
 
         if nums.len() != 6 {
             return Err("Invalid number count in PASV response".to_string());
         }
 
         let ip = format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], nums[3]);
-        let port = (nums[4] << 8) | nums[5];
+        let port = ((nums[4] as u16) << 8) | (nums[5] as u16);
 
         Ok((ip, port))
     }
 
-    /// Generate standard FTP command lines with CRLF terminator
+    /// Generate standard FTP command lines with CRLF terminator (stripping control chars).
+    fn sanitize_arg(arg: &str) -> String {
+        arg.replace(['\r', '\n', '\0'], "")
+    }
+
     pub fn cmd_user(user: &str) -> String {
-        format!("USER {}\r\n", user)
+        format!("USER {}\r\n", Self::sanitize_arg(user))
     }
 
     pub fn cmd_pass(pass: &str) -> String {
-        format!("PASS {}\r\n", pass)
+        format!("PASS {}\r\n", Self::sanitize_arg(pass))
     }
 
     pub fn cmd_type_binary() -> &'static str {
@@ -93,7 +108,7 @@ impl FtpPack {
     }
 
     pub fn cmd_size(path: &str) -> String {
-        format!("SIZE {}\r\n", path)
+        format!("SIZE {}\r\n", Self::sanitize_arg(path))
     }
 
     pub fn cmd_rest(offset: u64) -> String {
@@ -101,7 +116,7 @@ impl FtpPack {
     }
 
     pub fn cmd_retr(path: &str) -> String {
-        format!("RETR {}\r\n", path)
+        format!("RETR {}\r\n", Self::sanitize_arg(path))
     }
 
     pub fn cmd_quit() -> &'static str {

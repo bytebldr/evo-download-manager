@@ -48,11 +48,22 @@ try {
 }
 
 function copyCommonAssets(targetDir, includeYtMain) {
-  const htmlCssAssets = ['popup.html', 'popup.css', 'options.html', 'logo.png'];
+  const htmlCssAssets = ['popup.html', 'options.html', 'logo.png'];
   for (const file of htmlCssAssets) {
     const srcPath = path.join(root, 'src', file);
     if (fs.existsSync(srcPath)) {
       fs.copyFileSync(srcPath, path.join(targetDir, file));
+    }
+  }
+  const stylesDir = path.join(root, 'src', 'styles');
+  if (fs.existsSync(stylesDir)) {
+    const parts = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).sort();
+    const combined = parts.map((f) => fs.readFileSync(path.join(stylesDir, f), 'utf8')).join('\n');
+    fs.writeFileSync(path.join(targetDir, 'popup.css'), combined, 'utf8');
+  } else {
+    const fallbackCss = path.join(root, 'src', 'popup.css');
+    if (fs.existsSync(fallbackCss)) {
+      fs.copyFileSync(fallbackCss, path.join(targetDir, 'popup.css'));
     }
   }
 
@@ -177,11 +188,14 @@ computeHashes(distFirefox, firefoxManifest.version, allChromiumFiles.filter((f) 
 
 // 4. Package Chromium store zip (for Chrome Web Store & Edge Add-ons)
 const zipPath = path.join(distRoot, 'edm-extension-chromium.zip');
+let packagingFailed = false;
 try {
   zipDirectory(distChromiumStore, zipPath);
+  if (!fs.existsSync(zipPath)) throw new Error('Expected Chromium zip missing after packaging');
   console.log(`[EDM] Packaged Chromium store zip: ${path.relative(root, zipPath)}`);
 } catch (e) {
-  console.warn(`[EDM] Chromium store zip creation warning: ${e.message}`);
+  packagingFailed = true;
+  console.error(`[EDM] Chromium store zip creation failed: ${e.message}`);
 }
 
 // 5. Package Firefox XPI (for web-ext sign or AMO upload)
@@ -196,12 +210,12 @@ try {
   if (fs.existsSync(xpiZipPath)) {
     fs.renameSync(xpiZipPath, xpiDistPath);
   }
-  if (fs.existsSync(xpiDistPath)) {
-    fs.copyFileSync(xpiDistPath, xpiTargetInFirefox);
-  }
+  if (!fs.existsSync(xpiDistPath)) throw new Error('Expected Firefox XPI missing after packaging');
+  // Do not copy edm-firefox.xpi back into dist/firefox/ (avoids double-bundling during web-ext sign).
   console.log(`[EDM] Packaged Firefox XPI: ${path.relative(root, xpiDistPath)}`);
 } catch (e) {
-  console.warn(`[EDM] Firefox XPI creation warning: ${e.message}`);
+  packagingFailed = true;
+  console.error(`[EDM] Firefox XPI creation failed: ${e.message}`);
 }
 
 // 6. Package clean Firefox AMO source zip (for AMO reviewers)
@@ -210,6 +224,7 @@ try {
   const sourceFiles = [
     'package.json',
     'package-lock.json',
+    'tsconfig.json',
     'build.js',
     'manifest.firefox.json',
     'manifest.chromium.json',
@@ -222,14 +237,23 @@ try {
     }
   }
   fs.cpSync(path.join(root, 'src'), path.join(tempSourceDir, 'src'), { recursive: true });
+  if (fs.existsSync(path.join(root, 'icons'))) {
+    fs.cpSync(path.join(root, 'icons'), path.join(tempSourceDir, 'icons'), { recursive: true });
+  }
   zipDirectory(tempSourceDir, sourceZipPath);
+  if (!fs.existsSync(sourceZipPath)) throw new Error('Expected Firefox source zip missing after packaging');
   console.log(`[EDM] Packaged Firefox AMO source zip: ${path.relative(root, sourceZipPath)}`);
 } catch (e) {
-  console.warn(`[EDM] Firefox source zip creation warning: ${e.message}`);
+  packagingFailed = true;
+  console.error(`[EDM] Firefox source zip creation failed: ${e.message}`);
 }
 
 // Clean up temporary staging directories
 fs.rmSync(tempDir, { recursive: true, force: true });
 fs.rmSync(distChromiumStore, { recursive: true, force: true });
 fs.rmSync(tempSourceDir, { recursive: true, force: true });
+if (packagingFailed) {
+  console.error('[EDM] Extension packaging failed.');
+  process.exit(1);
+}
 console.log(`[EDM] Extension built successfully! Computed hashes for ${Object.keys(chromiumHashes.files).length} files.`);

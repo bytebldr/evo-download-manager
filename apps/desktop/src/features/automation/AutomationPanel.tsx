@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Tooltip } from "../../components/Tooltip";
+import { Tooltip } from "../../components/ui/Tooltip";
 import {
   AlertCircle,
   CheckCircle2,
@@ -44,7 +44,12 @@ async function invokeAutomation<T>(cmd: string, args?: Record<string, unknown>):
 
   if (cmd === "get_automation_config") {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return (raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : DEFAULT_CONFIG) as unknown as T;
+    if (!raw) return DEFAULT_CONFIG as unknown as T;
+    try {
+      return { ...DEFAULT_CONFIG, ...JSON.parse(raw) } as unknown as T;
+    } catch {
+      return DEFAULT_CONFIG as unknown as T;
+    }
   }
   if (cmd === "save_automation_config") {
     const cfg = args?.config as AutomationConfig;

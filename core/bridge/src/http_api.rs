@@ -1,5 +1,5 @@
 use crate::config;
-use crate::handlers::handle_message;
+use crate::handlers::handle_message_with_options;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::routing::post;
@@ -75,7 +75,7 @@ async fn handle_api_request(
         ));
     }
 
-    let reply = handle_message(msg, &store).await;
+    let reply = handle_message_with_options(msg, &store, true).await;
     Ok(Json(reply))
 }
 

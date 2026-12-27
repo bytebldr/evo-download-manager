@@ -65,49 +65,11 @@ pub fn validate_url_security(raw_url: &str) -> Result<url::Url, String> {
         ));
     }
 
-    if let Some(host) = parsed.host() {
-        match host {
-            url::Host::Ipv4(ip) => {
-                if ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-                {
-                    return Err(
-                        "Security violation: Blocked access to private or loopback IPv4 address"
-                            .into(),
-                    );
-                }
-            }
-            url::Host::Ipv6(ip) => {
-                let mapped_private = ip.to_ipv4_mapped().is_some_and(|v4| {
-                    v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
-                });
-                let is_ula = (ip.segments()[0] & 0xfe00) == 0xfc00;
-                if ip.is_loopback()
-                    || ip.is_unicast_link_local()
-                    || ip.is_unspecified()
-                    || is_ula
-                    || mapped_private
-                {
-                    return Err(
-                        "Security violation: Blocked access to private, loopback, or metadata IPv6 address"
-                            .into(),
-                    );
-                }
-            }
-            url::Host::Domain(domain) => {
-                let h = domain.to_lowercase();
-                if h == "localhost"
-                    || h.ends_with(".localhost")
-                    || h == "169.254.169.254"
-                    || h == "metadata.google.internal"
-                    || h == "instance-data"
-                    || h.ends_with(".internal")
-                {
-                    return Err(
-                        "Security violation: Blocked access to loopback or cloud metadata endpoint"
-                            .into(),
-                    );
-                }
-            }
+    if let Some(host_str) = parsed.host_str() {
+        if edm_core::security::is_private_or_loopback_host(host_str) {
+            return Err(
+                "Security violation: Blocked access to private, loopback, or metadata host".into(),
+            );
         }
     }
     Ok(parsed)
@@ -122,6 +84,12 @@ pub fn safe_redirect_policy() -> reqwest::redirect::Policy {
         let scheme = attempt.url().scheme();
         if scheme != "http" && scheme != "https" {
             return attempt.error("Redirect to non-HTTP(S) scheme blocked");
+        }
+        // Block HTTPS -> HTTP downgrade redirects
+        if let Some(prev) = attempt.previous().last() {
+            if prev.scheme() == "https" && scheme == "http" {
+                return attempt.error("Insecure HTTPS-to-HTTP redirect downgrade blocked");
+            }
         }
         if let Err(err) = validate_url_security(attempt.url().as_str()) {
             return attempt.error(err);
@@ -421,13 +389,12 @@ pub async fn select_download_directory_internal(
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let initial = default_path.as_deref().unwrap_or("").replace('\'', "''");
-            let script = format!(
-                "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select EDM Downloads Folder'; if ('{}' -ne '') {{ $d.SelectedPath = '{}' }}; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}",
-                initial, initial
-            );
+            // Pass path via env var so Unicode curly quotes/metacharacters cannot break PowerShell parsing.
+            let initial = default_path.as_deref().unwrap_or("");
+            let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select EDM Downloads Folder'; if ($env:EDM_INIT_DIR -and $env:EDM_INIT_DIR -ne '') { $d.SelectedPath = $env:EDM_INIT_DIR }; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
             let output = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .env("EDM_INIT_DIR", initial)
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
                 .creation_flags(0x08000000)
                 .output()
                 .map_err(|e| e.to_string())?;

@@ -36,7 +36,7 @@
 > **Active Development (Beta):** EDM is still under active development and is currently in **beta**. Features are continuously tested and hardened—if you run into any bug or edge case, please open a [GitHub Issue](https://github.com/bytebldr/evo-download-manager/issues).
 
 > [!IMPORTANT]
-> **Windows SmartScreen ("Unknown publisher"):** When running the installer for the first time, Windows may show a blue *"Windows protected your PC — Unknown publisher"* prompt. This happens because EDM is a free, open-source project without a paid code-signing certificate yet—**it is completely safe to use**. Every release is built openly on GitHub Actions with verifiable [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/SHA256SUMS.txt) checksums and build provenance attestations. To install, click **More info → Run anyway**.
+> **Windows SmartScreen ("Unknown publisher"):** When running the installer for the first time, Windows may show a blue *"Windows protected your PC — Unknown publisher"* prompt. This happens because EDM is a free, open-source project without a paid code-signing certificate yet—**it is completely safe to use**. Every release is built openly on GitHub Actions with verifiable [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/SHA256SUMS.txt) checksums and build provenance attestations. To install, click **More info → Run anyway**.
 
 ---
 
@@ -185,22 +185,22 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
-## Downloads (`v0.2.3`)
+## Downloads (`v0.2.5`)
 
 Pre-built binaries for **Windows 10 / 11 (x64)** and companion browser extensions:
 
 | Distribution | Format | Download |
 | :--- | :--- | :--- |
-| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.2.3_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/EDM_0.2.3_x64-setup.exe) |
-| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/edm-extension-chromium.zip) |
-| **Firefox Add-on** | Mozilla Firefox (AMO / `.xpi`) | [**Install from Firefox Add-ons**](https://addons.mozilla.org/en-GB/firefox/addon/edm/) · [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/edm-firefox.xpi) |
-| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/edm-extension.tar.gz) |
-| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.3/SHA256SUMS.txt) |
+| **EDM Windows Installer** | Standalone Setup (`.exe`) | [**`EDM_0.2.5_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/EDM_0.2.5_x64-setup.exe) |
+| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-extension-chromium.zip) |
+| **Firefox Add-on** | Mozilla Firefox (AMO / `.xpi`) | [**Install from Firefox Add-ons**](https://addons.mozilla.org/en-GB/firefox/addon/edm/) · [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-firefox.xpi) |
+| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-extension.tar.gz) |
+| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Browser Extension Installation:**
 > - **Firefox:** Install directly from [Mozilla Add-ons (EDM)](https://addons.mozilla.org/en-GB/firefox/addon/edm/) (or click **Add to Firefox** in the app's Setup Wizard).
-> - **Chrome / Edge / Brave / Opera:** Store listings are currently under review. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.3 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.3), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
+> - **Chrome / Edge / Brave / Opera:** Store listings are currently under review. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.5 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.5), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
 
 ---
 

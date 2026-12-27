@@ -198,11 +198,12 @@ impl RefreshPolicy {
     }
 
     pub fn try_consume_attempt(&self) -> Option<u32> {
-        let cur = self.attempts.load(Ordering::Acquire);
-        if cur >= self.max_attempts {
-            return None;
-        }
-        Some(self.attempts.fetch_add(1, Ordering::AcqRel) + 1)
+        self.attempts
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                (cur < self.max_attempts).then_some(cur + 1)
+            })
+            .ok()
+            .map(|prev| prev + 1)
     }
 
     pub fn attempts_used(&self) -> u32 {

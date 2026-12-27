@@ -19,11 +19,9 @@ If you have a new feature idea or want to make a significant architectural/UI ch
    git checkout -b feat/your-feature-name
    ```
 3. **Make your changes** and run the relevant checks locally:
-   - **Core Engine (`core/**`)**:
+   - **Core Engine & Workspace (`core/**`, `apps/desktop/src-tauri/**`)**:
      ```powershell
-     cargo fmt --all -- --check
-     cargo clippy -p edm-core -p edm-store -p edm-ipc --all-targets
-     cargo test -p edm-core --lib
+     cargo test --workspace -- --test-threads=4
      ```
    - **Desktop UI (`apps/desktop/src/**`)**:
      ```powershell
@@ -36,7 +34,7 @@ If you have a new feature idea or want to make a significant architectural/UI ch
      ```powershell
      cd extension
      npm install
-     npx tsc --noEmit
+     .\node_modules\.bin\tsc.cmd --noEmit
      npm run build
      npm test
      ```

@@ -124,7 +124,7 @@ fn sha256_hex(data: &[u8]) -> String {
 async fn test_http_integration_linear_ramp_and_hash_verified() {
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(4 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
     let expected_hash = sha256_hex(&payload);
@@ -182,7 +182,7 @@ async fn test_http_integration_linear_ramp_and_hash_verified() {
 async fn test_http_integration_rejects_mismatched_mirror_and_uses_valid_mirror() {
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test_mirrors.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(2 * 1024 * 1024)).map(|i| (i % 199) as u8).collect();
     let expected_hash = sha256_hex(&payload);
@@ -247,7 +247,7 @@ async fn test_http_integration_rejects_mismatched_mirror_and_uses_valid_mirror()
 async fn test_http_integration_server_ignored_range_fallback() {
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test_norange.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(512 * 1024)).map(|i| (i % 173) as u8).collect();
     let expected_hash = sha256_hex(&payload);
@@ -283,7 +283,7 @@ async fn test_http_integration_server_ignored_range_fallback() {
 async fn test_http_integration_cancel_and_resume() {
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test_resume.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(3 * 1024 * 1024)).map(|i| (i % 131) as u8).collect();
     let expected_hash = sha256_hex(&payload);
@@ -350,7 +350,7 @@ async fn test_http_integration_cancel_and_resume() {
 async fn test_even_mode_vs_off_and_sha256_on_10mbps_10conns() {
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test_even.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let size_bytes = 20 * 1024 * 1024; // 20 MiB
     let payload: Vec<u8> = (0..size_bytes).map(|i| (i % 251) as u8).collect();
@@ -434,7 +434,7 @@ async fn test_stalled_connection_replaced_within_5s() {
     use axum::response::IntoResponse;
     let dir = tempdir().unwrap();
     let store = Store::open(&dir.path().join("test_stall.db")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let size_bytes = 4 * 1024 * 1024;
     let payload: Arc<Vec<u8>> = Arc::new((0..size_bytes).map(|i| (i % 199) as u8).collect());

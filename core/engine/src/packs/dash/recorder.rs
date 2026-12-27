@@ -69,9 +69,28 @@ impl DashLiveRecorder {
     pub fn new(config: LiveRecordConfig) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    return attempt.error("Too many DASH redirects");
+                }
+                let next = attempt.url();
+                if next.scheme() != "http" && next.scheme() != "https" {
+                    return attempt.error("Blocked non-HTTP DASH redirect");
+                }
+                if let Some(prev) = attempt.previous().last() {
+                    if let Err(msg) = crate::security::validate_redirect_target(prev, next, false) {
+                        return attempt.error(msg);
+                    }
+                }
+                attempt.follow()
+            }))
             .build()
             .unwrap_or_default();
 
+        Self::with_client(config, client)
+    }
+
+    pub fn with_client(config: LiveRecordConfig, client: reqwest::Client) -> Self {
         Self {
             config,
             cancelled: Arc::new(AtomicBool::new(false)),

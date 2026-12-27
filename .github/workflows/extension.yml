@@ -75,10 +75,8 @@ jobs:
           fi
           if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
             echo "[CI] Signing Firefox unlisted XPI via web-ext..."
-            npx web-ext sign --source-dir extension/dist/firefox --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --channel unlisted --artifacts-dir extension/dist/firefox-signed || echo "web-ext signing fallback to baseline xpi"
-            if ls extension/dist/firefox-signed/*.xpi 1> /dev/null 2>&1; then
-              cp extension/dist/firefox-signed/*.xpi release-ext-dist/edm-firefox.xpi
-            fi
+            npx web-ext sign --source-dir extension/dist/firefox --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --channel unlisted --artifacts-dir extension/dist/firefox-signed
+            cp extension/dist/firefox-signed/*.xpi release-ext-dist/edm-firefox.xpi
           fi
           if [ ! -f release-ext-dist/edm-firefox.xpi ] && [ -f extension/dist/edm-firefox.xpi ]; then
             cp extension/dist/edm-firefox.xpi release-ext-dist/
@@ -94,6 +92,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/ext-v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
-          gh release upload ${{ github.ref_name }} release-ext-dist/* --clobber || gh release create ${{ github.ref_name }} release-ext-dist/* --title "EDM Extension ${{ github.ref_name }}" --generate-notes
+          gh release upload "$REF_NAME" release-ext-dist/* --clobber || gh release create "$REF_NAME" release-ext-dist/* --title "EDM Extension $REF_NAME" --generate-notes

@@ -54,18 +54,6 @@ export const AutomationSettingsTab: React.FC<AutomationSettingsTabProps> = ({
             className="edm-checkbox"
           />
         </label>
-
-        <label className="px-4 py-3 flex items-center justify-between gap-4 cursor-pointer group">
-          <span className="text-xs font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">
-            Warn when disk free space falls below threshold (&lt; 2 GB)
-          </span>
-          <input
-            type="checkbox"
-            checked={settings.notifications.lowDiskSpace}
-            onChange={(e) => update("notifications", { lowDiskSpace: e.target.checked })}
-            className="edm-checkbox"
-          />
-        </label>
       </div>
 
       <AutomationPanel />

@@ -142,7 +142,7 @@ async fn test_ci_performance_regression_guard() {
     let url_cap = format!("http://{}/file.bin", addr_cap);
     let tmp = TempDir::new().unwrap();
     let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
-    let adp = AdaptiveEngine::new(store);
+    let adp = AdaptiveEngine::new(store).with_allow_loopback(true);
     let samples: Arc<Mutex<Vec<AdaptiveTelemetry>>> = Arc::new(Mutex::new(Vec::new()));
     let scb = samples.clone();
     let task = AdaptiveDownloadTask {

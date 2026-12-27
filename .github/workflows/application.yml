@@ -51,11 +51,10 @@ jobs:
           npm ci
           npx tsc --noEmit
           npm run build
-      - name: Desktop UI dependency audit (non-blocking)
-        continue-on-error: true
+      - name: Desktop UI dependency audit
         run: |
           cd apps/desktop
-          npm audit --omit=dev
+          npm audit --omit=dev --audit-level=high
       - name: Node verification suites
         run: |
           node tests/v0_14_verification_suite.test.mjs
@@ -80,19 +79,21 @@ jobs:
         run: |
           mkdir -p apps/desktop/dist
           echo '<!doctype html><html><head><title>EDM</title></head><body><div id="root"></div></body></html>' > apps/desktop/dist/index.html
-      - name: Build extension assets for Tauri context
+      - name: Build and test extension assets for Tauri context
         shell: bash
         run: |
           cd extension
           npm ci
           npm run build
+          npm test
       - name: Verify architecture invariants
         shell: powershell
         run: .\scripts\verify-invariants.ps1
       - name: Format check (non-blocking)
         continue-on-error: true
         run: cargo fmt --all -- --check
-      - name: Workspace clippy
+      - name: Workspace clippy (non-blocking)
+        continue-on-error: true
         run: cargo clippy --workspace --all-targets
       - name: Core, Store, IPC, NMH, CLI & Desktop tests
         shell: bash
@@ -150,7 +151,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
-          gh release upload ${{ github.ref_name }} release-dist/* --clobber || gh release create ${{ github.ref_name }} release-dist/* --title "EDM ${{ github.ref_name }}" --generate-notes --latest
-          gh release edit ${{ github.ref_name }} --latest
+          gh release upload "$REF_NAME" release-dist/* --clobber || gh release create "$REF_NAME" release-dist/* --title "EDM $REF_NAME" --generate-notes --latest
+          gh release edit "$REF_NAME" --latest

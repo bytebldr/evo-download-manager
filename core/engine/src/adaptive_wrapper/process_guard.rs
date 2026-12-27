@@ -71,10 +71,20 @@ impl FfmpegSupervisor {
             last_err
         });
 
-        let mut stdout_reader = BufReader::new(stdout).lines();
+        let mut stdout_reader = BufReader::new(stdout);
+        let mut line_buf = Vec::with_capacity(512);
 
-        while let Ok(Some(line)) = stdout_reader.next_line().await {
-            let line = line.trim();
+        loop {
+            line_buf.clear();
+            let n = match tokio::io::AsyncBufReadExt::read_until(&mut stdout_reader, b'\n', &mut line_buf).await {
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            if n == 0 {
+                break;
+            }
+            let owned = String::from_utf8_lossy(&line_buf);
+            let line = owned.trim();
             if line.starts_with("out_time_us=") {
                 let us_str = line.trim_start_matches("out_time_us=");
                 if let Ok(us) = us_str.parse::<u64>() {

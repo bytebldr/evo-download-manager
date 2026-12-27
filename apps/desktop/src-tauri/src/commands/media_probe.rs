@@ -156,19 +156,25 @@ async fn probe_with_ytdlp(url: &str) -> Result<MediaProbeInfo, String> {
     let bin = YtDlpPack::locate_binary()
         .ok_or_else(|| "yt-dlp binary not found for media stream probing".to_string())?;
 
-    let output = configure_hidden_command(
-        &bin,
-        [
-            "--dump-single-json",
-            "--no-warnings",
-            "--flat-playlist",
-            url,
-        ],
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        configure_hidden_command(
+            &bin,
+            [
+                "--dump-single-json",
+                "--no-warnings",
+                "--flat-playlist",
+                "--",
+                url,
+            ],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .output(),
     )
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped())
-    .output()
     .await
+    .map_err(|_| "yt-dlp media probe timed out after 30s".to_string())?
     .map_err(|e| format!("Failed to run yt-dlp: {}", e))?;
 
     if !output.status.success() {
@@ -307,6 +313,10 @@ async fn probe_with_ytdlp(url: &str) -> Result<MediaProbeInfo, String> {
 /// Probe a DASH `.mpd` manifest or media URL via `yt-dlp` for stream/track selection.
 #[command]
 pub async fn probe_media_streams(url: String) -> Result<MediaProbeInfo, String> {
+    let lower = url.trim().to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err("Only http:// and https:// URLs can be probed for media streams".into());
+    }
     validate_url_security(&url)?;
 
     let clean_path = url.split('?').next().unwrap_or("").to_ascii_lowercase();

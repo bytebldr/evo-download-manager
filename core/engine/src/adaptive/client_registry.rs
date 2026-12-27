@@ -27,6 +27,7 @@ impl ProxyKey {
 struct ClientKey {
     proxy: Option<ProxyKey>,
     timeout_secs: u64,
+    allow_loopback: bool,
 }
 
 #[derive(Clone)]
@@ -36,7 +37,11 @@ pub struct ClientPair {
 }
 
 impl ClientPair {
-    pub fn build(proxy: Option<&ProxyKey>, timeout_secs: u64) -> Result<Self, String> {
+    pub fn build(
+        proxy: Option<&ProxyKey>,
+        timeout_secs: u64,
+        allow_loopback: bool,
+    ) -> Result<Self, String> {
         let req_timeout = Duration::from_secs(timeout_secs.max(5));
         let parsed_proxy = match proxy {
             Some(p) if !p.url.is_empty() => Some(
@@ -61,6 +66,10 @@ impl ClientPair {
             .user_agent(DEFAULT_USER_AGENT);
         if let Some(ref p) = parsed_proxy {
             h1_builder = h1_builder.proxy(p.clone());
+        } else {
+            h1_builder = h1_builder.dns_resolver(Arc::new(crate::security::SafeDnsResolver {
+                allow_loopback,
+            }));
         }
         let h1_client = h1_builder
             .build()
@@ -85,6 +94,10 @@ impl ClientPair {
                 .user_agent(DEFAULT_USER_AGENT);
             if let Some(ref p) = parsed_proxy {
                 h2_builder = h2_builder.proxy(p.clone());
+            } else {
+                h2_builder = h2_builder.dns_resolver(Arc::new(crate::security::SafeDnsResolver {
+                    allow_loopback,
+                }));
             }
             let c = h2_builder
                 .build()
@@ -116,9 +129,10 @@ impl ClientPair {
     }
 }
 
-/// LRU-bounded registry of `(Option<ProxyKey>, timeout_secs)` -> `Arc<ClientPair>`.
+/// LRU-bounded registry of `(Option<ProxyKey>, timeout_secs, allow_loopback)` -> `Arc<ClientPair>`.
 pub struct ClientRegistry {
     inner: Mutex<ClientRegistryInner>,
+    allow_loopback: bool,
 }
 
 struct ClientRegistryInner {
@@ -129,12 +143,17 @@ struct ClientRegistryInner {
 
 impl ClientRegistry {
     pub fn new(capacity: usize) -> Self {
+        Self::new_with_policy(capacity, false)
+    }
+
+    pub fn new_with_policy(capacity: usize, allow_loopback: bool) -> Self {
         Self {
             inner: Mutex::new(ClientRegistryInner {
                 map: HashMap::new(),
                 order: VecDeque::new(),
                 capacity: capacity.max(1),
             }),
+            allow_loopback,
         }
     }
 
@@ -146,6 +165,7 @@ impl ClientRegistry {
         let key = ClientKey {
             proxy: proxy.cloned(),
             timeout_secs: timeout_secs.max(5),
+            allow_loopback: self.allow_loopback,
         };
         {
             let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -156,7 +176,7 @@ impl ClientRegistry {
             }
         }
 
-        let built = Arc::new(ClientPair::build(proxy, timeout_secs)?);
+        let built = Arc::new(ClientPair::build(proxy, timeout_secs, self.allow_loopback)?);
 
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(existing) = inner.map.get(&key).cloned() {
@@ -200,11 +220,13 @@ mod tests {
         assert_eq!(inner.map.len(), 2);
         assert!(inner.map.contains_key(&ClientKey {
             proxy: Some(p1),
-            timeout_secs: 20
+            timeout_secs: 20,
+            allow_loopback: false,
         }));
         assert!(inner.map.contains_key(&ClientKey {
             proxy: Some(p3),
-            timeout_secs: 20
+            timeout_secs: 20,
+            allow_loopback: false,
         }));
     }
 }

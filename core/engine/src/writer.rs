@@ -179,15 +179,22 @@ impl FileWriter {
 
         std::fs::rename(&self.part_path, &self.final_path)?;
 
-        // Attach Windows Mark-of-the-Web (Zone.Identifier)
+        // Attach Windows Mark-of-the-Web (Zone.Identifier) without signed query tokens or CRLF.
         #[cfg(windows)]
         if let Some(source_url) = referer_or_url {
+            let safe_source: String = source_url
+                .split('?')
+                .next()
+                .unwrap_or(source_url)
+                .chars()
+                .filter(|c| *c != '\r' && *c != '\n')
+                .collect();
             let zone_stream_path = format!("{}:Zone.Identifier", self.final_path.to_string_lossy());
             if let Ok(mut zone_file) = File::create(&zone_path_str(&zone_stream_path)) {
                 let _ = writeln!(
                     zone_file,
                     "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}",
-                    source_url
+                    safe_source
                 );
             }
         }

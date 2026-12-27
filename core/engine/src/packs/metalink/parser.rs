@@ -41,6 +41,7 @@ pub fn parse_metalink(xml: &str) -> Result<Vec<MetalinkFile>, String> {
         let filename = extract_attr(&attrs, "name")
             .map(|s| decode_xml_entities(&s).trim().to_string())
             .filter(|s| !s.is_empty())
+            .map(|s| crate::sanitizer::Sanitizer::sanitize_filename(&s))
             .ok_or_else(|| {
                 "Metalink <file> element missing non-empty 'name' attribute".to_string()
             })?;
@@ -95,6 +96,14 @@ fn parse_urls(file_inner: &str) -> Vec<MetalinkUrl> {
         cursor = next_pos;
         let url = decode_xml_entities(&inner).trim().to_string();
         if url.is_empty() {
+            continue;
+        }
+        let lower = url.to_ascii_lowercase();
+        if !(lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("ftp://")
+            || lower.starts_with("magnet:"))
+        {
             continue;
         }
 

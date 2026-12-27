@@ -1,0 +1,474 @@
+/* ─────────────────────────────────────────────────────────────
+   EDM Extension — High-Fidelity Desktop Parity Design System
+   Exact match to EDM Desktop (Tailwind / 3D Tactile Frame Engine)
+   ───────────────────────────────────────────────────────────── */
+
+:root,
+[data-palette="violet"] {
+  --bg-chassis: #08070B;
+  --bg-sidebar: #08070B;
+  --bg-header: #0B0A10;
+  --bg-panel: #111017;
+  --bg-card: #121118;
+  --bg-card-hover: #181622;
+  --bg-input: rgba(255, 255, 255, 0.03);
+  --bg-row-alt: rgba(255, 255, 255, 0.025);
+  --border-dim: rgba(255, 255, 255, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-specular: rgba(255, 255, 255, 0.08);
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #8E8E98;
+  --btn-contrast-bg: #F4F4F5;
+  --btn-contrast-text: #09090B;
+  --btn-contrast-hover: #FFFFFF;
+  --accent: #8B5CF6;
+  --accent-hover: #A78BFA;
+  --accent-pressed: #7C3AED;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(139, 92, 246, 0.25);
+  --accent-badge-bg: rgba(139, 92, 246, 0.14);
+  --accent-badge-border: rgba(139, 92, 246, 0.32);
+  --accent-badge-text: #C4B5FD;
+  --shadow-depth: 0 16px 32px -8px rgba(0, 0, 0, 0.65);
+  --shadow-inset-bevel: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  --success: #10B981;
+  --warning: #F59E0B;
+  --danger: #EF4444;
+}
+
+[data-palette="blue"] {
+  --accent: #2563EB;
+  --accent-hover: #3B82F6;
+  --accent-pressed: #1D4ED8;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(37, 99, 235, 0.25);
+  --accent-badge-bg: rgba(37, 99, 235, 0.14);
+  --accent-badge-border: rgba(37, 99, 235, 0.32);
+  --accent-badge-text: #93C5FD;
+}
+
+[data-palette="emerald"] {
+  --accent: #10B981;
+  --accent-hover: #34D399;
+  --accent-pressed: #059669;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(16, 185, 129, 0.35);
+  --accent-badge-bg: rgba(16, 185, 129, 0.16);
+  --accent-badge-border: rgba(16, 185, 129, 0.35);
+  --accent-badge-text: #34D399;
+}
+
+[data-palette="amber"] {
+  --accent: #F59E0B;
+  --accent-hover: #FBBF24;
+  --accent-pressed: #D97706;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(245, 158, 11, 0.35);
+  --accent-badge-bg: rgba(245, 158, 11, 0.16);
+  --accent-badge-border: rgba(245, 158, 11, 0.35);
+  --accent-badge-text: #FBBF24;
+}
+
+[data-palette="violet"] {
+  --accent: #8B5CF6;
+  --accent-hover: #A78BFA;
+  --accent-pressed: #7C3AED;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(139, 92, 246, 0.35);
+  --accent-badge-bg: rgba(139, 92, 246, 0.16);
+  --accent-badge-border: rgba(139, 92, 246, 0.35);
+  --accent-badge-text: #A78BFA;
+}
+
+[data-palette="rose"] {
+  --accent: #F43F5E;
+  --accent-hover: #FB7185;
+  --accent-pressed: #E11D48;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(244, 63, 94, 0.35);
+  --accent-badge-bg: rgba(244, 63, 94, 0.16);
+  --accent-badge-border: rgba(244, 63, 94, 0.35);
+  --accent-badge-text: #FB7185;
+}
+
+[data-palette="titanium"] {
+  --accent: #64748B;
+  --accent-hover: #94A3B8;
+  --accent-pressed: #475569;
+  --accent-on: #FFFFFF;
+  --accent-glow: rgba(100, 116, 139, 0.30);
+  --accent-badge-bg: rgba(100, 116, 139, 0.18);
+  --accent-badge-border: rgba(100, 116, 139, 0.35);
+  --accent-badge-text: #CBD5E1;
+}
+
+/* Global Reset & Accessible Focus Rings */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: var(--accent-badge-bg);
+  color: var(--text-primary);
+}
+
+body {
+  width: 430px;
+  min-width: 430px;
+  max-width: 430px;
+  height: 590px;
+  background: var(--bg-chassis);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* ── Clean 1px Alpha-Bordered Buttons ── */
+.btn-3d {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.btn-3d:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+.btn-3d:active {
+  transform: scale(0.97);
+}
+
+.btn-primary,
+.btn-primary-3d {
+  background: var(--btn-contrast-bg);
+  color: var(--btn-contrast-text);
+  border: 1px solid transparent;
+  box-shadow: none;
+  font-weight: 600;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+.btn-primary:hover,
+.btn-primary-3d:hover {
+  background: var(--btn-contrast-hover);
+  filter: none;
+}
+.btn-primary:active,
+.btn-primary-3d:active {
+  transform: scale(0.98);
+}
+
+/* ── Unified Header (Matches Desktop header-3d) ── */
+.header {
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border-dim);
+  padding: 10px 14px 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+}
+
+.header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.brand img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.pro-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-badge-bg);
+  border: 1px solid var(--accent-badge-border);
+  color: var(--accent-badge-text);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.open-edm-btn {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.open-edm-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+.open-edm-btn:active {
+  transform: scale(0.97);
+}
+
+.connection-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.connection-indicator:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-strong);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.dot-connected {
+  background-color: #10B981;
+}
+.dot-connecting {
+  background-color: #F59E0B;
+  animation: pulse 1.5s infinite;
+}
+.dot-waking {
+  background-color: #3B82F6;
+  animation: pulse 1s infinite;
+}
+.dot-asleep {
+  background-color: #8B5CF6;
+}
+.dot-failed {
+  background-color: #EF4444;
+}
+.dot-reconnecting {
+  background-color: #38BDF8;
+  animation: pulse 1.5s infinite;
+}
+
+/* ── Compact Nav Bar + Power Toggle ── */
+.nav-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nav-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.tab-divider {
+  color: rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+  user-select: none;
+  padding: 0 2px;
+}
+.tab-btn {
+  flex: 0 0 auto;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 10px;
+  cursor: pointer;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  position: relative;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.nav-right-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-right-actions .btn-add-pill {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: none;
+  box-shadow: inset 0 0 0 1px var(--accent-badge-border);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.nav-right-actions .btn-add-pill svg {
+  color: var(--accent-badge-text);
+}
+.nav-right-actions .btn-add-pill:hover {
+  background: var(--bg-card-hover);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.power-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 58px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: none;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+#edmGlobalTooltip {
+  position: fixed;
+  z-index: 99999;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #0F1422;
+  border: 1px solid var(--accent-badge-border);
+  color: #F8FAFC;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+#edmGlobalTooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.power-toggle-btn.is-on {
+  color: #34D399;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.35);
+}
+.power-toggle-btn.is-on:hover {
+  background: var(--bg-card-hover);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.55);
+}
+.power-toggle-btn.is-off {
+  color: #F87171;
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.35);
+}
+.power-toggle-btn.is-off:hover {
+  background: var(--bg-card-hover);
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.55);
+}
+.tab-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+.tab-btn.active {
+  color: var(--text-primary);
+  font-weight: 600;
+  background: var(--bg-card);
+  box-shadow: inset 0 0 0 1px var(--accent-badge-border);
+}
+.tab-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  padding: 0 5px;
+  border-radius: 5px;
+}
+.tab-btn.active .tab-badge {
+  background: var(--accent-badge-bg);
+  border: 1px solid var(--accent-badge-border);
+  color: var(--accent-badge-text);
+}

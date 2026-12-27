@@ -1,0 +1,350 @@
+    :root {
+      --bg-canvas: #F3F1EB;
+      --bg-surface: #ECE9E0;
+      --border-hairline: #D6D2C7;
+      --ink-primary: #0E0E11;
+      --ink-muted: #5E5D58;
+
+      --edm-bg: #09090D;
+      --edm-surface: #0E0E14;
+      --edm-surface-2: #14141C;
+      --edm-border: #22222E;
+      --edm-violet: #8B5CF6;
+      --edm-violet-bright: #9D74FF;
+      --edm-emerald: #10B981;
+      --edm-cyan: #38BDF8;
+      --edm-amber: #D97706;
+    }
+
+    /* Smooth Darkroom Mode Transition for Stage 04 */
+    body.darkroom-active {
+      --bg-canvas: #07070A;
+      --bg-surface: #0E0E14;
+      --border-hairline: #1C1C24;
+      --ink-primary: #F3F1EB;
+      --ink-muted: #8E8D99;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html.lenis, html.lenis body {
+      height: auto;
+    }
+
+    .lenis.lenis-smooth {
+      scroll-behavior: auto !important;
+    }
+
+    .lenis.lenis-smooth [data-lenis-prevent] {
+      overscroll-behavior: contain;
+    }
+
+    .lenis.lenis-stopped {
+      overflow: hidden;
+    }
+
+    html {
+      background-color: var(--bg-canvas);
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: 'Bricolage Grotesque', -apple-system, sans-serif;
+      transition: background-color 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+                  color 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-display {
+      font-family: 'Bricolage Grotesque', sans-serif;
+      letter-spacing: -0.04em;
+    }
+
+    .font-serif-editorial {
+      font-family: 'Instrument Serif', Georgia, serif;
+      letter-spacing: -0.01em;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hairline-b {
+      border-bottom: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-t {
+      border-top: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-r {
+      border-right: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-l {
+      border-left: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+    .hairline-all {
+      border: 1px solid var(--border-hairline);
+      transition: border-color 0.65s ease;
+    }
+
+    .text-ink { color: var(--ink-primary); transition: color 0.65s ease; }
+    .text-muted { color: var(--ink-muted); transition: color 0.65s ease; }
+    .bg-canvas { background-color: var(--bg-canvas); transition: background-color 0.65s ease; }
+    .bg-surface { background-color: var(--bg-surface); transition: background-color 0.65s ease; }
+
+    /* Authentic EDM App Elevation & Surfaces */
+    .edm-window {
+      background: #0A0A0F;
+      border: 1px solid #232330;
+      border-radius: 14px;
+      color: #F4F4F6;
+      box-shadow:
+        0 32px 70px -16px rgba(0, 0, 0, 0.42),
+        0 12px 24px -8px rgba(0, 0, 0, 0.32),
+        0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      font-family: 'Bricolage Grotesque', sans-serif;
+    }
+
+    body.darkroom-active .edm-window {
+      box-shadow:
+        0 36px 90px -16px rgba(0, 0, 0, 0.9),
+        0 0 0 1px rgba(139, 92, 246, 0.22),
+        0 0 60px -20px rgba(139, 92, 246, 0.18);
+    }
+
+    /* Scrollytelling Stage Transitions */
+    .stage-panel {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(0, 28px, 0) scale(0.96);
+      transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
+    }
+
+    .stage-panel.is-active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+
+    .stage-panel.is-past {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(0, -24px, 0) scale(0.97);
+    }
+
+    @media (max-width: 1023px) {
+      .stage-panel {
+        position: relative;
+        inset: auto;
+        display: flex !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        transform: none !important;
+        width: 100%;
+        justify-content: center;
+      }
+      .stage-panel.is-past {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        transform: none !important;
+      }
+      .stage-trigger {
+        padding-top: 2.25rem !important;
+        padding-bottom: 2.25rem !important;
+      }
+    }
+
+    /* Flytray Shimmer Pulse (Screenshot 3 faithful detail) */
+    @keyframes flytrayShimmer {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(360%); }
+    }
+
+    .flytray-shimmer {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 32%;
+      background: linear-gradient(90deg, transparent, rgba(157, 116, 255, 0.85), rgba(255, 255, 255, 0.75), rgba(157, 116, 255, 0.6), transparent);
+      animation: flytrayShimmer 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
+    }
+
+    .pulse-dot {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+
+    /* Hero Logo Card Animations */
+    @keyframes edmGlowPulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.95); }
+      50% { opacity: 0.9; transform: scale(1.08); }
+    }
+
+    @keyframes edmRingSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes edmBeamSweep {
+      0% { transform: translateX(-100%); opacity: 0; }
+      20% { opacity: 0.75; }
+      80% { opacity: 0.75; }
+      100% { transform: translateX(220%); opacity: 0; }
+    }
+
+    .edm-glow-pulse {
+      animation: edmGlowPulse 3.6s ease-in-out infinite;
+    }
+
+    .edm-ring-spin {
+      animation: edmRingSpin 18s linear infinite;
+    }
+
+    .edm-beam-sweep {
+      animation: edmBeamSweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .edm-glow-pulse,
+      .edm-ring-spin,
+      .edm-beam-sweep,
+      .pulse-dot {
+        animation: none !important;
+      }
+    }
+
+    /* Live Demo Flytray Toast in bottom-right of browser viewport */
+    #live-flytray-toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      width: min(390px, calc(100vw - 32px));
+      z-index: 90;
+      transform: translate3d(0, 140%, 0);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.35s ease;
+    }
+
+    #live-flytray-toast.is-open {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Reduced motion accessibility */
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .flytray-shimmer, .pulse-dot { animation: none; }
+      .stage-panel { transition: opacity 0.2s ease; transform: none !important; }
+    }
+
+    /* Mobile responsive adjustments for scrollytelling */
+    @media (max-width: 1023px) {
+      .stage-panel {
+        position: relative;
+        inset: auto;
+        opacity: 1;
+        pointer-events: auto;
+        transform: none !important;
+        display: none;
+      }
+      .stage-panel.is-active {
+        display: flex;
+      }
+    }
+
+    /* Custom Editorial Scrollbar */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(139, 92, 246, 0.45) var(--bg-canvas);
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(139, 92, 246, 0.35);
+      border-radius: 999px;
+      border: 2px solid var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(139, 92, 246, 0.65);
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    /* Cross-Document View Transitions + Smooth Page Enter */
+    @view-transition {
+      navigation: auto;
+    }
+    ::view-transition-old(root) {
+      animation: edmPageOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+    }
+    ::view-transition-new(root) {
+      animation: edmPageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes edmPageOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    @keyframes edmPageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main, #top {
+      animation: edmPageIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root),
+      main, #top {
+        animation: none !important;
+      }
+    }
+
+    /* Solid opaque header & mobile menu (Tailwind CDN ignores /opacity on custom .bg-canvas) */
+    header {
+      background-color: var(--bg-canvas) !important;
+    }
+    #mobile-nav-menu {
+      background-color: var(--bg-canvas) !important;
+      z-index: 60;
+    }
+    .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }
+    body.darkroom-active header,
+    body.darkroom-active #mobile-nav-menu,
+    body.darkroom-active .pipeline-stepper {
+      background-color: var(--bg-canvas) !important;
+    }

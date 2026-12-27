@@ -312,7 +312,7 @@ async fn run_standard_engine(url: &str, connections: u32, file_size: u64) -> Run
 async fn run_adaptive_fixed_n(url: &str, connections: u32, file_size: u64) -> RunMetrics {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let cfg = AdaptiveConfig {
         initial_connections: connections,
         min_connections: connections,
@@ -501,7 +501,7 @@ async fn test_phase3_adaptive_convergence_and_integrity() {
 
     let tmp = TempDir::new().unwrap();
     let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
-    let engine = AdaptiveEngine::new(store);
+    let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let task = AdaptiveDownloadTask {
         id: Uuid::new_v4(),
         url: url.clone(),

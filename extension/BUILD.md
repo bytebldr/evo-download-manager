@@ -20,8 +20,8 @@
    ```
 
 ## Build Outputs
-- `dist/firefox/` — Unpacked Firefox MV3 extension directory (`manifest.json` from `manifest.firefox.json`, unminified `.js` bundles, HTML/CSS/PNG assets).
+- `dist/firefox/` — Unpacked Firefox MV3 extension directory (`manifest.json` from `manifest.firefox.json`, unminified `.js` bundles, HTML/CSS/PNG assets). Does **not** contain a nested `.xpi`.
 - `dist/edm-firefox.xpi` — Packaged Firefox add-on archive built from `dist/firefox/`.
-- `dist/edm-firefox-source.zip` — Clean source archive containing `src/`, `manifest.firefox.json`, `package.json`, `package-lock.json`, `build.js`, and `BUILD.md`.
+- `dist/edm-firefox-source.zip` — Clean source archive containing `src/`, `icons/`, `tsconfig.json`, `manifest.firefox.json`, `manifest.chromium.json`, `package.json`, `package-lock.json`, `build.js`, and `BUILD.md`.
 - `dist/chromium/` — Unpacked Chromium MV3 extension directory.
 - `dist/edm-extension-chromium.zip` — Store-compliant Chromium package (strips `key` and YouTube main-world helper).

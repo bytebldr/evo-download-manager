@@ -60,17 +60,10 @@ impl MediaGrabber {
                 // The next non-empty, non-comment line is the variant URL
                 if let Some(url_line) = lines.get(i + 1) {
                     if !url_line.starts_with('#') && !url_line.is_empty() {
-                        let full_url = if url_line.starts_with("http://")
-                            || url_line.starts_with("https://")
-                        {
-                            url_line.to_string()
-                        } else {
-                            format!(
-                                "{}/{}",
-                                base_url.trim_end_matches('/'),
-                                url_line.trim_start_matches('/')
-                            )
-                        };
+                        let full_url = url::Url::parse(base_url)
+                            .and_then(|b| b.join(url_line))
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|_| url_line.to_string());
 
                         let quality = resolution.clone().unwrap_or_else(|| {
                             if let Some(bw) = bandwidth {
@@ -95,13 +88,30 @@ impl MediaGrabber {
         Ok(variants)
     }
 
+    async fn read_text_bounded(resp: reqwest::Response, max_bytes: usize) -> Result<String, String> {
+        use futures_util::StreamExt;
+        let mut buf = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| e.to_string())?;
+            if buf.len().saturating_add(bytes.len()) > max_bytes {
+                return Err(format!("Media response exceeded {} byte limit", max_bytes));
+            }
+            buf.extend_from_slice(&bytes);
+        }
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+
     /// Fetches and probes a media URL (HLS playlist, DASH manifest, or direct stream)
     pub async fn probe_media_stream(
         url: &str,
         client: &reqwest::Client,
     ) -> Result<(Vec<StreamVariant>, bool), String> {
         let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("Media probe returned HTTP {}", resp.status().as_u16()));
+        }
+        let text = Self::read_text_bounded(resp, 4 * 1024 * 1024).await?;
         if Self::is_drm_protected(&text) {
             return Ok((Vec::new(), true));
         }
@@ -163,7 +173,7 @@ mod tests {
             1080p.m3u8
         "#;
         let variants =
-            MediaGrabber::parse_hls_master(plain_hls, "https://cdn.example.com/video").unwrap();
+            MediaGrabber::parse_hls_master(plain_hls, "https://cdn.example.com/video/").unwrap();
         assert_eq!(variants.len(), 2);
         assert_eq!(variants[0].quality, "1280x720");
         assert_eq!(variants[0].url, "https://cdn.example.com/video/720p.m3u8");

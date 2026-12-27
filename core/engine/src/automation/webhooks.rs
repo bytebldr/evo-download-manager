@@ -46,16 +46,20 @@ pub fn validate_webhook_url(raw: &str) -> Result<Url, String> {
     }
 }
 
-/// POST a JSON completion payload to `url` with a 10-second timeout and safe redirect policy.
+/// POST a JSON completion payload to `url` with a 10-second timeout, DNS-pinned SSRF check, and safe redirect policy.
 pub async fn dispatch_completion_webhook(url: &str, payload: Value) -> Result<u16, String> {
     let parsed = validate_webhook_url(url)?;
-    post_webhook(parsed, payload).await
+    crate::security::validate_resolved_host_not_private(&parsed).await?;
+    post_webhook(parsed, payload, false).await
 }
 
-async fn post_webhook(parsed: Url, payload: Value) -> Result<u16, String> {
+async fn post_webhook(parsed: Url, payload: Value, allow_loopback: bool) -> Result<u16, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        .dns_resolver(std::sync::Arc::new(crate::security::SafeDnsResolver {
+            allow_loopback,
+        }))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 5 {
                 return attempt.error("Too many webhook redirects");
             }
@@ -63,9 +67,18 @@ async fn post_webhook(parsed: Url, payload: Value) -> Result<u16, String> {
             if next.scheme() != "http" && next.scheme() != "https" {
                 return attempt.error("Blocked non-HTTP webhook redirect");
             }
-            if next
-                .host_str()
-                .is_some_and(crate::security::is_private_or_loopback_host)
+            if attempt
+                .previous()
+                .last()
+                .is_some_and(|prev| prev.scheme() == "https")
+                && next.scheme() == "http"
+            {
+                return attempt.error("Blocked HTTPS-to-HTTP downgrade webhook redirect");
+            }
+            if !allow_loopback
+                && next
+                    .host_str()
+                    .is_some_and(crate::security::is_private_or_loopback_host)
             {
                 return attempt.error("Blocked webhook redirect to private/loopback host");
             }
@@ -141,7 +154,7 @@ mod tests {
             .await
             .is_err());
         let parsed = Url::parse(&url).unwrap();
-        let status = post_webhook(parsed, json!({ "event": "edm.test" }))
+        let status = post_webhook(parsed, json!({ "event": "edm.test" }), true)
             .await
             .unwrap();
         assert_eq!(status, 200);

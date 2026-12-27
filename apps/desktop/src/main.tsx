@@ -24,13 +24,13 @@ function resolveLifecycleRoute(): LifecycleRoute | null {
 
 const App = React.lazy(() => import("./App"));
 const I18nProvider = React.lazy(() =>
-  import("./features/i18n").then((m) => ({ default: m.I18nProvider }))
+  import("./features/languages").then((m) => ({ default: m.I18nProvider }))
 );
 const LifecycleApp = React.lazy(() =>
   import("./lifecycle").then((m) => ({ default: m.LifecycleApp }))
 );
-const TrayFlyout = React.lazy(() => import("./components/TrayFlyout"));
-const AddDownloadPopup = React.lazy(() => import("./components/AddDownloadPopup"));
+const TrayFlyout = React.lazy(() => import("./components/layout/TrayFlyout"));
+const AddDownloadPopup = React.lazy(() => import("./components/modals/AddDownloadPopup"));
 
 interface ErrorBoundaryProps {
   children: ReactNode;

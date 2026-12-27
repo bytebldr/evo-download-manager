@@ -53,16 +53,19 @@ pub fn register_native_messaging_host() {
         }
     }
 
-    let mut walk_dir = current_dir.to_path_buf();
-    for _ in 0..6 {
-        candidates.push(walk_dir.join("edm-nmh.exe"));
-        candidates.push(walk_dir.join("target").join("release").join("edm-nmh.exe"));
-        candidates.push(walk_dir.join("target").join("debug").join("edm-nmh.exe"));
-        candidates.push(walk_dir.join("resources").join("edm-nmh.exe"));
-        if let Some(p) = walk_dir.parent() {
-            walk_dir = p.to_path_buf();
-        } else {
-            break;
+    #[cfg(debug_assertions)]
+    {
+        let mut walk_dir = current_dir.to_path_buf();
+        for _ in 0..6 {
+            candidates.push(walk_dir.join("edm-nmh.exe"));
+            candidates.push(walk_dir.join("target").join("release").join("edm-nmh.exe"));
+            candidates.push(walk_dir.join("target").join("debug").join("edm-nmh.exe"));
+            candidates.push(walk_dir.join("resources").join("edm-nmh.exe"));
+            if let Some(p) = walk_dir.parent() {
+                walk_dir = p.to_path_buf();
+            } else {
+                break;
+            }
         }
     }
 

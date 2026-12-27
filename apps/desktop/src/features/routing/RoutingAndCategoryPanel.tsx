@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Tooltip } from "../../components/Tooltip";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { Globe, FolderCog, Plus, Power, Trash2, Check, Search } from "lucide-react";
 
 export interface DomainProxyRule {

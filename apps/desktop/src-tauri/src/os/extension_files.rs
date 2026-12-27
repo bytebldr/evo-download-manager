@@ -103,12 +103,16 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
             source_candidates.push(parent.join("resources").join("chromium"));
         }
     }
-    source_candidates.push(PathBuf::from("extension"));
-    source_candidates.push(PathBuf::from("../../extension"));
-    source_candidates.push(PathBuf::from("../../../extension"));
-    source_candidates.push(PathBuf::from("extension/dist/chromium"));
-    source_candidates.push(PathBuf::from("../../extension/dist/chromium"));
-    source_candidates.push(PathBuf::from("../../../extension/dist/chromium"));
+    // Avoid trusting relative CWD paths in release builds; allow only in debug/dev runs.
+    #[cfg(debug_assertions)]
+    {
+        source_candidates.push(PathBuf::from("extension"));
+        source_candidates.push(PathBuf::from("../../extension"));
+        source_candidates.push(PathBuf::from("../../../extension"));
+        source_candidates.push(PathBuf::from("extension/dist/chromium"));
+        source_candidates.push(PathBuf::from("../../extension/dist/chromium"));
+        source_candidates.push(PathBuf::from("../../../extension/dist/chromium"));
+    }
 
     let mut found_source = None;
     for candidate in &source_candidates {
@@ -138,6 +142,15 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
                     if let Some(files_map) = hashes_json.get("files").and_then(|f| f.as_object()) {
                         let mut all_ok = true;
                         for (filename, expected_hash_val) in files_map {
+                            // Require basename-only entries to prevent path traversal via manifest keys.
+                            if filename.is_empty()
+                                || filename.contains(['/', '\\', '\0', ':'])
+                                || filename == "."
+                                || filename == ".."
+                            {
+                                all_ok = false;
+                                break;
+                            }
                             let expected_hash_str = match expected_hash_val.as_str() {
                                 Some(s) => s,
                                 None => {
@@ -173,11 +186,18 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
                             }
 
                             let dest_file = target_dir.join(filename);
-                            let _ = std::fs::write(&dest_file, &file_bytes);
+                            if let Err(e) = std::fs::write(&dest_file, &file_bytes) {
+                                tracing::warn!("Failed writing extension file {:?}: {}", dest_file, e);
+                                all_ok = false;
+                                break;
+                            }
                         }
                         if all_ok {
-                            let _ = std::fs::copy(&hashes_path, target_dir.join("hashes.json"));
-                            copied_from_disk = true;
+                            if let Err(e) = std::fs::copy(&hashes_path, target_dir.join("hashes.json")) {
+                                tracing::warn!("Failed copying hashes.json: {}", e);
+                            } else {
+                                copied_from_disk = true;
+                            }
                         }
                     }
                 }

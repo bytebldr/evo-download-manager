@@ -1,7 +1,19 @@
-// EDM Content Script — Media Sniffer, Floating Video Overlay & Bypass Coordinator
+﻿// EDM Content Script — Media Sniffer, Floating Video Overlay & Bypass Coordinator
 
 import { isVisibleElement, queryAllDeep } from "./utils/dom";
+import {
+  cleanMediaTitle,
+  detectFormat,
+  formatBytes,
+  collectPageLinks,
+  extractVideoPoster,
+  type DetectedMedia,
+  type CollectedPageLink,
+} from "./content/mediaUtils";
+import { ensureYoutubeCustomStyles } from "./content/youtubeStyles";
+import { openSmartMenu } from "./content/smartMenu";
 
+export type { DetectedMedia, CollectedPageLink };
 // 1. Download Interception Bypass Coordinator (Alt / Shift Key)
 let isAltPressed = false;
 
@@ -35,49 +47,9 @@ window.addEventListener("click", (e) => {
   }
 }, true);
 
-// 2. Media Sniffer Data Structures
-export interface DetectedMedia {
-  url: string;
-  title: string;
-  type: "video" | "audio" | "stream";
-  format?: string;
-  duration?: number;
-  quality?: string;
-}
-
 const detectedMediaMap = new Map<string, DetectedMedia>();
 let isMediaReportPending = false;
 
-function cleanMediaTitle(raw: string | null | undefined, fallbackUrl: string): string {
-  if (raw && raw.trim().length > 1) {
-    return raw.trim().replace(/[\\/:*?"<>|]/g, "_");
-  }
-  try {
-    const u = new URL(fallbackUrl);
-    const lastPart = u.pathname.split("/").pop() || "media";
-    return decodeURIComponent(lastPart).replace(/[\\/:*?"<>|]/g, "_");
-  } catch {
-    return document.title.replace(/[\\/:*?"<>|]/g, "_") || "media_file";
-  }
-}
-
-function detectFormat(url: string): string {
-  const clean = url.split("?")[0].toLowerCase();
-  if (clean.endsWith(".m3u8")) return "HLS (m3u8)";
-  if (clean.endsWith(".mpd")) return "DASH (mpd)";
-  if (clean.endsWith(".mp4")) return "MP4";
-  if (clean.endsWith(".webm")) return "WebM";
-  if (clean.endsWith(".mkv")) return "MKV";
-  if (clean.endsWith(".mov")) return "MOV";
-  if (clean.endsWith(".ts")) return "TS Stream";
-  if (clean.endsWith(".mp3")) return "MP3 Audio";
-  if (clean.endsWith(".flac")) return "FLAC";
-  if (clean.endsWith(".wav")) return "WAV";
-  if (clean.endsWith(".m4a")) return "M4A";
-  if (clean.endsWith(".aac")) return "AAC";
-  if (url.includes("blob:")) return "Media Stream (Blob)";
-  return "Media";
-}
 
 function registerMedia(url: string, titleHint?: string, type: "video" | "audio" | "stream" = "video", duration?: number, quality?: string) {
   if (!url || typeof url !== "string") return;
@@ -192,7 +164,7 @@ const mutationObserver = new MutationObserver(() => {
   mutationThrottleTimer = setTimeout(() => {
     mutationThrottleTimer = null;
     scanDOMForMedia();
-    injectYoutubePillIfNeeded();
+    injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
   }, 350);
 });
 
@@ -201,12 +173,16 @@ mutationObserver.observe(document.documentElement, {
   subtree: true,
 });
 
-// ─────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // 6. YOUTUBE QUICK DOWNLOAD PILL (NEXT TO SUBSCRIBE BUTTON)
-// ─────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 let isYoutubePillEnabled = true;
 let isMasterExtensionEnabled = true;
-let pillAbortController: AbortController | null = null;
+import {
+  removeYoutubePill,
+  injectYoutubePillIfNeeded,
+  clearCachedStreamData,
+} from "./content/youtubePill";
 
 // Load user preference for YouTube pill & master extension toggle
 chrome.storage.local.get(["edm_youtube_pill_enabled", "edm_extension_enabled"], (res) => {
@@ -215,7 +191,7 @@ chrome.storage.local.get(["edm_youtube_pill_enabled", "edm_extension_enabled"], 
   if (!isMasterExtensionEnabled || !isYoutubePillEnabled) {
     removeYoutubePill();
   } else {
-    injectYoutubePillIfNeeded();
+    injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
   }
 });
 
@@ -228,7 +204,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
       isMasterExtensionEnabled = changes.edm_extension_enabled.newValue !== false;
     }
     if (isMasterExtensionEnabled && isYoutubePillEnabled) {
-      injectYoutubePillIfNeeded();
+      injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
     } else {
       removeYoutubePill();
     }
@@ -237,971 +213,43 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 window.addEventListener("DOMContentLoaded", () => {
   scanDOMForMedia();
-  injectYoutubePillIfNeeded();
+  injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
 });
 
 window.addEventListener("load", () => {
   scanDOMForMedia();
-  injectYoutubePillIfNeeded();
+  injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
 });
 
 setInterval(() => {
   if (document.visibilityState !== "visible") return;
   scanDOMForMedia();
-  injectYoutubePillIfNeeded();
+  injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
 }, 1500);
 
-function removeYoutubePill() {
-  pillAbortController?.abort();
-  pillAbortController = null;
-  document.querySelectorAll(".edm-yt-pill-wrapper").forEach((el) => el.remove());
-  document.getElementById("edm-yt-dropdown-portal")?.remove();
-}
-
-function ensureYoutubeCustomStyles() {
-  if (document.getElementById("edm-yt-styles")) return;
-  const style = document.createElement("style");
-  style.id = "edm-yt-styles";
-  style.textContent = `
-    /* Permanent suppression of any floating video overlay badges */
-    .edm-floating-media-badge,
-    #edm-floating-overlay,
-    [class*="edm-floating"],
-    .html5-video-player .edm-floating-media-badge,
-    ytd-player .edm-floating-media-badge {
-      display: none !important;
-      opacity: 0 !important;
-      pointer-events: none !important;
-      visibility: hidden !important;
-      width: 0 !important;
-      height: 0 !important;
-      position: absolute !important;
-      left: -9999px !important;
-      z-index: -9999 !important;
-    }
-
-    #edm-yt-download-pill {
-      position: relative !important;
-      display: inline-flex !important;
-      align-items: center !important;
-      vertical-align: middle !important;
-      margin-left: 10px !important;
-      max-width: none !important;
-      flex-shrink: 0 !important;
-      min-width: 0 !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-dropdown-menu,
-    .edm-yt-dropdown-menu {
-      z-index: 2147483647 !important;
-      width: 310px !important;
-      min-width: 310px !important;
-      max-width: 310px !important;
-      box-sizing: border-box !important;
-      overflow-x: hidden !important;
-      background: linear-gradient(180deg, #181c24 0%, #0d1017 100%) !important;
-      border: 1px solid rgba(255, 255, 255, 0.16) !important;
-      border-radius: 12px !important;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
-      padding: 10px !important;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
-    }
-
-    .edm-yt-dropdown-menu:popover-open {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 6px !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-dropdown-menu::-webkit-scrollbar {
-      width: 5px !important;
-    }
-    #edm-yt-download-pill .edm-yt-dropdown-menu::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.22) !important;
-      border-radius: 4px !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-header,
-    .edm-yt-header {
-      width: 288px !important;
-      max-width: 288px !important;
-      min-width: 0 !important;
-      box-sizing: border-box !important;
-      overflow: hidden !important;
-      padding: 4px 8px 8px 8px !important;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
-      margin-bottom: 4px !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-title-text,
-    .edm-yt-title-text {
-      display: block !important;
-      width: 272px !important;
-      max-width: 272px !important;
-      min-width: 0 !important;
-      white-space: nowrap !important;
-      overflow: hidden !important;
-      text-overflow: ellipsis !important;
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      color: #ffffff !important;
-      line-height: 1.3 !important;
-      box-sizing: border-box !important;
-      cursor: default !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-subtitle,
-    .edm-yt-subtitle {
-      font-size: 10px !important;
-      color: #3b82f6 !important;
-      font-weight: 600 !important;
-      margin-top: 2px !important;
-      display: block !important;
-      white-space: nowrap !important;
-      overflow: hidden !important;
-      text-overflow: ellipsis !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-sec-header,
-    .edm-yt-sec-header {
-      font-size: 9.5px !important;
-      font-weight: 700 !important;
-      text-transform: uppercase !important;
-      letter-spacing: 0.05em !important;
-      color: #71717a !important;
-      padding: 5px 8px 3px 8px !important;
-      display: block !important;
-      box-sizing: border-box !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-menu-item,
-    .edm-yt-menu-item {
-      display: flex !important;
-      align-items: center !important;
-      gap: 10px !important;
-      padding: 7px 10px !important;
-      border-radius: 7px !important;
-      cursor: pointer !important;
-      background: transparent !important;
-      width: 288px !important;
-      max-width: 288px !important;
-      box-sizing: border-box !important;
-      min-width: 0 !important;
-      overflow: hidden !important;
-      transition: background 0.15s ease, transform 0.1s ease !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-menu-item:hover,
-    .edm-yt-menu-item:hover {
-      background: rgba(59, 130, 246, 0.15) !important;
-      transform: translateX(2px) !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-item-text,
-    .edm-yt-item-text {
-      flex: 1 1 0% !important;
-      min-width: 0 !important;
-      max-width: 228px !important;
-      overflow: hidden !important;
-      box-sizing: border-box !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-item-title,
-    .edm-yt-item-title {
-      font-size: 12px !important;
-      font-weight: 600 !important;
-      color: #f4f4f5 !important;
-      white-space: nowrap !important;
-      overflow: hidden !important;
-      text-overflow: ellipsis !important;
-      max-width: 228px !important;
-      display: block !important;
-      line-height: 1.3 !important;
-    }
-
-    #edm-yt-download-pill .edm-yt-item-subtitle,
-    .edm-yt-item-subtitle {
-      font-size: 10px !important;
-      color: #8fa0be !important;
-      white-space: nowrap !important;
-      overflow: hidden !important;
-      text-overflow: ellipsis !important;
-      max-width: 228px !important;
-      display: block !important;
-      line-height: 1.2 !important;
-      margin-top: 1px !important;
-    }
-  `;
-  (document.head || document.documentElement).appendChild(style);
-}
-
-function formatBytes(bytes?: number | string): string {
-  if (!bytes) return "";
-  const n = typeof bytes === "string" ? parseInt(bytes, 10) : bytes;
-  if (!n || isNaN(n) || n <= 0) return "";
-  if (n >= 1024 * 1024 * 1024) {
-    return `~${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  }
-  if (n >= 1024 * 1024) {
-    return `~${Math.round(n / (1024 * 1024))} MB`;
-  }
-  return `~${Math.round(n / 1024)} KB`;
-}
-
-let cachedStreamData: any = null;
-
-// Call after the menu is rendered. Returns a function that closes it.
-function openSmartMenu(button: HTMLElement, menu: HTMLElement, onClose?: () => void): () => void {
-  const GAP = 8;
-  const EDGE = 8;
-  menu.setAttribute("popover", "manual"); // top layer: YouTube containers can't clip it
-  Object.assign(menu.style, {
-    position: "fixed",
-    inset: "auto",
-    margin: "0",
-    boxSizing: "border-box",
-    overflowY: "auto",
-    overscrollBehavior: "contain",
-  });
-  menu.showPopover();
-
-  function place() {
-    const b = button.getBoundingClientRect();
-    if (b.bottom < 0 || b.top > window.innerHeight) return close(); // button left the screen
-
-    const scroll = menu.scrollTop;
-    menu.style.maxHeight = "none";
-    const full = menu.offsetHeight;
-    const below = window.innerHeight - b.bottom - GAP - EDGE;
-    const above = b.top - GAP - EDGE;
-    const up = full > below && above > below;
-    const height = Math.min(full, Math.max(0, up ? above : below));
-    const maxLeft = document.documentElement.clientWidth - menu.offsetWidth - EDGE;
-
-    menu.style.maxHeight = `${height}px`;
-    menu.style.top = `${up ? b.top - GAP - height : b.bottom + GAP}px`;
-    menu.style.left = `${Math.max(EDGE, Math.min(b.left, maxLeft))}px`;
-    menu.scrollTop = scroll;
-  }
-
-  let frame = 0;
-  function update(e?: Event) {
-    if (e?.target === menu || frame) return; // ignore scrolling inside the list
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      place();
-    });
-  }
-  function outside(e: Event) {
-    const path = e.composedPath();
-    if (!path.includes(menu) && !path.includes(button)) close();
-  }
-  function esc(e: KeyboardEvent) {
-    if (e.key === "Escape") close();
-  }
-
-  function close() {
-    cancelAnimationFrame(frame);
-    window.removeEventListener("scroll", update, true);
-    window.removeEventListener("resize", update);
-    document.removeEventListener("pointerdown", outside, true);
-    document.removeEventListener("keydown", esc, true);
-    document.removeEventListener("yt-navigate-start", close);
-    if (menu.matches(":popover-open")) menu.hidePopover();
-    onClose?.();
-  }
-
-  window.addEventListener("scroll", update, true);
-  window.addEventListener("resize", update);
-  document.addEventListener("pointerdown", outside, true);
-  document.addEventListener("keydown", esc, true);
-  document.addEventListener("yt-navigate-start", close);
-  place();
-  return close;
-}
-
-function injectYoutubePillIfNeeded() {
-  if (window.top !== window.self) return;
-  if (!isMasterExtensionEnabled || !isYoutubePillEnabled) {
-    removeYoutubePill();
-    return;
-  }
-  const isYouTube = window.location.hostname.includes("youtube.com");
-  if (!isYouTube) return;
-
-  const isWatch = window.location.pathname === "/watch" || window.location.pathname.startsWith("/shorts");
-  if (!isWatch) {
-    removeYoutubePill();
-    return;
-  }
-
-  // Check if pill already exists on page and is still connected
-  const existing = document.getElementById("edm-yt-download-pill");
-  if (existing && document.body.contains(existing)) {
-    return;
-  }
-
-  // Find Subscribe button container on watch page or shorts
-  const subscribeContainer =
-    document.querySelector("#owner #subscribe-button") ||
-    document.querySelector("ytd-watch-metadata #owner #subscribe-button") ||
-    document.querySelector("#subscribe-button-shape") ||
-    document.querySelector("ytd-reel-player-header-renderer #subscribe-button") ||
-    document.querySelector("#actions #subscribe-button") ||
-    document.querySelector("#owner #sponsor-button") ||
-    document.querySelector("#owner ytd-button-renderer");
-
-  if (!subscribeContainer || !subscribeContainer.parentElement) {
-    return;
-  }
-
-  // Create wrapper
-  const wrapper = document.createElement("div");
-  wrapper.id = "edm-yt-download-pill";
-  wrapper.className = "edm-yt-pill-wrapper";
-  wrapper.style.display = "inline-flex";
-  wrapper.style.alignItems = "center";
-  wrapper.style.marginLeft = "10px";
-  wrapper.style.verticalAlign = "middle";
-  wrapper.style.position = "relative";
-  wrapper.style.fontFamily = "Roboto, Arial, sans-serif";
-
-  // Create button
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "edm-yt-pill-btn";
-  btn.style.height = "36px";
-  btn.style.padding = "0 14px";
-  btn.style.borderRadius = "18px";
-  btn.style.background = "linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%), #141414";
-  btn.style.border = "1px solid rgba(255, 255, 255, 0.18)";
-  btn.style.boxShadow = "inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 6px rgba(0, 0, 0, 0.5)";
-  btn.style.color = "#f1f1f1";
-  btn.style.fontSize = "13px";
-  btn.style.fontWeight = "600";
-  btn.style.cursor = "pointer";
-  btn.style.display = "inline-flex";
-  btn.style.alignItems = "center";
-  btn.style.gap = "7px";
-  btn.style.transition = "all 0.15s cubic-bezier(0.16, 1, 0.3, 1)";
-  btn.style.userSelect = "none";
-
-  btn.innerHTML = `
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-      <polyline points="7 10 12 15 17 10"></polyline>
-      <line x1="12" y1="15" x2="12" y2="3"></line>
-    </svg>
-    <span class="edm-yt-btn-label">Download</span>
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="opacity: 0.7; margin-left: 1px;">
-      <polyline points="6 9 12 15 18 9"></polyline>
-    </svg>
-  `;
-
-  ensureYoutubeCustomStyles();
-
-  // Dropdown menu (Top-layer popover portal immune to YouTube parent overflow/contain)
-  pillAbortController?.abort();
-  pillAbortController = new AbortController();
-  const { signal } = pillAbortController;
-
-  document.getElementById("edm-yt-dropdown-portal")?.remove();
-  const menu = document.createElement("div");
-  menu.id = "edm-yt-dropdown-portal";
-  menu.className = "edm-yt-dropdown-menu";
-  menu.setAttribute("popover", "manual");
-  menu.style.setProperty("width", "310px", "important");
-  menu.style.setProperty("min-width", "310px", "important");
-  menu.style.setProperty("max-width", "310px", "important");
-  menu.style.setProperty("overflow-x", "hidden", "important");
-  menu.style.background = "linear-gradient(180deg, #181c24 0%, #0d1017 100%)";
-  menu.style.border = "1px solid rgba(255, 255, 255, 0.16)";
-  menu.style.borderRadius = "12px";
-  menu.style.boxShadow = "0 12px 32px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.15)";
-  menu.style.padding = "10px";
-  menu.style.color = "#f4f4f5";
-  menu.style.backdropFilter = "blur(14px)";
-
-  let closeMenu: (() => void) | null = null;
-  signal.addEventListener("abort", () => closeMenu?.());
-
-  function getCleanVideoTitle(): string {
-    const titleEl =
-      document.querySelector("h1.ytd-watch-metadata yt-formatted-string") ||
-      document.querySelector("h1.title yt-formatted-string") ||
-      document.querySelector("#title h1");
-    if (titleEl && titleEl.textContent && titleEl.textContent.trim().length > 1) {
-      return titleEl.textContent.trim().replace(/[\\/:*?"<>|]/g, "_");
-    }
-    return document.title.replace(" - YouTube", "").trim().replace(/[\\/:*?"<>|]/g, "_") || "YouTube_Video";
-  }
-
-  function extractStreamingDataFromDOM(): any {
-    try {
-      // 1. Check if yt-main.js cached data in DOM
-      const cacheEl = document.getElementById("edm-yt-stream-cache");
-      if (cacheEl) {
-        const streamAttr = cacheEl.getAttribute("data-stream");
-        if (streamAttr) {
-          const parsed = JSON.parse(streamAttr);
-          if (parsed?.formats || parsed?.adaptiveFormats) {
-            return parsed;
-          }
-        }
-      }
-
-      // 2. Scan document.scripts for embedded player response (Synchronous, zero CSP violation)
-      const scripts = Array.from(document.scripts);
-      for (const script of scripts) {
-        const text = script.textContent;
-        if (!text || text.length < 50) continue;
-
-        if (text.includes("ytInitialPlayerResponse")) {
-          const m =
-            text.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\});/s) ||
-            text.match(/var\s+ytInitialPlayerResponse\s*=\s*(\{.+?\});/s) ||
-            text.match(/ytInitialPlayerResponse\s*=\s*(\{.+\})/);
-          if (m && m[1]) {
-            try {
-              const obj = JSON.parse(m[1]);
-              if (obj?.streamingData) return obj.streamingData;
-            } catch {}
-          }
-        }
-
-        if (text.includes('"streamingData"')) {
-          const m =
-            text.match(/"streamingData"\s*:\s*(\{.+?\})\s*,\s*"playbackTracking"/s) ||
-            text.match(/"streamingData"\s*:\s*(\{.+?\})\s*,\s*"/s);
-          if (m && m[1]) {
-            try {
-              const obj = JSON.parse(m[1]);
-              if (obj?.formats || obj?.adaptiveFormats) return obj;
-            } catch {}
-          }
-        }
-      }
-    } catch {}
-    return null;
-  }
-
-  function requestPageStreamData(): Promise<any> {
-    const immediate = extractStreamingDataFromDOM();
-    if (immediate) {
-      return Promise.resolve(immediate);
-    }
-
-    return new Promise((resolve) => {
-      let resolved = false;
-      const handler = (event: MessageEvent) => {
-        if (
-          event.source === window &&
-          event.origin === window.location.origin &&
-          event.data?.type === "EDM_STREAM_DATA_RESPONSE"
-        ) {
-          window.removeEventListener("message", handler);
-          if (!resolved) {
-            resolved = true;
-            resolve(event.data.payload || extractStreamingDataFromDOM());
-          }
-        }
-      };
-      window.addEventListener("message", handler);
-
-      window.postMessage({ type: "EDM_REQUEST_STREAM_DATA" }, window.location.origin);
-
-      setTimeout(() => {
-        window.removeEventListener("message", handler);
-        if (!resolved) {
-          resolved = true;
-          resolve(extractStreamingDataFromDOM());
-        }
-      }, 350);
-    });
-  }
-
-  async function triggerDownload(formatTag: string, customTitleSuffix: string, isAudio = false) {
-    const title = getCleanVideoTitle();
-    const ext = isAudio ? (formatTag.includes("m4a") ? "m4a" : "mp3") : "mp4";
-    const filename = `${title}${customTitleSuffix}.${ext}`;
-
-    const label = btn.querySelector(".edm-yt-btn-label") as HTMLSpanElement;
-    if (label) {
-      label.textContent = "Adding...";
-      label.style.color = "#60a5fa";
-    }
-
-    // Always use canonical YouTube watch URL with quality fragment for EDM's YtDlp pack
-    // Raw googlevideo.com URLs are throttled by YouTube to 64KB/s and lack merged audio
-    const cleanWatchUrl = window.location.href.split("#")[0];
-    const downloadUrl = isAudio
-      ? `${cleanWatchUrl}#${formatTag || "audio"}`
-      : formatTag
-      ? `${cleanWatchUrl}#${formatTag}`
-      : cleanWatchUrl;
-
-    chrome.runtime.sendMessage(
-      {
-        action: "create_task",
-        url: downloadUrl,
-        filename,
-        referrer: window.location.href,
-      },
-      (resp) => {
-        if (label) {
-          if (resp && resp.ok) {
-            label.textContent = "Added ✓";
-            label.style.color = "#34d399";
-          } else {
-            label.textContent = resp?.error || "Error";
-            label.style.color = "#f87171";
-          }
-          setTimeout(() => {
-            label.textContent = "Download";
-            label.style.color = "";
-          }, 2500);
-        }
-      }
-    );
-
-    closeMenu?.();
-  }
-
-  function createMenuItem(iconSvg: string, title: string, subtitle: string, onClick: () => void): HTMLDivElement {
-    const item = document.createElement("div");
-    item.className = "edm-yt-menu-item";
-    item.style.setProperty("width", "100%", "important");
-    item.style.setProperty("max-width", "288px", "important");
-    item.style.setProperty("box-sizing", "border-box", "important");
-    item.style.setProperty("min-width", "0", "important");
-    item.style.setProperty("overflow", "hidden", "important");
-
-    const iconBox = document.createElement("div");
-    iconBox.setAttribute("style", "width: 26px; height: 26px; border-radius: 6px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; flex-shrink: 0;");
-    try {
-      const parsedSvg = new DOMParser().parseFromString(iconSvg, "image/svg+xml").documentElement;
-      if (parsedSvg && parsedSvg.tagName.toLowerCase() === "svg") {
-        iconBox.appendChild(document.importNode(parsedSvg, true));
-      }
-    } catch {
-      // Ignore malformed icon SVG
-    }
-
-    const textBox = document.createElement("div");
-    textBox.className = "edm-yt-item-text";
-    textBox.setAttribute("style", "flex: 1 1 0%; min-width: 0; max-width: 228px; overflow: hidden; box-sizing: border-box;");
-
-    const titleEl = document.createElement("span");
-    titleEl.className = "edm-yt-item-title";
-    titleEl.setAttribute("style", "display: block; font-size: 12px; font-weight: 600; color: #f4f4f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px;");
-    titleEl.textContent = title;
-    titleEl.title = title;
-
-    const subtitleEl = document.createElement("span");
-    subtitleEl.className = "edm-yt-item-subtitle";
-    subtitleEl.setAttribute("style", "display: block; font-size: 10px; color: #8fa0be; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 228px; margin-top: 1px;");
-    subtitleEl.textContent = subtitle;
-    subtitleEl.title = subtitle;
-
-    textBox.append(titleEl, subtitleEl);
-    item.append(iconBox, textBox);
-
-    item.addEventListener("click", (e) => {
-      e.stopPropagation();
-      onClick();
-    });
-
-    return item;
-  }
-
-  function renderMenuContent(streamData?: any) {
-    menu.replaceChildren();
-
-    // Header (Compact layout strictly within 310px container)
-    const header = document.createElement("div");
-    header.className = "edm-yt-header";
-    header.style.setProperty("width", "100%", "important");
-    header.style.setProperty("max-width", "288px", "important");
-    header.style.setProperty("box-sizing", "border-box", "important");
-    header.style.setProperty("overflow", "hidden", "important");
-
-    const rawTitle = getCleanVideoTitle();
-    const titleEl = document.createElement("div");
-    titleEl.className = "edm-yt-title-text";
-    titleEl.style.setProperty("display", "block", "important");
-    titleEl.style.setProperty("width", "272px", "important");
-    titleEl.style.setProperty("max-width", "272px", "important");
-    titleEl.style.setProperty("min-width", "0", "important");
-    titleEl.style.setProperty("white-space", "nowrap", "important");
-    titleEl.style.setProperty("overflow", "hidden", "important");
-    titleEl.style.setProperty("text-overflow", "ellipsis", "important");
-    titleEl.textContent = rawTitle;
-    titleEl.title = rawTitle; // Tooltip shows full unabbreviated title on hover
-    header.appendChild(titleEl);
-
-    menu.appendChild(header);
-
-    // Section 1: Video Qualities
-    const videoSecTitle = document.createElement("div");
-    videoSecTitle.className = "edm-yt-sec-header";
-    videoSecTitle.textContent = "Video Qualities";
-    menu.appendChild(videoSecTitle);
-
-    const videoIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.2"><rect x="2" y="2" width="20" height="20" rx="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>`;
-
-    // Always provide Best Available Quality
-    menu.appendChild(
-      createMenuItem(videoIcon, "Best Available Quality", "Auto-select maximum resolution + audio", () => {
-        triggerDownload("", "");
-      })
-    );
-
-    // Parse streaming formats if available
-    const formats: any[] = streamData && Array.isArray(streamData.formats) ? streamData.formats : [];
-    const adaptive: any[] = streamData && Array.isArray(streamData.adaptiveFormats) ? streamData.adaptiveFormats : [];
-    const allFormats = [...formats, ...adaptive];
-
-    const qualityTiers = [
-      {
-        tag: "4320p",
-        title: "8K Ultra HD (4320p)",
-        minH: 4320,
-        maxH: 9999,
-        suffix: " [4320p 8K]",
-        defaultSub: "Supreme 8K resolution (Max fidelity)",
-      },
-      {
-        tag: "2160p",
-        title: "4K Ultra HD (2160p)",
-        minH: 2160,
-        maxH: 4319,
-        suffix: " [2160p 4K]",
-        defaultSub: "Ultra-crisp 2160p (Max detail)",
-      },
-      {
-        tag: "1440p",
-        title: "2K Quad HD (1440p)",
-        minH: 1440,
-        maxH: 2159,
-        suffix: " [1440p 2K]",
-        defaultSub: "High-res 1440p (Sharp detail)",
-      },
-      {
-        tag: "1080p",
-        title: "1080p Full HD",
-        minH: 1080,
-        maxH: 1439,
-        suffix: " [1080p]",
-        defaultSub: "Crisp 1080p MP4 with merged audio",
-      },
-      {
-        tag: "720p",
-        title: "720p HD",
-        minH: 720,
-        maxH: 1079,
-        suffix: " [720p]",
-        defaultSub: "Standard 720p MP4 (Fast download)",
-      },
-      {
-        tag: "480p",
-        title: "480p Standard",
-        minH: 480,
-        maxH: 719,
-        suffix: " [480p]",
-        defaultSub: "Standard 480p MP4",
-      },
-      {
-        tag: "360p",
-        title: "360p Medium",
-        minH: 360,
-        maxH: 479,
-        suffix: " [360p]",
-        defaultSub: "Standard 360p MP4 (Data saver)",
-      },
-      {
-        tag: "240p",
-        title: "240p Low Quality",
-        minH: 240,
-        maxH: 359,
-        suffix: " [240p]",
-        defaultSub: "Low bandwidth 240p stream",
-      },
-      {
-        tag: "144p",
-        title: "144p Data Saver",
-        minH: 144,
-        maxH: 239,
-        suffix: " [144p]",
-        defaultSub: "Minimum file size 144p stream",
-      },
-    ];
-
-    if (allFormats.length > 0) {
-      for (const tier of qualityTiers) {
-        const matched = allFormats.filter((f) => {
-          if (f.height && f.height >= tier.minH && f.height <= tier.maxH) return true;
-          if (f.qualityLabel && f.qualityLabel.includes(tier.tag)) return true;
-          return false;
-        });
-
-        if (matched.length > 0) {
-          const best = matched.reduce((prev, cur) => {
-            const prevLen = parseInt(prev.contentLength || "0", 10);
-            const curLen = parseInt(cur.contentLength || "0", 10);
-            return curLen >= prevLen ? cur : prev;
-          }, matched[0]);
-
-          const fpsStr = best.fps && best.fps > 30 ? ` • ${best.fps}fps` : "";
-          const sub = `${tier.defaultSub}${fpsStr}`;
-
-          menu.appendChild(
-            createMenuItem(videoIcon, tier.title, sub, () => {
-              triggerDownload(tier.tag, tier.suffix);
-            })
-          );
-        }
-      }
-    } else {
-      // Pending DOM analysis: show detecting indicator rather than phantom qualities
-      menu.appendChild(
-        createMenuItem(
-          videoIcon,
-          "Scanning video qualities...",
-          "Detecting streams for this video...",
-          () => {
-            triggerDownload("", "");
-          }
-        )
-      );
-    }
-
-    // Section 2: Audio Only
-    const audioSecTitle = document.createElement("div");
-    audioSecTitle.className = "edm-yt-sec-header";
-    audioSecTitle.style.borderTop = "1px solid rgba(255, 255, 255, 0.08)";
-    audioSecTitle.style.marginTop = "4px";
-    audioSecTitle.textContent = "Audio Only";
-    menu.appendChild(audioSecTitle);
-
-    const audioIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
-
-    const audioStreams = allFormats.filter((f) => f.mimeType && f.mimeType.startsWith("audio/"));
-    const m4aStream = audioStreams.find((f) => f.mimeType && f.mimeType.includes("mp4a"));
-
-    menu.appendChild(
-      createMenuItem(
-        audioIcon,
-        "Extract Audio (MP3)",
-        "Universal MP3 at highest bitrate",
-        () => {
-          triggerDownload("audio", "", true);
-        }
-      )
-    );
-
-    menu.appendChild(
-      createMenuItem(
-        audioIcon,
-        "Extract Audio (M4A)",
-        "Original AAC/M4A sound stream",
-        () => {
-          triggerDownload("audio#m4a", "", true);
-        }
-      )
-    );
-  }
-
-  async function updateMenuWithStreamingData() {
-    try {
-      const data = await requestPageStreamData();
-      if (data) {
-        cachedStreamData = data;
-        if (closeMenu) {
-          closeMenu();
-          renderMenuContent(data);
-          closeMenu = openSmartMenu(btn, menu, () => {
-            closeMenu = null;
-          });
-        }
-      }
-    } catch {
-      // Keep existing menu render
-    }
-  }
-
-  btn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (closeMenu) {
-      closeMenu();
-      return;
-    }
-    if (!cachedStreamData) {
-      cachedStreamData = extractStreamingDataFromDOM();
-    }
-    renderMenuContent(cachedStreamData);
-    closeMenu = openSmartMenu(btn, menu, () => {
-      closeMenu = null;
-    });
-    updateMenuWithStreamingData();
-  });
-
-  btn.addEventListener("mouseenter", () => {
-    btn.style.background = "linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.06) 100%), #1e1e1e";
-    btn.style.borderColor = "#3b82f6";
-    btn.style.transform = "translateY(-1px)";
-    if (!cachedStreamData) {
-      cachedStreamData = extractStreamingDataFromDOM();
-    }
-    if (!cachedStreamData) {
-      requestPageStreamData()
-        .then((data) => {
-          if (data) cachedStreamData = data;
-        })
-        .catch(() => {});
-    }
-  });
-
-  btn.addEventListener("mouseleave", () => {
-    btn.style.background = "linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%), #141414";
-    btn.style.borderColor = "rgba(255, 255, 255, 0.18)";
-    btn.style.transform = "translateY(0)";
-  });
-
-  wrapper.appendChild(btn);
-  (document.documentElement || document.body).appendChild(menu);
-
-  // Insert right after Subscribe button
-  subscribeContainer.insertAdjacentElement("afterend", wrapper);
-}
 
 // Watch navigation events in YouTube SPA
 window.addEventListener("yt-navigate-finish", () => {
   cleanupFloatingBadges();
-  cachedStreamData = null;
-  setTimeout(injectYoutubePillIfNeeded, 700);
+  clearCachedStreamData();
+  setTimeout(() => injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled), 700);
 });
 window.addEventListener("yt-page-data-updated", () => {
   cleanupFloatingBadges();
-  cachedStreamData = null;
-  setTimeout(injectYoutubePillIfNeeded, 500);
+  clearCachedStreamData();
+  setTimeout(() => injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled), 500);
 });
 window.addEventListener("popstate", () => {
   if (window.location.hostname.includes("youtube.com")) {
     cleanupFloatingBadges();
-    cachedStreamData = null;
-    setTimeout(injectYoutubePillIfNeeded, 500);
+    clearCachedStreamData();
+    setTimeout(() => injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled), 500);
   }
 });
 
 // 6b. Social Media Quick Download Buttons live in dedicated social-buttons.ts content script.
 
 
-// ─────────────────────────────────────────────────────────────
-// 7. BATCH LINK GRABBER (collect_page_links)
-// ─────────────────────────────────────────────────────────────
-export interface CollectedPageLink {
-  url: string;
-  text: string;
-  ext: string;
-}
-
-function extractLinkExtension(rawUrl: string): string {
-  const lower = rawUrl.toLowerCase();
-  if (lower.startsWith("magnet:")) return "magnet";
-  try {
-    const pathname = new URL(rawUrl).pathname;
-    const lastSeg = pathname.split("/").pop() || "";
-    const dotIdx = lastSeg.lastIndexOf(".");
-    if (dotIdx > 0 && dotIdx < lastSeg.length - 1) {
-      const ext = lastSeg.slice(dotIdx).toLowerCase();
-      if (/^\.[a-z0-9]{1,8}$/.test(ext)) return ext;
-    }
-  } catch {
-    // Ignore malformed URLs
-  }
-  return "";
-}
-
-function collectPageLinks(): CollectedPageLink[] {
-  const seen = new Set<string>();
-  const results: CollectedPageLink[] = [];
-  const elements = document.querySelectorAll<HTMLElement>(
-    "a[href], video[src], audio[src], source[src]"
-  );
-
-  elements.forEach((el) => {
-    const rawUrl =
-      el instanceof HTMLAnchorElement
-        ? el.href
-        : (el as HTMLMediaElement | HTMLSourceElement).src || el.getAttribute("src") || "";
-    const url = rawUrl.trim();
-    if (!url || seen.has(url)) return;
-    if (!/^(https?:\/\/|magnet:)/i.test(url)) return;
-
-    seen.add(url);
-    const text = (
-      el.textContent ||
-      el.getAttribute("title") ||
-      el.getAttribute("aria-label") ||
-      ""
-    )
-      .trim()
-      .replace(/\s+/g, " ")
-      .slice(0, 120);
-
-    results.push({
-      url,
-      text,
-      ext: extractLinkExtension(url),
-    });
-  });
-
-  return results;
-}
-
-function extractVideoPoster(video: HTMLVideoElement): string {
-  const direct = video.getAttribute("poster") || "";
-  if (direct) return direct;
-
-  const semanticBox = video.closest(
-    "[role='article'], shreddit-post, article, [data-pagelet], [data-testid='tweet'], section"
-  );
-  const boxes: Element[] = [];
-  if (semanticBox) boxes.push(semanticBox);
-  let ancestor = video.parentElement;
-  for (let i = 0; i < 6 && ancestor && ancestor !== document.body; i++) {
-    boxes.push(ancestor);
-    ancestor = ancestor.parentElement;
-  }
-  for (const box of boxes) {
-    const imgs = queryAllDeep<HTMLImageElement>(box, "img");
-    const siblingImg = imgs.find((im) => {
-      const src = im.currentSrc || im.src || "";
-      return src && !src.startsWith("data:") && (im.naturalWidth >= 140 || im.clientWidth >= 140);
-    });
-    if (siblingImg) return siblingImg.currentSrc || siblingImg.src || "";
-  }
-
-  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-    try {
-      const w = 160;
-      const h = Math.max(60, Math.round((w * video.videoHeight) / video.videoWidth));
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
-        if (dataUrl.startsWith("data:image/jpeg")) return dataUrl;
-      }
-    } catch {
-      // Cross-origin canvas capture is tainted; fallback handled by popup
-    }
-  }
-  return "";
-}
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "edm-videos") {
@@ -1305,4 +353,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 });
+
+
 

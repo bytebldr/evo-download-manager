@@ -112,10 +112,26 @@ impl FfmpegPack {
         )
         .map_err(|e| format!("Failed to spawn hidden FFmpeg process: {}", e))?;
 
+        let stderr_drain = child.stderr.take().map(|err| {
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut reader = err;
+                let mut sink = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut sink).await {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            })
+        });
+
         let status = child
             .wait()
             .await
             .map_err(|e| format!("FFmpeg process wait error: {}", e))?;
+        if let Some(h) = stderr_drain {
+            let _ = h.await;
+        }
 
         if status.success() {
             Ok(())
@@ -148,10 +164,26 @@ impl FfmpegPack {
         )
         .map_err(|e| format!("Failed to spawn hidden FFmpeg process: {}", e))?;
 
+        let stderr_drain = child.stderr.take().map(|err| {
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut reader = err;
+                let mut sink = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut sink).await {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            })
+        });
+
         let status = child
             .wait()
             .await
             .map_err(|e| format!("FFmpeg audio process wait error: {}", e))?;
+        if let Some(h) = stderr_drain {
+            let _ = h.await;
+        }
 
         if status.success() {
             Ok(())

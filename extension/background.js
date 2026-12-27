@@ -1,35 +1,5 @@
 "use strict";
 (() => {
-  // src/utils/version.ts
-  function parseSemver(v) {
-    if (!v || typeof v !== "string") return null;
-    const clean = v.trim().replace(/^[vV]/, "");
-    const core = clean.split(/[-+]/)[0].trim();
-    const parts = core.split(".");
-    if (parts.length < 3) return null;
-    const major = parseInt(parts[0], 10);
-    const minor = parseInt(parts[1], 10);
-    const patch = parseInt(parts[2], 10);
-    if (Number.isNaN(major) || Number.isNaN(minor) || Number.isNaN(patch)) {
-      return null;
-    }
-    return { major, minor, patch };
-  }
-  function compareVersions(a, b) {
-    const va = parseSemver(a);
-    const vb = parseSemver(b);
-    if (va && vb) {
-      if (va.major !== vb.major) return va.major > vb.major ? 1 : -1;
-      if (va.minor !== vb.minor) return va.minor > vb.minor ? 1 : -1;
-      if (va.patch !== vb.patch) return va.patch > vb.patch ? 1 : -1;
-      return 0;
-    }
-    const sa = (a || "").trim().replace(/^[vV]/, "");
-    const sb = (b || "").trim().replace(/^[vV]/, "");
-    if (sa === sb) return 0;
-    return sa > sb ? 1 : -1;
-  }
-
   // src/utils/token.ts
   var DUMMY_TOKEN_PREFIX = "ed0000000000";
   var LOOPBACK_TOKEN_URLS = [
@@ -82,81 +52,7 @@
     return null;
   }
 
-  // src/background.ts
-  var WS_URL = "ws://127.0.0.1:14370";
-  var socket = null;
-  var connectionStatus = "asleep";
-  var latestLifecycleState = "active";
-  var nmhHealth = { ok: true };
-  var latestDiagnosticsReport = null;
-  var reconnectTimer = null;
-  var reconnectAttempts = 0;
-  var pingInterval = null;
-  var bypassNextDownload = false;
-  var latestTasks = [];
-  var currentEpoch = "";
-  var currentRev = 0;
-  var currentTheme = "dark";
-  var currentPalette = "blue";
-  var currentFontFamily = "system";
-  var currentDeletePreference = "always_ask";
-  var cachedExtEnabled = true;
-  var cachedInterceptionEnabled = true;
-  var cachedMinSizeKb = 0;
-  var cachedExcludedDomains = [];
-  var cachedAllowedExtensions = [];
-  function applyCachedSettings(res) {
-    if (!res) return;
-    if ("edm_extension_enabled" in res) cachedExtEnabled = res.edm_extension_enabled !== false;
-    if ("edm_interception_enabled" in res) cachedInterceptionEnabled = res.edm_interception_enabled !== false;
-    if ("edm_min_size" in res) cachedMinSizeKb = Number(res.edm_min_size || 0) || 0;
-    if ("edm_excluded_domains" in res) {
-      cachedExcludedDomains = String(res.edm_excluded_domains || "").split("\n").map((d) => d.trim().toLowerCase()).filter(Boolean);
-    }
-    if ("edm_file_extensions" in res) {
-      cachedAllowedExtensions = String(res.edm_file_extensions || "").split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
-    }
-  }
-  chrome.storage.local.get(
-    [
-      "edm_theme",
-      "edm_palette",
-      "edm_font_family",
-      "edm_extension_enabled",
-      "edm_interception_enabled",
-      "edm_min_size",
-      "edm_excluded_domains",
-      "edm_file_extensions"
-    ],
-    (res) => {
-      if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
-      if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
-      if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
-      applyCachedSettings(res);
-      syncExtensionPowerBadge(cachedExtEnabled);
-    }
-  );
-  var pendingAcks = /* @__PURE__ */ new Map();
-  var popupPorts = /* @__PURE__ */ new Set();
-  var previousTaskStates = /* @__PURE__ */ new Map();
-  var detectedMediaByTab = /* @__PURE__ */ new Map();
-  var thumbLookupPending = /* @__PURE__ */ new Map();
-  var tabMediaLocks = /* @__PURE__ */ new Map();
-  var knownThumbsByKey = /* @__PURE__ */ new Map();
-  var tabUrlByTab = /* @__PURE__ */ new Map();
-  function withTabMediaLock(tabId, fn) {
-    const prev = tabMediaLocks.get(tabId) || Promise.resolve();
-    const next = prev.catch(() => {
-    }).then(async () => {
-      const list = await loadTabMedia(tabId);
-      await fn(list);
-      detectedMediaByTab.set(tabId, list.slice(0, 50));
-      persistTabMedia(tabId);
-      syncActionBadge();
-    });
-    tabMediaLocks.set(tabId, next);
-    return next;
-  }
+  // src/background/mediaHelpers.ts
   function cleanUrl(raw) {
     try {
       const u = new URL(raw);
@@ -215,6 +111,2282 @@
     const score = res * 1e11 + size;
     return { score, label: res >= 144 ? `${res}p` : void 0 };
   }
+  function isPrivateOrLoopbackHostname(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+      const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+      if (h === "localhost" || h === "0.0.0.0" || h === "::1" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "metadata.google.internal" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^::ffff:/i.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h) || /^fe80:/i.test(h)) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  async function toThumb(src) {
+    if (src.startsWith("data:")) return src;
+    if (src.startsWith("blob:")) throw new Error("blob poster unreachable from SW");
+    if (isPrivateOrLoopbackHostname(src)) throw new Error("blocked poster URL");
+    const res = await fetch(src, { redirect: "error" });
+    if (!res.ok) throw new Error("poster " + res.status);
+    const img = await createImageBitmap(await res.blob());
+    const h = Math.max(48, Math.round(160 * img.height / Math.max(1, img.width)));
+    const canvas = new OffscreenCanvas(160, h);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.72 });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return "data:image/jpeg;base64," + btoa(bin);
+  }
+  function mergeMediaGroup(target, dup) {
+    for (const u of dup.urls || []) {
+      if (u && !target.urls.includes(u)) target.urls.push(u);
+    }
+    for (const t of dup.tracks || []) {
+      const existing = target.tracks?.find((x) => x.url === t.url);
+      if (existing) {
+        if ((t.size || 0) > (existing.size || 0)) existing.size = t.size;
+      } else {
+        target.tracks = target.tracks || [];
+        target.tracks.push(t);
+      }
+    }
+    if ((dup.qualityScore || 0) > (target.qualityScore || 0)) {
+      target.qualityScore = dup.qualityScore;
+      target.url = dup.url;
+      target.size = dup.size || target.size;
+      target.title = dup.title || target.title;
+      if (dup.quality) target.quality = dup.quality;
+    }
+  }
+  async function resolveGroupDownloadTarget(group) {
+    const urls = Array.isArray(group?.urls) && group.urls.length ? group.urls : [group?.url].filter(Boolean);
+    const hlsUrls = urls.filter((u) => /\.m3u8(\?|$)/i.test(u.split("?")[0]) || group?.format?.includes("HLS"));
+    if (hlsUrls.length > 1) {
+      for (const candidate of hlsUrls.slice(0, 6)) {
+        try {
+          const res = await fetch(candidate);
+          if (res.ok) {
+            const text = await res.text();
+            if (text.includes("#EXT-X-STREAM-INF")) return { url: candidate };
+          }
+        } catch {
+        }
+      }
+    }
+    const tracks = Array.isArray(group?.tracks) ? group.tracks : [];
+    const videoTracks = tracks.filter((t) => t.kind !== "audio").sort((a, b) => scoreVideoQuality(b.url, "", b.size || 0).score - scoreVideoQuality(a.url, "", a.size || 0).score);
+    const audioTracks = tracks.filter((t) => t.kind === "audio").sort((a, b) => (b.size || 0) - (a.size || 0));
+    return {
+      url: videoTracks[0]?.url || urls[0] || group.url,
+      audioUrl: audioTracks[0]?.url
+    };
+  }
+
+  // src/background/nmhHelpers.ts
+  function detectCurrentBrowser() {
+    const ua = navigator.userAgent;
+    if (ua.includes("Edg/")) return "edge";
+    if (ua.includes("Firefox/")) return "firefox";
+    if (navigator.brave && typeof navigator.brave.isBrave === "function") return "brave";
+    return "chrome";
+  }
+  function mapNmhStateToWs(state) {
+    switch (state) {
+      case "downloading":
+      case "probing":
+      case "verifying":
+        return "downloading";
+      case "paused":
+        return "paused";
+      case "completed":
+        return "completed";
+      case "failed":
+      case "cancelled":
+      case "link_expired":
+      case "needs_attention":
+        return "failed";
+      default:
+        return "queued";
+    }
+  }
+  var ACTIVE_TASK_STATUSES = /* @__PURE__ */ new Set(["downloading", "probing", "connecting", "allocating", "queued", "finishing"]);
+  function hasActiveTasks(tasks) {
+    return tasks.some((t) => ACTIVE_TASK_STATUSES.has(t.status));
+  }
+
+  // src/background/iconBadge.ts
+  var cachedOffIconImageData = null;
+  async function getOffIconImageData() {
+    if (cachedOffIconImageData) return cachedOffIconImageData;
+    if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") {
+      return null;
+    }
+    try {
+      const out = {};
+      for (const size of [16, 32, 48]) {
+        const resp = await fetch(chrome.runtime.getURL(`icons/icon-${size}.png`));
+        const bitmap = await createImageBitmap(await resp.blob());
+        const canvas = new OffscreenCanvas(size, size);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        ctx.drawImage(bitmap, 0, 0, size, size);
+        const r = Math.max(3, Math.round(size * 0.22));
+        const ring = Math.max(1, Math.round(size * 0.06));
+        const cx = size - r - Math.max(0, Math.floor(ring * 0.5));
+        const cy = r + Math.max(0, Math.floor(ring * 0.5));
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + ring, 0, Math.PI * 2);
+        ctx.fillStyle = "#0F172A";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = "#EF4444";
+        ctx.fill();
+        out[size] = ctx.getImageData(0, 0, size, size);
+      }
+      cachedOffIconImageData = out;
+      return out;
+    } catch {
+      return null;
+    }
+  }
+  var DEFAULT_ICON_PATHS = { 16: "logo.png", 32: "logo.png", 48: "logo.png", 128: "logo.png" };
+  function syncExtensionPowerBadge(enabled, onEnabled, isStillEnabled) {
+    try {
+      if (enabled) {
+        chrome.action.setIcon({ path: DEFAULT_ICON_PATHS });
+        onEnabled?.();
+        return;
+      }
+      chrome.action.setBadgeText({ text: "" });
+      getOffIconImageData().then((imageData) => {
+        if (isStillEnabled?.()) return;
+        if (imageData) {
+          chrome.action.setIcon({ imageData });
+        }
+      });
+    } catch {
+    }
+  }
+
+  // src/background/contextMenus.ts
+  function registerContextMenus(deps) {
+    const {
+      knownThumbsByKey: knownThumbsByKey2,
+      tabUrlByTab: tabUrlByTab2,
+      detectedMediaByTab: detectedMediaByTab2,
+      withTabMediaLock: withTabMediaLock2,
+      scheduleFindThumb: scheduleFindThumb2,
+      persistTabMedia: persistTabMedia2
+    } = deps;
+    chrome.runtime.onInstalled.addListener((details) => {
+      if (details.reason === "update" || details.reason === "install") {
+        chrome.storage.local.remove([
+          "edm_tasks",
+          "edm_history",
+          "edm_tasks_cache",
+          "downloads",
+          "history"
+        ]);
+      }
+      chrome.contextMenus.removeAll(() => {
+        chrome.contextMenus.create({
+          id: "edm_download_link",
+          title: "Download with EDM",
+          contexts: ["link", "video", "audio", "image"]
+        });
+        chrome.contextMenus.create({
+          id: "edm_download_all_links",
+          title: "Download all links with EDM",
+          contexts: ["page", "selection"]
+        });
+      });
+    });
+    if (chrome.webRequest?.onHeadersReceived) {
+      chrome.webRequest.onHeadersReceived.addListener(
+        (details) => {
+          if (details.tabId < 0 || details.statusCode >= 400) return;
+          const url = details.url;
+          if (!/^https?:\/\//i.test(url)) return;
+          const cleanPath = url.split("?")[0].toLowerCase();
+          if (/\.(ts|m4s|aac|vtt|srt)(\?|$)/i.test(cleanPath) || cleanPath.includes("videoplayback")) {
+            return;
+          }
+          const headers = details.responseHeaders || [];
+          let contentType = "";
+          let contentLength = 0;
+          let dispFilename = "";
+          for (const h of headers) {
+            const name = h.name.toLowerCase();
+            const val = h.value || "";
+            if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+            else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+            else if (name === "content-disposition") {
+              const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+              if (m && m[1]) {
+                try {
+                  dispFilename = decodeURIComponent(m[1]).trim();
+                } catch {
+                  dispFilename = m[1].trim();
+                }
+              }
+            }
+          }
+          if (cleanPath.includes("pbs.twimg.com/") && /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[\w-]+/.test(cleanPath)) {
+            const xKey = mediaKey(url);
+            if (xKey.startsWith("x:")) {
+              knownThumbsByKey2.set(xKey, url);
+              if (knownThumbsByKey2.size > 120) {
+                const firstKey = knownThumbsByKey2.keys().next().value;
+                if (firstKey) knownThumbsByKey2.delete(firstKey);
+              }
+              withTabMediaLock2(details.tabId, (list) => {
+                const group = list.find((m) => m.key === xKey);
+                if (group && !group.thumbnail) scheduleFindThumb2(details.tabId, xKey);
+              });
+            }
+            return;
+          }
+          const isHls = cleanPath.endsWith(".m3u8") || contentType === "application/vnd.apple.mpegurl" || contentType === "application/x-mpegurl";
+          const isDash = cleanPath.endsWith(".mpd") || contentType === "application/dash+xml";
+          const isMetaCdn = cleanPath.includes("fbcdn.net") || cleanPath.includes("cdninstagram.com");
+          const isAudioTrack = contentType.startsWith("audio/");
+          const isVideoStream = contentType.startsWith("video/") && contentType !== "video/mp2t" || /\.(mp4|mkv|webm|mov|m4v|flv|ogv)(\?|$)/i.test(cleanPath) || /\.(mp4|mkv|webm|mov|m4v|flv|ogv|m3u8|mpd)$/i.test(dispFilename);
+          if (!isHls && !isDash && !isVideoStream && !(isMetaCdn && isAudioTrack)) return;
+          if (!isHls && !isDash && !isMetaCdn && contentLength > 0 && contentLength < 128 * 1024) return;
+          if (!isHls && !isDash && isMetaCdn && !isAudioTrack && contentLength > 0 && contentLength < 700 * 1024) return;
+          const cleanedUrl = cleanUrl(url);
+          let key = mediaKey(cleanedUrl);
+          const efgMeta = isMetaCdn ? parseFbcdnEfg(new URL(cleanedUrl)) : null;
+          const vencodeTag = String(efgMeta?.vencode_tag || "").toLowerCase();
+          const trackKind = isAudioTrack || vencodeTag.includes("audio") || vencodeTag.includes("heaac") || vencodeTag.includes("mp4a") || /(?:cmaf_audio|dash_audio|\/cmaf_96\.mp4)/i.test(cleanPath) ? "audio" : isHls ? "hls" : isDash ? "dash" : "video";
+          const qualityInfo = trackKind !== "audio" ? scoreVideoQuality(cleanedUrl, vencodeTag, contentLength) : { score: 0 };
+          const format = isHls ? "HLS (m3u8)" : isDash ? "DASH (mpd)" : contentType.split("/")[1]?.toUpperCase() || "VIDEO";
+          const title = dispFilename || cleanPath.split("/").pop() || `Stream (${format})`;
+          withTabMediaLock2(details.tabId, async (list) => {
+            if (isMetaCdn && !tabUrlByTab2.has(details.tabId)) {
+              await new Promise((resolve) => {
+                chrome.tabs.get(details.tabId, (tab) => {
+                  if (!chrome.runtime.lastError && tab?.url) tabUrlByTab2.set(details.tabId, tab.url);
+                  resolve();
+                });
+              });
+            }
+            const cachedTabUrl = tabUrlByTab2.get(details.tabId) || "";
+            const isFacebookTab = /facebook\.com|fb\.com/i.test(cachedTabUrl);
+            if (isMetaCdn && !key.startsWith("fb:")) {
+              if (/\/(reel|reels|p|videos|watch|share\/[rv])|permalink\.php|story\.php/i.test(cachedTabUrl)) {
+                key = `meta-single:${details.tabId}`;
+              } else if (isFacebookTab || key.startsWith("fb-path:")) {
+                key = `fb-feed:${details.tabId}:${Math.floor(Date.now() / 6e4)}`;
+              }
+            }
+            const existing = list.find((m) => m.key === key);
+            if (existing) {
+              if (!existing.urls.includes(cleanedUrl)) existing.urls.push(cleanedUrl);
+              const existingTrack = existing.tracks?.find((t) => t.url === cleanedUrl);
+              if (existingTrack) {
+                if (contentLength > (existingTrack.size || 0)) existingTrack.size = contentLength;
+              } else {
+                existing.tracks = existing.tracks || [];
+                existing.tracks.push({ url: cleanedUrl, size: contentLength || void 0, kind: trackKind });
+              }
+              if (trackKind !== "audio" && qualityInfo.score > (existing.qualityScore || 0)) {
+                existing.qualityScore = qualityInfo.score;
+                existing.size = contentLength || existing.size;
+                existing.url = cleanedUrl;
+                existing.title = title;
+                if (qualityInfo.label) existing.quality = qualityInfo.label;
+              }
+              if (!existing.thumbnail) scheduleFindThumb2(details.tabId, key);
+            } else {
+              if (trackKind === "audio") return;
+              const entry = {
+                key,
+                url: cleanedUrl,
+                urls: [cleanedUrl],
+                tracks: [{ url: cleanedUrl, size: contentLength > 0 ? contentLength : void 0, kind: trackKind }],
+                title,
+                quality: qualityInfo.label,
+                qualityScore: qualityInfo.score,
+                type: "video",
+                format,
+                size: contentLength > 0 ? contentLength : void 0,
+                source: "webRequest"
+              };
+              list.unshift(entry);
+              scheduleFindThumb2(details.tabId, key);
+            }
+          }).then(() => {
+            chrome.tabs.get(details.tabId, (tab) => {
+              if (chrome.runtime.lastError || !tab) return;
+              if (tab.url) tabUrlByTab2.set(details.tabId, tab.url);
+              const tabTitle = tab.title?.trim();
+              const currentList = detectedMediaByTab2.get(details.tabId);
+              if (!currentList) return;
+              const target = currentList.find((m) => m.key === key);
+              if (target && tabTitle) {
+                target.tabTitle = tabTitle;
+                persistTabMedia2(details.tabId);
+              }
+            });
+          });
+        },
+        { urls: ["<all_urls>"] },
+        ["responseHeaders"]
+      );
+    }
+    chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+      if (info.menuItemId === "edm_download_all_links") {
+        if (!tab?.id) return;
+        try {
+          const links = await new Promise((resolve) => {
+            chrome.tabs.sendMessage(tab.id, { action: "collect_page_links" }, (resp) => {
+              if (chrome.runtime.lastError || !Array.isArray(resp)) {
+                resolve([]);
+              } else {
+                resolve(resp);
+              }
+            });
+          });
+          if (links.length === 0) {
+            chrome.notifications.create({
+              type: "basic",
+              iconUrl: "logo.png",
+              title: "EDM \u2014 No Links Found",
+              message: "No downloadable links were found on this page."
+            });
+            return;
+          }
+          await chrome.storage.local.set({
+            pending_batch_links: {
+              links,
+              referrer: tab.url || "",
+              createdAt: Date.now()
+            }
+          });
+          if (chrome.action && typeof chrome.action.openPopup === "function") {
+            try {
+              await chrome.action.openPopup();
+              return;
+            } catch {
+            }
+          }
+          chrome.notifications.create({
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM \u2014 Links Captured",
+            message: `Found ${links.length} links. Click the EDM extension icon to review and download.`
+          });
+        } catch (err) {
+          console.warn("[EDM Extension] collect_page_links failed:", err);
+        }
+        return;
+      }
+      const targetUrl = info.linkUrl || info.srcUrl;
+      if (!targetUrl) return;
+      const wsReady = deps.isWsReady();
+      const bridgeReady = deps.isNmhBridgeActive() && detectCurrentBrowser() === "firefox";
+      if (!wsReady && !bridgeReady) {
+        const wakeRes = await deps.wakeDesktop(false);
+        if (!wakeRes.ok) {
+          chrome.notifications.create({
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM Offline",
+            message: "Could not wake EDM Desktop to handle context menu download."
+          });
+          return;
+        }
+      }
+      const req_id = crypto.randomUUID();
+      let cookies = [];
+      if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+        try {
+          const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
+          cookies = rawCookies.map((c) => ({ name: c.name, value: c.value }));
+        } catch {
+        }
+      }
+      const ack = await deps.sendWsCreateTask({
+        type: "create_task",
+        req_id,
+        url: targetUrl,
+        referrer: tab?.url,
+        user_agent: navigator.userAgent,
+        cookies
+      });
+      if (ack && ack.ok) {
+        chrome.notifications.create({
+          type: "basic",
+          iconUrl: "logo.png",
+          title: "EDM \u2014 Task Added",
+          message: `Started: ${targetUrl.split("/").pop()?.split("?")[0] || "Download"}`
+        });
+      }
+    });
+  }
+
+  // src/background/downloadFilters.ts
+  function safeDownloadCancel(downloadId) {
+    return new Promise((resolve) => {
+      try {
+        chrome.downloads.cancel(downloadId, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+  function safeDownloadErase(query) {
+    return new Promise((resolve) => {
+      try {
+        chrome.downloads.erase(query, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+  function safeDownloadPause(downloadId) {
+    return new Promise((resolve) => {
+      try {
+        chrome.downloads.pause(downloadId, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+  function safeDownloadResume(downloadId) {
+    return new Promise((resolve) => {
+      try {
+        chrome.downloads.resume(downloadId, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+  var recentInterceptedUrls = /* @__PURE__ */ new Map();
+  function markUrlIntercepted(url) {
+    const now = Date.now();
+    recentInterceptedUrls.set(url, now);
+    if (recentInterceptedUrls.size > 200) {
+      for (const [k, ts] of recentInterceptedUrls) {
+        if (now - ts > 15e3) recentInterceptedUrls.delete(k);
+      }
+    }
+  }
+  function wasRecentlyIntercepted(url) {
+    const ts = recentInterceptedUrls.get(url);
+    if (!ts) return false;
+    if (Date.now() - ts > 1e4) {
+      recentInterceptedUrls.delete(url);
+      return false;
+    }
+    return true;
+  }
+  function isDomainExcluded(url, excludedList) {
+    if (!excludedList.length) return false;
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return excludedList.some(
+        (d) => host === d || host.endsWith("." + d) || d.startsWith("*.") && host.endsWith(d.slice(1))
+      );
+    } catch {
+      return false;
+    }
+  }
+  function isAllowedExtensionFilter(filename, allowedList) {
+    if (!allowedList.length || !filename) return true;
+    const fileExt = filename.split(".").pop()?.toLowerCase() || "";
+    return allowedList.includes(fileExt);
+  }
+  function extractFilenameFromUrl(url) {
+    try {
+      const u = new URL(url);
+      const last = u.pathname.split("/").pop();
+      if (last && last.includes(".")) return decodeURIComponent(last);
+    } catch {
+    }
+    return void 0;
+  }
+  var DOWNLOAD_CONTENT_TYPES = /* @__PURE__ */ new Set([
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/x-bittorrent",
+    "application/x-msdownload",
+    "application/x-msi",
+    "application/x-ms-installer",
+    "application/vnd.microsoft.portable-executable",
+    "application/x-apple-diskimage",
+    "application/x-iso9660-image",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/x-rar-compressed",
+    "application/vnd.rar",
+    "application/x-7z-compressed",
+    "application/x-tar",
+    "application/gzip",
+    "application/x-gzip",
+    "application/x-bzip2",
+    "application/x-xz",
+    "application/zstd",
+    "application/x-deb",
+    "application/x-rpm",
+    "application/x-executable",
+    "application/vnd.android.package-archive"
+  ]);
+  async function getCookiesForUrl(url, storeId) {
+    let cookies = [];
+    try {
+      const query = storeId ? { url, storeId } : { url };
+      const rawCookies = await chrome.cookies.getAll(query);
+      cookies = rawCookies.map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path
+      }));
+    } catch (e) {
+      console.warn("[EDM Extension] Cookie retrieval failed:", e);
+    }
+    return cookies;
+  }
+
+  // src/background/downloadInterception.ts
+  function registerDownloadInterception(deps, handledDownloadIds2, tabUrlByTab2) {
+    async function handoffPreemptedDownload(opts) {
+      const { url, filename, referrer = "", storeId } = opts;
+      const fallbackToBrowser = () => {
+        deps.setBypassNextDownload(true);
+        setTimeout(() => {
+          deps.setBypassNextDownload(false);
+        }, 4e3);
+        try {
+          chrome.downloads.download({ url, filename });
+        } catch {
+          try {
+            chrome.downloads.download({ url });
+          } catch {
+          }
+        }
+      };
+      deps.incHandoffs();
+      try {
+        const cookies = await getCookiesForUrl(url, storeId);
+        const req_id = crypto.randomUUID();
+        const wsReady = Boolean(deps.getSocket() && deps.getSocket().readyState === WebSocket.OPEN && deps.isSocketAuthenticated());
+        const bridgeReady = deps.isNmhBridgeActive() && detectCurrentBrowser() === "firefox";
+        if (!wsReady && !bridgeReady) {
+          const wakeRes = await deps.wakeDesktop(false);
+          if (!wakeRes.ok) {
+            console.warn("[EDM Extension] NMH wake failed on preempted download:", wakeRes.error);
+            fallbackToBrowser();
+            try {
+              chrome.notifications.create("edm-wake-fail", {
+                type: "basic",
+                iconUrl: "logo.png",
+                title: "EDM Wake Failed \u2014 Download Handled by Browser",
+                message: `${wakeRes.error || "EDM could not be woken"}. Browser download started. Click to view Diagnostics.`
+              });
+            } catch {
+            }
+            return;
+          }
+        }
+        const ack = await deps.sendWsCreateTask(
+          {
+            type: "create_task",
+            req_id,
+            url,
+            cookies,
+            referrer,
+            user_agent: navigator.userAgent,
+            filename
+          },
+          5e3
+        );
+        if (!ack || !ack.ok) {
+          console.warn("[EDM Extension] App rejected preempted task; falling back to browser download.");
+          fallbackToBrowser();
+        }
+      } catch (err) {
+        console.warn("[EDM Extension] Preempted download handoff failed:", err);
+        fallbackToBrowser();
+      } finally {
+        deps.decHandoffs();
+        deps.onHandoffSettle();
+      }
+    }
+    function handleInterceptedDownload(item, safeSuggest, markIncremented) {
+      const url = item.finalUrl || item.url;
+      if (handledDownloadIds2.has(item.id) || url && wasRecentlyIntercepted(url)) {
+        safeSuggest();
+        return false;
+      }
+      const isFallbackOnCreated = !onDeterminingFilenameApi;
+      if (isFallbackOnCreated && deps.getCachedExtEnabled() && deps.getCachedInterceptionEnabled() && !deps.getBypassNextDownload()) {
+        safeDownloadPause(item.id);
+      }
+      handledDownloadIds2.add(item.id);
+      if (handledDownloadIds2.size > 500) {
+        const first = handledDownloadIds2.values().next().value;
+        if (first !== void 0) handledDownloadIds2.delete(first);
+      }
+      if (url) markUrlIntercepted(url);
+      markIncremented?.();
+      deps.incHandoffs();
+      (async () => {
+        try {
+          const store = await chrome.storage.local.get([
+            "edm_extension_enabled",
+            "edm_interception_enabled",
+            "edm_min_size",
+            "edm_excluded_domains",
+            "edm_file_extensions"
+          ]);
+          deps.applyCachedSettings(store);
+          if (!deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) {
+            if (isFallbackOnCreated) await safeDownloadResume(item.id);
+            safeSuggest();
+            return;
+          }
+          const isTorrentFile = item.filename && item.filename.toLowerCase().endsWith(".torrent") || url && url.toLowerCase().split("?")[0].endsWith(".torrent") || item.mime === "application/x-bittorrent";
+          if (!isTorrentFile && deps.getCachedMinSizeKb() > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
+            if (item.fileSize < deps.getCachedMinSizeKb() * 1024) {
+              if (isFallbackOnCreated) await safeDownloadResume(item.id);
+              safeSuggest();
+              return;
+            }
+          }
+          if (deps.getBypassNextDownload()) {
+            deps.setBypassNextDownload(false);
+            if (isFallbackOnCreated) await safeDownloadResume(item.id);
+            safeSuggest();
+            return;
+          }
+          if (!url || !url.startsWith("http://") && !url.startsWith("https://")) {
+            if (isFallbackOnCreated) await safeDownloadResume(item.id);
+            safeSuggest();
+            return;
+          }
+          if (isDomainExcluded(url, deps.getCachedExcludedDomains())) {
+            if (isFallbackOnCreated) await safeDownloadResume(item.id);
+            safeSuggest();
+            return;
+          }
+          let filename = void 0;
+          if (item.filename) {
+            const base = item.filename.split(/[\\/]/).pop();
+            if (base && base !== "download" && base !== "download.bin") {
+              filename = base;
+            }
+          }
+          if (!filename || !filename.includes(".")) {
+            filename = extractFilenameFromUrl(url) || filename;
+          }
+          if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) {
+            if (isFallbackOnCreated) await safeDownloadResume(item.id);
+            safeSuggest();
+            return;
+          }
+          const cookies = await getCookiesForUrl(url, item.cookieStoreId);
+          const referrer = item.referrer || "";
+          const userAgent = navigator.userAgent;
+          const req_id = crypto.randomUUID();
+          const wsReady = Boolean(deps.getSocket() && deps.getSocket().readyState === WebSocket.OPEN && deps.isSocketAuthenticated());
+          const bridgeReady = deps.isNmhBridgeActive() && detectCurrentBrowser() === "firefox";
+          if (!wsReady && !bridgeReady) {
+            await safeDownloadPause(item.id);
+            const wakeRes = await deps.wakeDesktop(false);
+            if (!wakeRes.ok) {
+              console.warn("[EDM Extension] NMH wake failed or timed out:", wakeRes.error);
+              await safeDownloadResume(item.id);
+              safeSuggest();
+              try {
+                chrome.notifications.create("edm-wake-fail", {
+                  type: "basic",
+                  iconUrl: "logo.png",
+                  title: "EDM Wake Failed \u2014 Download Handled by Browser",
+                  message: `${wakeRes.error || "EDM could not be woken"}. Browser download resumed. Click to view Diagnostics.`,
+                  priority: 2
+                });
+              } catch {
+              }
+              return;
+            }
+          } else if (bridgeReady) {
+            await safeDownloadPause(item.id);
+          }
+          try {
+            const ack = await deps.sendWsCreateTask(
+              {
+                type: "create_task",
+                req_id,
+                url,
+                cookies,
+                referrer,
+                user_agent: userAgent,
+                filename
+              },
+              5e3
+            );
+            if (ack && ack.ok) {
+              await safeDownloadCancel(item.id);
+              await safeDownloadErase({ id: item.id });
+              safeSuggest();
+            } else {
+              console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
+              await safeDownloadResume(item.id);
+              safeSuggest();
+            }
+          } catch (err) {
+            console.warn("[EDM Extension] create_task failed, falling back to browser download:", err);
+            await safeDownloadResume(item.id);
+            safeSuggest();
+          }
+        } catch (outerErr) {
+          console.warn("[EDM Extension] handleInterceptedDownload failed, resuming browser download:", outerErr);
+          try {
+            await safeDownloadResume(item.id);
+          } catch {
+          }
+        } finally {
+          safeSuggest();
+        }
+      })();
+      return true;
+    }
+    const onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename");
+    if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
+      onDeterminingFilenameApi.addListener((item, suggest) => {
+        let suggested = false;
+        let didIncrement = false;
+        const safeSuggest = (options) => {
+          if (!suggested) {
+            suggested = true;
+            if (didIncrement) {
+              deps.decHandoffs();
+              deps.onHandoffSettle();
+            }
+            try {
+              if (options && options.filename) {
+                suggest(options);
+              } else {
+                suggest();
+              }
+            } catch (err) {
+              console.warn("[EDM Extension] suggest invocation:", err);
+            }
+          }
+        };
+        return handleInterceptedDownload(item, safeSuggest, () => {
+          didIncrement = true;
+        });
+      });
+    } else if (chrome.downloads?.onCreated) {
+      if (chrome.webRequest?.onHeadersReceived) {
+        chrome.webRequest.onHeadersReceived.addListener(
+          (details) => {
+            if (!deps.getSettingsHydrated() || !deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) return;
+            if (details.method !== "GET" || details.statusCode < 200 || details.statusCode >= 300) return;
+            if (details.statusCode === 204 || details.statusCode === 205) return;
+            const url = details.url;
+            if (!url || !url.startsWith("http://") && !url.startsWith("https://")) return;
+            if (wasRecentlyIntercepted(url)) return;
+            if (deps.getBypassNextDownload()) {
+              deps.setBypassNextDownload(false);
+              return;
+            }
+            if (isDomainExcluded(url, deps.getCachedExcludedDomains())) return;
+            let contentType = "";
+            let contentDisposition = "";
+            let contentLength = 0;
+            let dispFilename;
+            for (const h of details.responseHeaders || []) {
+              const name = h.name.toLowerCase();
+              const val = h.value || "";
+              if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+              else if (name === "content-disposition") {
+                contentDisposition = val.toLowerCase();
+                const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+                if (m && m[1]) {
+                  try {
+                    dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
+                  } catch {
+                    dispFilename = m[1].trim().split(/[\\/]/).pop();
+                  }
+                }
+              } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+            }
+            const isAttachment = /\battachment\b/.test(contentDisposition);
+            const isBinaryMime = DOWNLOAD_CONTENT_TYPES.has(contentType);
+            if (!isAttachment && !isBinaryMime) return;
+            const filename = dispFilename || extractFilenameFromUrl(url);
+            const isTorrent = contentType === "application/x-bittorrent" || Boolean(filename && filename.toLowerCase().endsWith(".torrent")) || url.toLowerCase().split("?")[0].endsWith(".torrent");
+            if (!isTorrent && deps.getCachedMinSizeKb() > 0 && contentLength > 0 && contentLength < deps.getCachedMinSizeKb() * 1024) {
+              return;
+            }
+            if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) return;
+            markUrlIntercepted(url);
+            const referrer = details.documentUrl || details.originUrl || (details.tabId >= 0 ? tabUrlByTab2.get(details.tabId) : "") || "";
+            handoffPreemptedDownload({
+              url,
+              filename,
+              referrer,
+              storeId: details.cookieStoreId
+            });
+            return { cancel: true };
+          },
+          { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] },
+          ["blocking", "responseHeaders"]
+        );
+      }
+      chrome.downloads.onCreated.addListener((item) => {
+        if (item.state && item.state !== "in_progress") return;
+        let settled = false;
+        const safeDone = () => {
+          if (!settled) {
+            settled = true;
+            deps.decHandoffs();
+            deps.onHandoffSettle();
+          }
+        };
+        handleInterceptedDownload(item, safeDone);
+      });
+    }
+    const DEFAULT_ICON_PATHS2 = {
+      16: "icons/icon-16.png",
+      32: "icons/icon-32.png",
+      48: "icons/icon-48.png",
+      128: "icons/icon-128.png"
+    };
+    let cachedOffIconImageData2 = null;
+  }
+
+  // src/utils/version.ts
+  function parseSemver(v) {
+    if (!v || typeof v !== "string") return null;
+    const clean = v.trim().replace(/^[vV]/, "");
+    const core = clean.split(/[-+]/)[0].trim();
+    const parts = core.split(".");
+    if (parts.length < 3) return null;
+    const major = parseInt(parts[0], 10);
+    const minor = parseInt(parts[1], 10);
+    const patch = parseInt(parts[2], 10);
+    if (Number.isNaN(major) || Number.isNaN(minor) || Number.isNaN(patch)) {
+      return null;
+    }
+    return { major, minor, patch };
+  }
+  function compareVersions(a, b) {
+    const va = parseSemver(a);
+    const vb = parseSemver(b);
+    if (va && vb) {
+      if (va.major !== vb.major) return va.major > vb.major ? 1 : -1;
+      if (va.minor !== vb.minor) return va.minor > vb.minor ? 1 : -1;
+      if (va.patch !== vb.patch) return va.patch > vb.patch ? 1 : -1;
+      return 0;
+    }
+    const sa = (a || "").trim().replace(/^[vV]/, "");
+    const sb = (b || "").trim().replace(/^[vV]/, "");
+    if (sa === sb) return 0;
+    return sa > sb ? 1 : -1;
+  }
+
+  // src/background/runtimeMessages.ts
+  var PRIVILEGED_ACTIONS = /* @__PURE__ */ new Set([
+    "wake_desktop",
+    "update_token",
+    "test_token",
+    "auto_detect_token",
+    "refresh_task",
+    "get_detected_media",
+    "capture_tab_preview",
+    "probe_media",
+    "check_update",
+    "reload_extension"
+  ]);
+  function registerRuntimeMessages(deps, detectedMediaByTab2, tabUrlByTab2, tabMediaLocks2) {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      const isExtensionSender = !_sender?.tab && _sender?.id === chrome.runtime.id;
+      if (PRIVILEGED_ACTIONS.has(msg?.action) && !isExtensionSender) {
+        sendResponse({ ok: false, error: "Unauthorized sender" });
+        return true;
+      }
+      if (msg?.type === "edm-download" && typeof msg.pageUrl === "string") {
+        const rawUrl = msg.pageUrl.trim();
+        if (!/^https?:\/\//i.test(rawUrl)) {
+          sendResponse({ ok: false, error: "Invalid URL" });
+          return true;
+        }
+        const req_id = crypto.randomUUID();
+        (async () => {
+          const res = await deps.sendWsCreateTask({
+            type: "create_task",
+            req_id,
+            url: rawUrl,
+            referrer: _sender?.tab?.url || rawUrl,
+            user_agent: navigator.userAgent
+          });
+          sendResponse(res);
+        })();
+        return true;
+      }
+      if (msg.action === "wake_desktop") {
+        deps.wakeDesktop(!!msg.show_window).then((res) => {
+          sendResponse(res);
+        });
+        return true;
+      }
+      if (msg.action === "bypass_next") {
+        if (!isExtensionSender && _sender?.id !== chrome.runtime.id) {
+          sendResponse({ ok: false, error: "Unauthorized sender" });
+          return true;
+        }
+        deps.setBypassNextDownload(true);
+        setTimeout(() => {
+          deps.setBypassNextDownload(false);
+        }, 4e3);
+        sendResponse({ ok: true });
+        return true;
+      }
+      if (msg.action === "get_status") {
+        sendResponse({
+          connectionStatus: deps.getConnectionStatus(),
+          tasksCount: deps.getLatestTasks().length,
+          activeTasks: deps.getLatestTasks().filter((t) => t.status === "downloading").length,
+          theme: deps.getCurrentTheme(),
+          palette: deps.getCurrentPalette(),
+          fontFamily: deps.getCurrentFontFamily()
+        });
+        return true;
+      }
+      if (msg.action === "update_token") {
+        if (typeof msg.token === "string" && isValidToken(msg.token)) {
+          chrome.storage.local.set({ edm_ws_token: msg.token }).then(() => {
+            deps.connectWebSocket(true, msg.token);
+            sendResponse({ ok: true });
+          });
+          return true;
+        }
+      }
+      if (msg.action === "test_token") {
+        let testToken = msg.token && typeof msg.token === "string" ? msg.token.trim() : "";
+        const start = Date.now();
+        let testWs = null;
+        let finished = false;
+        (async () => {
+          if (!isValidToken(testToken)) {
+            testToken = await deps.getToken();
+          }
+          if (deps.getConnectionStatus() === "asleep" || deps.getConnectionStatus() === "disconnected" || !deps.getSocket() && !deps.isNmhBridgeActive() || deps.getSocket() && deps.getSocket().readyState !== WebSocket.OPEN && !deps.isNmhBridgeActive()) {
+            try {
+              const wakeRes = await deps.wakeDesktop(false);
+              if (wakeRes) {
+                if (!wakeRes.ok) {
+                  sendResponse({ ok: false, error: wakeRes.error || "Failed to wake EDM Desktop" });
+                  return;
+                }
+                if (wakeRes.token) {
+                  testToken = wakeRes.token;
+                }
+              }
+            } catch (err) {
+              sendResponse({ ok: false, error: err?.message || "Failed to wake EDM Desktop" });
+              return;
+            }
+          }
+          if (detectCurrentBrowser() === "firefox" && deps.isNmhBridgeActive() && (!deps.getSocket() || deps.getSocket().readyState !== WebSocket.OPEN)) {
+            const resp = await deps.sendNmhRequest({ type: "get_status" });
+            if (resp && resp.type === "status" && resp.running) {
+              sendResponse({ ok: true, latency: Date.now() - start });
+              return;
+            }
+          }
+          const timer = setTimeout(() => {
+            if (!finished) {
+              finished = true;
+              if (testWs) testWs.close();
+              sendResponse({ ok: false, error: "Connection timed out after 3 seconds" });
+            }
+          }, 3500);
+          try {
+            testWs = new WebSocket(deps.getWsUrl());
+            testWs.onopen = () => {
+              testWs?.send(
+                JSON.stringify({
+                  type: "hello",
+                  token: testToken,
+                  browser: detectCurrentBrowser(),
+                  version: chrome.runtime.getManifest().version,
+                  extension_id: chrome.runtime.id
+                })
+              );
+            };
+            testWs.onmessage = (event) => {
+              if (!finished) {
+                try {
+                  const data = JSON.parse(event.data);
+                  if (data.type === "ready") {
+                    finished = true;
+                    clearTimeout(timer);
+                    const latency = Date.now() - start;
+                    testWs?.close();
+                    if (testToken && testToken.length >= 32) {
+                      chrome.storage.local.set({ edm_ws_token: testToken });
+                    }
+                    sendResponse({ ok: true, latency });
+                  }
+                } catch {
+                }
+              }
+            };
+            testWs.onerror = () => {
+              if (!finished) {
+                finished = true;
+                clearTimeout(timer);
+                sendResponse({ ok: false, error: "WebSocket connection error to 127.0.0.1:14370" });
+              }
+            };
+            testWs.onclose = () => {
+              if (!finished) {
+                finished = true;
+                clearTimeout(timer);
+                sendResponse({ ok: false, error: "Connection closed (Invalid token or origin)" });
+              }
+            };
+          } catch (e) {
+            if (!finished) {
+              finished = true;
+              clearTimeout(timer);
+              sendResponse({ ok: false, error: e?.message || "Failed to initiate WebSocket test" });
+            }
+          }
+        })();
+        return true;
+      }
+      if (msg.action === "auto_detect_token") {
+        deps.autoDetectAndSetToken().then((token) => {
+          if (token) {
+            deps.connectWebSocket(true, token);
+            sendResponse({ ok: true, token });
+          } else {
+            sendResponse({
+              ok: false,
+              error: "Could not auto-detect token from EDM Desktop. Please ensure EDM Desktop application is running."
+            });
+          }
+        });
+        return true;
+      }
+      if (msg.action === "refresh_task") {
+        const newUrl = typeof msg.new_url === "string" ? msg.new_url.trim() : "";
+        if (!/^https?:\/\//i.test(newUrl)) {
+          sendResponse({ ok: false, error: "Invalid or unsupported refresh URL scheme" });
+          return true;
+        }
+        deps.sendWsRefreshTask(msg.task_id, newUrl).then((res) => {
+          sendResponse(res);
+        });
+        return true;
+      }
+      if (msg.action === "create_task") {
+        const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
+        if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+          sendResponse({ ok: false, error: "Invalid or unsupported URL scheme" });
+          return true;
+        }
+        const req_id = crypto.randomUUID();
+        (async () => {
+          let targetUrl = rawUrl;
+          if (isExtensionSender && typeof msg.media_key === "string" && typeof msg.tabId === "number") {
+            const list = await deps.loadTabMedia(msg.tabId);
+            const group = list.find((g) => g.key === msg.media_key);
+            if (group) {
+              const resolved = await resolveGroupDownloadTarget(group);
+              if (resolved.url) targetUrl = resolved.url;
+            }
+          }
+          let cookies = [];
+          if (isExtensionSender && /^https?:\/\//i.test(targetUrl)) {
+            try {
+              const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
+              cookies = rawCookies.map((c) => ({
+                name: c.name,
+                value: c.value,
+                domain: c.domain,
+                path: c.path
+              }));
+            } catch {
+            }
+          }
+          const res = await deps.sendWsCreateTask({
+            type: "create_task",
+            req_id,
+            url: targetUrl,
+            filename: isExtensionSender ? msg.filename : typeof msg.filename === "string" ? msg.filename.slice(0, 255) : void 0,
+            referrer: isExtensionSender ? msg.referrer : _sender?.tab?.url || "",
+            user_agent: navigator.userAgent,
+            cookies
+          });
+          sendResponse(res);
+        })();
+        return true;
+      }
+      if (msg.action === "media_detected") {
+        const tabId = _sender.tab?.id;
+        if (tabId && Array.isArray(msg.media)) {
+          const videoOnly = msg.media.slice(0, 50).filter(
+            (m) => m && m.type !== "audio" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
+          );
+          deps.withTabMediaLock(tabId, (list) => {
+            for (const m of videoOnly) {
+              if (!m?.url) continue;
+              const cleaned = cleanUrl(m.url);
+              const key = mediaKey(cleaned);
+              const existing = list.find((g) => g.key === key);
+              if (existing) {
+                if (existing.urls.length < 20 && !existing.urls.includes(cleaned)) {
+                  existing.urls.push(cleaned);
+                }
+                if (!existing.thumbnail) deps.scheduleFindThumb(tabId, key);
+              } else {
+                list.push({
+                  key,
+                  url: cleaned,
+                  urls: [cleaned],
+                  type: typeof m.type === "string" ? m.type.slice(0, 32) : "video",
+                  title: typeof m.title === "string" ? m.title.slice(0, 200) : void 0,
+                  size: typeof m.size === "number" && Number.isFinite(m.size) ? m.size : void 0,
+                  format: typeof m.format === "string" ? m.format.slice(0, 32) : void 0,
+                  quality: typeof m.quality === "string" ? m.quality.slice(0, 32) : void 0,
+                  duration: typeof m.duration === "number" && Number.isFinite(m.duration) ? m.duration : void 0,
+                  tracks: [{ url: cleaned, size: m.size, kind: "video" }]
+                });
+                deps.scheduleFindThumb(tabId, key);
+              }
+            }
+          });
+        }
+        sendResponse({ ok: true });
+        return true;
+      }
+      if (msg.action === "get_detected_media") {
+        const tabId = msg.tabId;
+        if (!tabId) {
+          sendResponse({ ok: true, media: [] });
+          return true;
+        }
+        deps.loadTabMedia(tabId).then(async (media) => {
+          const lookups = [];
+          for (const g of media) {
+            if (g?.key && !g.thumbnail) lookups.push(deps.scheduleFindThumb(tabId, g.key));
+          }
+          if (lookups.length > 0) {
+            await Promise.race([
+              Promise.allSettled(lookups),
+              new Promise((r) => setTimeout(r, 350))
+            ]);
+          }
+          sendResponse({ ok: true, media: detectedMediaByTab2.get(tabId) || media });
+        });
+        return true;
+      }
+      if (msg.action === "capture_tab_preview") {
+        const windowId = typeof msg.windowId === "number" ? msg.windowId : chrome.windows.WINDOW_ID_CURRENT;
+        chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 72 }, (dataUrl) => {
+          if (chrome.runtime.lastError || !dataUrl) {
+            sendResponse({ ok: false });
+          } else {
+            sendResponse({ ok: true, dataUrl });
+          }
+        });
+        return true;
+      }
+      if (msg.action === "probe_media") {
+        deps.sendWsProbeMedia(msg.url).then((res) => {
+          sendResponse(res);
+        });
+        return true;
+      }
+      if (msg.action === "check_update") {
+        const currentVer = chrome.runtime.getManifest().version;
+        const requestUpdateCheckFn = Reflect.get(chrome.runtime, "requestUpdateCheck");
+        if (typeof requestUpdateCheckFn !== "function") {
+          chrome.storage.local.set({
+            expected_extension_version: currentVer,
+            edm_update_status: "latest"
+          });
+          sendResponse({ ok: true, status: "no_update", version: currentVer });
+          return true;
+        }
+        try {
+          requestUpdateCheckFn.call(chrome.runtime, (status, details) => {
+            if (chrome.runtime.lastError) {
+              chrome.storage.local.set({
+                expected_extension_version: currentVer,
+                edm_update_status: "latest"
+              });
+              sendResponse({ ok: true, status: "no_update", version: currentVer });
+            } else {
+              const nextVer = details?.version || currentVer;
+              const hasUpdate = status === "update_available" && compareVersions(currentVer, nextVer) < 0;
+              chrome.storage.local.set({
+                expected_extension_version: hasUpdate ? nextVer : currentVer,
+                edm_update_status: hasUpdate ? "update_available" : "latest"
+              });
+              sendResponse({
+                ok: true,
+                status: hasUpdate ? "update_available" : "no_update",
+                version: hasUpdate ? nextVer : currentVer
+              });
+            }
+          });
+        } catch {
+          chrome.storage.local.set({
+            expected_extension_version: currentVer,
+            edm_update_status: "latest"
+          });
+          sendResponse({ ok: true, status: "no_update", version: currentVer });
+        }
+        return true;
+      }
+      if (msg.action === "reload_extension") {
+        sendResponse({ ok: true });
+        setTimeout(() => {
+          try {
+            chrome.runtime.reload();
+          } catch (e) {
+            console.warn("[EDM Extension] reload error:", e);
+          }
+        }, 150);
+        return true;
+      }
+    });
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      detectedMediaByTab2.delete(tabId);
+      tabUrlByTab2.delete(tabId);
+      tabMediaLocks2.delete(tabId);
+      try {
+        chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {
+        });
+      } catch {
+      }
+      deps.syncActionBadge();
+    });
+    chrome.tabs.onActivated.addListener(() => {
+      deps.syncActionBadge();
+    });
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (changeInfo.url) {
+        tabUrlByTab2.set(tabId, changeInfo.url);
+        detectedMediaByTab2.delete(tabId);
+        try {
+          chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {
+          });
+        } catch {
+        }
+        deps.syncActionBadge();
+      }
+    });
+  }
+
+  // src/background/popupPort.ts
+  function registerPopupPort(d, popupPorts2) {
+    chrome.runtime.onConnect.addListener((port) => {
+      if (port.name === "popup") {
+        if (port.sender?.id !== chrome.runtime.id || port.sender?.tab) {
+          try {
+            port.disconnect();
+          } catch {
+          }
+          return;
+        }
+        popupPorts2.add(port);
+        d.checkNmhHealth();
+        if (d.isNmhBridgeActive()) {
+          d.startNmhPolling(true);
+        } else if (d.getSocket() && d.getSocket().readyState === WebSocket.OPEN && d.isSocketAuthenticated()) {
+          try {
+            d.getSocket().send(JSON.stringify({ type: "subscribe" }));
+          } catch {
+          }
+        } else {
+          d.checkIfEdmRunning().then((st) => {
+            if (st.running) {
+              if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
+              d.connectWebSocket(false, st.token);
+            }
+          });
+        }
+        port.postMessage({
+          type: "snapshot",
+          tasks: d.getLatestTasks(),
+          connectionStatus: d.getConnectionStatus(),
+          lifecycleState: d.getLatestLifecycleState(),
+          nmhHealth: d.getNmhHealth(),
+          nmhBridgeActive: d.isNmhBridgeActive(),
+          lastWsError: d.getLastWsError(),
+          diagnosticsReport: d.getLatestDiagnosticsReport(),
+          epoch: d.getCurrentEpoch(),
+          rev: d.getCurrentRev(),
+          theme: d.getCurrentTheme(),
+          palette: d.getCurrentPalette(),
+          fontFamily: d.getCurrentFontFamily(),
+          currentVersion: chrome.runtime.getManifest().version,
+          browser: detectCurrentBrowser()
+        });
+        port.onMessage.addListener((msg) => {
+          if (msg.type === "task_action" && msg.id && msg.action) {
+            d.sendWsTaskAction(msg.id, msg.action, msg.delete_file, msg.req_id).then((ack) => {
+              try {
+                port.postMessage({ type: "ack", ...ack, req_id: msg.req_id || "" });
+              } catch {
+              }
+            });
+          } else if (msg.type === "create_task") {
+            const req_id = msg.req_id || crypto.randomUUID();
+            const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
+            if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+              try {
+                port.postMessage({ type: "ack", ok: false, error: "Invalid or unsupported URL scheme", req_id });
+              } catch {
+              }
+              return;
+            }
+            (async () => {
+              let cookies = [];
+              if (/^https?:\/\//i.test(rawUrl)) {
+                try {
+                  const rawCookies = await chrome.cookies.getAll({ url: rawUrl });
+                  cookies = rawCookies.map((c) => ({
+                    name: c.name,
+                    value: c.value,
+                    domain: c.domain,
+                    path: c.path
+                  }));
+                } catch {
+                }
+              }
+              const ack = await d.sendWsCreateTask({
+                ...msg,
+                url: rawUrl,
+                cookies: msg.cookies || cookies,
+                user_agent: msg.user_agent || navigator.userAgent,
+                req_id
+              });
+              try {
+                port.postMessage({ type: "ack", ...ack, req_id });
+              } catch {
+              }
+            })();
+          } else if (msg.type === "refresh_task") {
+            const req_id = msg.req_id || crypto.randomUUID();
+            const newUrl = typeof msg.new_url === "string" ? msg.new_url.trim() : "";
+            if (!/^https?:\/\//i.test(newUrl)) {
+              try {
+                port.postMessage({ type: "ack", ok: false, error: "Invalid refresh URL scheme", req_id });
+              } catch {
+              }
+              return;
+            }
+            d.sendWsRefreshTask(msg.task_id, newUrl, req_id).then((ack) => {
+              try {
+                port.postMessage({ type: "ack", ...ack, req_id });
+              } catch {
+              }
+            });
+          } else if (msg.type === "reconnect") {
+            d.connectWebSocket();
+          } else if (msg.type === "wake_desktop") {
+            d.wakeDesktop(!!msg.show_window).then((res) => {
+              try {
+                port.postMessage({ type: "wake_result", ...res });
+              } catch {
+              }
+            });
+          } else if (msg.type === "get_diagnostics") {
+            d.checkNmhHealth().then((h) => {
+              try {
+                port.postMessage({ type: "diagnostics_report", report: h.report || d.getLatestDiagnosticsReport() });
+              } catch {
+              }
+            });
+          } else if (msg.type === "repair_registration") {
+            chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "repair_registration" }, (resp) => {
+              d.checkNmhHealth().then((h) => {
+                try {
+                  port.postMessage({
+                    type: "repair_result",
+                    ok: !!resp?.ok,
+                    message: resp?.message || "Repair completed",
+                    report: h.report || d.getLatestDiagnosticsReport()
+                  });
+                } catch {
+                }
+              });
+            });
+          }
+        });
+        port.onDisconnect.addListener(() => {
+          popupPorts2.delete(port);
+          if (popupPorts2.size === 0 && !hasActiveTasks(d.getLatestTasks())) d.stopNmhPolling();
+        });
+      }
+    });
+  }
+
+  // src/background/wsActions.ts
+  function createWsActions(d, pendingAcks2) {
+    async function sendWsCreateTask2(payload, timeoutMs = 5e3) {
+      const sendViaNmh = async () => {
+        const nmhCookies = (payload.cookies || []).map((c) => ({
+          name: c.name,
+          value: c.value,
+          domain: c.domain ?? null,
+          path: c.path ?? null
+        }));
+        const resp = await d.sendNmhRequest({
+          type: "add_download",
+          url: payload.url,
+          referrer: payload.referrer || null,
+          userAgent: payload.user_agent || navigator.userAgent,
+          cookies: nmhCookies,
+          filename: payload.filename || null,
+          source: detectCurrentBrowser()
+        });
+        if (resp && resp.type === "accepted") {
+          d.setNmhBridgeActive(true);
+          d.setConnectionStatus("connected");
+          d.startNmhPolling(true);
+          return { ok: true, id: resp.id };
+        }
+        return { ok: false, error: resp?.message || resp?.reason || "NMH add_download rejected" };
+      };
+      if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) {
+        if (d.isNmhBridgeActive() && detectCurrentBrowser() === "firefox") {
+          const nmhRes = await sendViaNmh();
+          if (nmhRes.ok) return nmhRes;
+        }
+        const wake = await d.wakeDesktop(false);
+        if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+        if ((!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) && detectCurrentBrowser() === "firefox") {
+          return sendViaNmh();
+        }
+      }
+      return new Promise((resolve) => {
+        if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN) {
+          if (detectCurrentBrowser() === "firefox") {
+            sendViaNmh().then(resolve);
+            return;
+          }
+          return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
+        }
+        const timer = setTimeout(() => {
+          pendingAcks2.delete(payload.req_id);
+          resolve({ ok: false, error: "Timeout waiting for EDM desktop ack" });
+        }, timeoutMs);
+        pendingAcks2.set(payload.req_id, { resolve, timer });
+        d.getSocket().send(JSON.stringify(payload));
+      });
+    }
+    async function sendWsTaskAction2(id, action, delete_file, req_id) {
+      const rId = req_id || crypto.randomUUID();
+      if (action === "remove") {
+        d.setLatestTasks(d.getLatestTasks().filter((t) => t.id !== id));
+        d.notifyPopupPorts();
+      }
+      const sendActionViaNmh = async () => {
+        const typeMap = {
+          pause: "pause_download",
+          resume: "resume_download",
+          cancel: "cancel_download",
+          retry: "retry_download",
+          open_file: "open_downloaded_file",
+          open_folder: "open_download_folder",
+          remove: "remove_download_history"
+        };
+        const nmhType = typeMap[action];
+        if (!nmhType) return { ok: false, error: `Unsupported NMH action: ${action}` };
+        const msg = { type: nmhType, id };
+        if (action === "remove") msg.delete_file = !!delete_file;
+        const resp = await d.sendNmhRequest(msg);
+        if (resp && resp.type === "success") {
+          if (d.getPopupPorts().size > 0) d.syncTasksViaNmh();
+          return { ok: true };
+        }
+        return { ok: false, error: resp?.message || "NMH action failed" };
+      };
+      if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) {
+        if (d.isNmhBridgeActive() && detectCurrentBrowser() === "firefox") {
+          return sendActionViaNmh();
+        }
+        const wake = await d.wakeDesktop(false);
+        if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+        if ((!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) && detectCurrentBrowser() === "firefox") {
+          return sendActionViaNmh();
+        }
+      }
+      return new Promise((resolve) => {
+        if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN) {
+          if (detectCurrentBrowser() === "firefox") {
+            sendActionViaNmh().then(resolve);
+            return;
+          }
+          return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
+        }
+        const timer = setTimeout(() => {
+          pendingAcks2.delete(rId);
+          resolve({ ok: false, error: "Action timeout waiting for EDM Desktop" });
+        }, 4e3);
+        pendingAcks2.set(rId, { resolve, timer });
+        d.getSocket().send(
+          JSON.stringify({
+            type: "task_action",
+            req_id: rId,
+            id,
+            action,
+            delete_file: !!delete_file
+          })
+        );
+      });
+    }
+    async function sendWsRefreshTask2(taskId, newUrl, reqId) {
+      const rId = reqId || crypto.randomUUID();
+      if (d.getConnectionStatus() === "asleep" || !d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN) {
+        const wake = await d.wakeDesktop(false);
+        if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+      }
+      return new Promise((resolve) => {
+        if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) {
+          return resolve({ ok: false, error: "WebSocket not connected or authenticated with EDM Desktop" });
+        }
+        const timer = setTimeout(() => {
+          pendingAcks2.delete(rId);
+          resolve({ ok: false, error: "Refresh task timeout waiting for EDM Desktop" });
+        }, 16e3);
+        pendingAcks2.set(rId, { resolve, timer });
+        try {
+          d.getSocket().send(
+            JSON.stringify({
+              type: "refresh_task",
+              req_id: rId,
+              task_id: taskId,
+              new_url: newUrl
+            })
+          );
+        } catch (err) {
+          clearTimeout(timer);
+          pendingAcks2.delete(rId);
+          resolve({ ok: false, error: err?.message || "Failed to send refresh_task" });
+        }
+      });
+    }
+    async function sendWsProbeMedia2(url, reqId) {
+      const rId = reqId || crypto.randomUUID();
+      if (d.getConnectionStatus() === "asleep" || !d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN) {
+        const wake = await d.wakeDesktop(false);
+        if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
+      }
+      return new Promise((resolve) => {
+        if (!d.getSocket() || d.getSocket().readyState !== WebSocket.OPEN || !d.isSocketAuthenticated()) {
+          return resolve({ ok: false, error: "WebSocket not connected or authenticated with EDM Desktop" });
+        }
+        const timer = setTimeout(() => {
+          pendingAcks2.delete(rId);
+          resolve({ ok: false, error: "Probe timeout waiting for EDM Desktop" });
+        }, 12e3);
+        pendingAcks2.set(rId, {
+          resolve: (ack) => resolve(ack),
+          timer
+        });
+        try {
+          d.getSocket().send(
+            JSON.stringify({
+              type: "probe_media",
+              req_id: rId,
+              media_url: url
+            })
+          );
+        } catch (err) {
+          clearTimeout(timer);
+          pendingAcks2.delete(rId);
+          resolve({ ok: false, error: err?.message || "Failed to send probe_media" });
+        }
+      });
+    }
+    return { sendWsCreateTask: sendWsCreateTask2, sendWsTaskAction: sendWsTaskAction2, sendWsRefreshTask: sendWsRefreshTask2, sendWsProbeMedia: sendWsProbeMedia2 };
+  }
+
+  // src/background/nmhHealth.ts
+  function createNmhHealth(d) {
+    async function checkNmhHealth2() {
+      if (d.connectionStatus === "connected") {
+        d.nmhHealth = { ok: true };
+        return d.nmhHealth;
+      }
+      return new Promise((resolve) => {
+        try {
+          const extId = d.getActiveExtId();
+          chrome.runtime.sendNativeMessage(
+            "com.edm.nmh",
+            { type: "get_diagnostics", extension_id: extId },
+            async (response) => {
+              if (chrome.runtime.lastError) {
+                const st = await checkIfEdmRunning2();
+                if (st.running) {
+                  d.nmhHealth = { ok: true };
+                  d.notifyPopupPorts();
+                  return resolve(d.nmhHealth);
+                }
+                const err = chrome.runtime.lastError.message || "Native host not found";
+                d.nmhHealth = { ok: false, reason: err };
+                d.notifyPopupPorts();
+                return resolve(d.nmhHealth);
+              }
+              if (response && response.type === "diagnostics" && response.report) {
+                d.latestDiagnosticsReport = response.report;
+                const rep = response.report;
+                const myBrowser = rep.browsers.find((b) => b.origin_matched) || rep.browsers[0];
+                if (!rep.app_installed) {
+                  d.nmhHealth = { ok: false, reason: "EDM desktop executable not found on disk", report: rep };
+                } else if (myBrowser && !myBrowser.helper_registered) {
+                  d.nmhHealth = { ok: false, reason: `Native host not registered for ${myBrowser.browser}`, report: rep };
+                } else if (myBrowser && !myBrowser.manifest_exists) {
+                  d.nmhHealth = { ok: false, reason: `Manifest file missing for ${myBrowser.browser}`, report: rep };
+                } else {
+                  d.nmhHealth = { ok: true, report: rep };
+                }
+              } else {
+                d.nmhHealth = { ok: true };
+              }
+              d.notifyPopupPorts();
+              resolve(d.nmhHealth);
+            }
+          );
+        } catch (e) {
+          d.nmhHealth = { ok: false, reason: e?.message || "Failed to contact host" };
+          d.notifyPopupPorts();
+          resolve(d.nmhHealth);
+        }
+      });
+    }
+    let inFlightWakePromise = null;
+    async function wakeDesktop2(showWindow = false) {
+      if (inFlightWakePromise) {
+        if (showWindow) {
+          try {
+            if (detectCurrentBrowser() === "firefox" && d.firefoxWakePort) {
+              d.firefoxWakePort.postMessage({ type: "wake", show_window: true });
+            } else {
+              chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "wake", show_window: true }, () => {
+                void chrome.runtime.lastError;
+              });
+            }
+          } catch {
+          }
+        }
+        return inFlightWakePromise;
+      }
+      inFlightWakePromise = (async () => {
+        d.isWaking = true;
+        d.connectionStatus = "waking";
+        d.notifyPopupPorts();
+        try {
+          const res = detectCurrentBrowser() === "firefox" ? await d.wakeViaPersistentPort(showWindow) : await new Promise((resolve) => {
+            chrome.runtime.sendNativeMessage(
+              "com.edm.nmh",
+              { type: "wake", show_window: showWindow },
+              async (response) => {
+                if (chrome.runtime.lastError) {
+                  const err = chrome.runtime.lastError.message || "Failed to communicate with NMH";
+                  const runningCheck = await checkIfEdmRunning2();
+                  if (runningCheck.running) {
+                    d.nmhHealth = { ok: true };
+                    return resolve({ ok: true, token: runningCheck.token });
+                  }
+                  d.nmhHealth = { ok: false, reason: err };
+                  return resolve({ ok: false, error: err });
+                }
+                d.nmhHealth = { ok: true };
+                resolve(response || { ok: false, error: "No response from NMH" });
+              }
+            );
+          });
+          if (res && !res.ok && detectCurrentBrowser() === "firefox") {
+            const runningCheck = await checkIfEdmRunning2();
+            if (runningCheck.running) {
+              d.nmhHealth = { ok: true };
+              res.ok = true;
+              res.token = res.token || runningCheck.token;
+            } else if (res.error) {
+              d.nmhHealth = { ok: false, reason: res.error };
+            }
+          }
+          if (res && res.ok) {
+            d.nmhHealth = { ok: true };
+            if (res.token && typeof res.token === "string" && res.token.length >= 32) {
+              await chrome.storage.local.set({ edm_ws_token: res.token });
+            }
+            const wsWaitMs = detectCurrentBrowser() === "firefox" ? 2500 : 2e4;
+            const connected = await connectWebSocketPromise2(wsWaitMs, res.token);
+            if (connected) {
+              d.nmhBridgeActive = false;
+              d.stopNmhPolling();
+              d.connectionStatus = "connected";
+              d.notifyPopupPorts();
+              return { ok: true, token: res.token };
+            }
+            if (detectCurrentBrowser() === "firefox") {
+              const st = await queryNmhRunning2();
+              if (st.running) {
+                d.nmhBridgeActive = true;
+                d.lastWsError = null;
+                d.connectionStatus = "connected";
+                if (d.popupPorts.size > 0 || hasActiveTasks(d.latestTasks)) d.startNmhPolling();
+                d.notifyPopupPorts();
+                return { ok: true, token: st.token || res.token };
+              }
+            }
+            d.connectionStatus = "asleep";
+            d.notifyPopupPorts();
+            return { ok: false, error: "Wake succeeded but WebSocket failed to connect within timeout" };
+          } else {
+            const runningCheck = await checkIfEdmRunning2();
+            if (runningCheck.running) {
+              d.nmhHealth = { ok: true };
+              if (runningCheck.token) {
+                await chrome.storage.local.set({ edm_ws_token: runningCheck.token });
+              }
+              const connected = await connectWebSocketPromise2(5e3, runningCheck.token);
+              if (connected) {
+                d.connectionStatus = "connected";
+                d.notifyPopupPorts();
+                return { ok: true, token: runningCheck.token };
+              }
+            }
+            d.connectionStatus = "asleep";
+            if (res && res.error) {
+              d.nmhHealth = { ok: false, reason: res.error };
+            }
+            d.notifyPopupPorts();
+            return { ok: false, error: res?.error || "Wake failed" };
+          }
+        } catch (err) {
+          d.connectionStatus = "asleep";
+          d.nmhHealth = { ok: false, reason: err?.message || String(err) };
+          d.notifyPopupPorts();
+          return { ok: false, error: err?.message || String(err) };
+        } finally {
+          d.isWaking = false;
+          inFlightWakePromise = null;
+          d.onHandoffSettle();
+        }
+      })();
+      return inFlightWakePromise;
+    }
+    async function connectWebSocketPromise2(timeoutMs = 8e3, overrideToken) {
+      if (d.socket && d.socket.readyState === WebSocket.OPEN && d.connectionStatus === "connected") {
+        return true;
+      }
+      d.connectWebSocket(true, overrideToken);
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (d.socket && d.socket.readyState === WebSocket.OPEN && d.connectionStatus === "connected") {
+          return true;
+        }
+        if (!d.connectPending && (!d.socket || d.socket.readyState === WebSocket.CLOSED)) {
+          d.connectWebSocket(false, overrideToken);
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      return d.socket !== null && d.socket.readyState === WebSocket.OPEN && d.connectionStatus === "connected";
+    }
+    function queryNmhRunning2() {
+      return new Promise((resolve) => {
+        try {
+          chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_status" }, (res) => {
+            if (chrome.runtime.lastError || !res) {
+              return resolve({ running: false });
+            }
+            if (res.running || res.status === "running" || res.status === "connected") {
+              if (isValidToken(res.token)) {
+                return resolve({ running: true, token: res.token.trim() });
+              }
+              chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_token" }, (tokRes) => {
+                const tok = !chrome.runtime.lastError && isValidToken(tokRes?.token) ? tokRes.token.trim() : void 0;
+                resolve({ running: true, token: tok });
+              });
+              return;
+            }
+            return resolve({ running: false });
+          });
+        } catch {
+          resolve({ running: false });
+        }
+      });
+    }
+    async function checkIfEdmRunning2() {
+      if (detectCurrentBrowser() === "firefox") {
+        const nmhStatus = await queryNmhRunning2();
+        if (nmhStatus.running) return nmhStatus;
+      }
+      try {
+        const extId = d.getActiveExtId();
+        const headers = {
+          "X-EDM-Client": "extension",
+          "X-EDM-Extension-Id": extId
+        };
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 600);
+        const resp = await fetch("http://127.0.0.1:14370/token", {
+          method: "GET",
+          headers,
+          signal: ctrl.signal,
+          cache: "no-store"
+        });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
+            return { running: true, token: data.token };
+          }
+        }
+      } catch {
+      }
+      if (detectCurrentBrowser() === "firefox") {
+        return { running: false };
+      }
+      return queryNmhRunning2();
+    }
+    return { checkNmhHealth: checkNmhHealth2, wakeDesktop: wakeDesktop2, connectWebSocketPromise: connectWebSocketPromise2, queryNmhRunning: queryNmhRunning2, checkIfEdmRunning: checkIfEdmRunning2 };
+  }
+
+  // src/background/wsConnect.ts
+  function createWsConnect(d) {
+    async function connectWebSocket2(force = false, overrideToken) {
+      if (d.socket) {
+        if (d.socket.readyState === WebSocket.OPEN && d.connectionStatus === "connected") {
+          return;
+        }
+        if (!force && (d.socket.readyState === WebSocket.CONNECTING || d.socket.readyState === WebSocket.OPEN)) {
+          return;
+        }
+        d.disconnectSocket();
+      }
+      if (d.connectPending && !force) {
+        return;
+      }
+      const mySeq = ++d.connectSeq;
+      d.connectPending = true;
+      d.connectionStatus = "connecting";
+      d.socketAuthenticated = false;
+      d.notifyPopupPorts();
+      let token;
+      try {
+        token = overrideToken && isValidToken(overrideToken) ? overrideToken.trim() : await d.getToken(force);
+      } finally {
+        if (mySeq === d.connectSeq) {
+          d.connectPending = false;
+        }
+      }
+      if (mySeq !== d.connectSeq) {
+        return;
+      }
+      d.disconnectSocket();
+      let ws;
+      try {
+        ws = new WebSocket(d.WS_URL);
+        d.socket = ws;
+      } catch (e) {
+        d.socket = null;
+        d.lastWsError = `ctor: ${e?.message || String(e)}`;
+        d.connectionStatus = "asleep";
+        d.notifyPopupPorts();
+        return;
+      }
+      let opened = false;
+      const handshakeTimer = setTimeout(() => {
+        if (d.socket === ws && d.connectionStatus !== "connected") {
+          d.lastWsError = opened ? "hello_timeout (5s waiting for ready)" : "connect_timeout (5s waiting for open)";
+          try {
+            ws.close();
+          } catch {
+          }
+        }
+      }, 5e3);
+      ws.onopen = () => {
+        opened = true;
+        d.reconnectAttempts = 0;
+        if (d.reconnectTimer) {
+          clearTimeout(d.reconnectTimer);
+          d.reconnectTimer = null;
+        }
+        if (d.socket === ws && ws.readyState === WebSocket.OPEN) {
+          const manifest = chrome.runtime.getManifest();
+          const browser = detectCurrentBrowser();
+          try {
+            ws.send(
+              JSON.stringify({
+                type: "hello",
+                token,
+                browser,
+                version: manifest.version,
+                extension_id: chrome.runtime.id
+              })
+            );
+          } catch (e) {
+            d.lastWsError = `hello_send: ${e?.message || String(e)}`;
+          }
+        }
+      };
+      ws.onmessage = (event) => {
+        try {
+          if (typeof event.data !== "string") return;
+          const data = JSON.parse(event.data);
+          if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.type !== "string") {
+            return;
+          }
+          switch (data.type) {
+            case "ready": {
+              clearTimeout(handshakeTimer);
+              d.socketAuthenticated = true;
+              d.lastWsError = null;
+              d.nmhBridgeActive = false;
+              d.stopNmhPolling();
+              d.connectionStatus = "connected";
+              d.nmhHealth = { ok: true };
+              if (typeof data.extension_version === "string") {
+                d.checkAndPerformAutoReload(data.extension_version);
+              }
+              if (d.socket && d.socket.readyState === WebSocket.OPEN) {
+                d.socket.send(JSON.stringify({ type: "subscribe" }));
+              }
+              startPingInterval2();
+              d.notifyPopupPorts();
+              break;
+            }
+            case "pong": {
+              break;
+            }
+            case "snapshot": {
+              if (typeof data.extension_version === "string") {
+                d.checkAndPerformAutoReload(data.extension_version);
+              }
+              const epoch = typeof data.epoch === "string" ? data.epoch : "";
+              const rev = typeof data.rev === "number" ? data.rev : 0;
+              let tasksUpdated = false;
+              let validTasks = null;
+              if (Array.isArray(data.tasks)) {
+                const deduped = /* @__PURE__ */ new Map();
+                for (const t of data.tasks) {
+                  if (t && typeof t === "object" && typeof t.id === "string" && typeof t.status === "string") {
+                    deduped.set(t.id, t);
+                  }
+                }
+                validTasks = Array.from(deduped.values());
+              }
+              if (epoch !== d.currentEpoch) {
+                d.currentEpoch = epoch;
+                d.currentRev = rev;
+                if (validTasks) {
+                  d.latestTasks = validTasks;
+                  tasksUpdated = true;
+                }
+              } else if (rev >= d.currentRev) {
+                d.currentRev = rev;
+                if (validTasks) {
+                  d.latestTasks = validTasks;
+                  tasksUpdated = true;
+                }
+              }
+              if (tasksUpdated && Array.isArray(d.latestTasks)) {
+                d.notifyTaskTransitions(d.latestTasks);
+              }
+              if (data.theme) {
+                d.currentTheme = data.theme;
+                chrome.storage.local.set({ edm_theme: data.theme });
+              }
+              if (data.palette) {
+                d.currentPalette = data.palette;
+                chrome.storage.local.set({ edm_palette: data.palette });
+              }
+              if (data.font_family) {
+                d.currentFontFamily = data.font_family;
+                chrome.storage.local.set({ edm_font_family: data.font_family });
+              }
+              if (data.lifecycle_state) {
+                d.latestLifecycleState = data.lifecycle_state;
+              }
+              if (typeof data.delete_preference === "string" && data.delete_preference) {
+                d.currentDeletePreference = data.delete_preference;
+                chrome.storage.local.set({ deletePreference: data.delete_preference });
+              }
+              d.notifyPopupPorts();
+              break;
+            }
+            case "task_removed": {
+              if (data.id) {
+                if (data.epoch && data.epoch === d.currentEpoch && typeof data.rev === "number" && data.rev < d.currentRev) {
+                  break;
+                }
+                if (data.epoch && data.epoch !== d.currentEpoch) {
+                  d.currentEpoch = data.epoch;
+                }
+                if (typeof data.rev === "number") {
+                  d.currentRev = data.rev;
+                }
+                d.latestTasks = d.latestTasks.filter((t) => t.id !== data.id);
+                d.notifyPopupPorts();
+              }
+              break;
+            }
+            case "ack": {
+              if (data.req_id && d.pendingAcks.has(data.req_id)) {
+                const pending = d.pendingAcks.get(data.req_id);
+                clearTimeout(pending.timer);
+                d.pendingAcks.delete(data.req_id);
+                pending.resolve({
+                  ok: !!data.ok,
+                  id: data.id,
+                  error: data.error
+                });
+              }
+              break;
+            }
+            case "media_variants": {
+              if (data.req_id && d.pendingAcks.has(data.req_id)) {
+                const pending = d.pendingAcks.get(data.req_id);
+                clearTimeout(pending.timer);
+                d.pendingAcks.delete(data.req_id);
+                pending.resolve({
+                  ok: true,
+                  variants: data.variants || [],
+                  is_drm: !!data.is_drm
+                });
+              }
+              break;
+            }
+            case "refresh_link": {
+              chrome.storage.local.set({
+                pending_refresh_task: {
+                  task_id: data.task_id,
+                  page_url: data.page_url,
+                  filename: data.filename,
+                  size: data.size,
+                  timestamp: Date.now()
+                }
+              });
+              if (chrome.notifications) {
+                chrome.notifications.create({
+                  type: "basic",
+                  iconUrl: "logo.png",
+                  title: "EDM: Link Expired",
+                  message: `${data.filename || "Your download"} expired mid-download. Refresh link in popup to resume.`,
+                  priority: 2
+                });
+              }
+              d.notifyPopupPorts();
+              break;
+            }
+            case "power_countdown": {
+              d.notifyPopupPorts();
+              break;
+            }
+            default:
+              break;
+          }
+        } catch (e) {
+          console.warn("[EDM Extension] Error handling inbound message:", e);
+        }
+      };
+      ws.onclose = async (event) => {
+        clearTimeout(handshakeTimer);
+        const failedBeforeReady = !d.socketAuthenticated;
+        d.socketAuthenticated = false;
+        if (failedBeforeReady) {
+          const reason = event?.reason ? ` (${event.reason})` : "";
+          d.lastWsError = `closed code=${event?.code ?? "?"} clean=${Boolean(event?.wasClean)} opened=${opened}${reason}`;
+          console.warn("[EDM Extension] WS closed before ready:", d.lastWsError);
+        }
+        if (d.socket === ws) {
+          d.socket = null;
+        }
+        for (const [reqId, pending] of d.pendingAcks) {
+          clearTimeout(pending.timer);
+          pending.resolve({ ok: false, error: "WebSocket connection closed" });
+          d.pendingAcks.delete(reqId);
+        }
+        d.connectionStatus = "asleep";
+        stopPingInterval2();
+        d.notifyPopupPorts();
+        const store = await chrome.storage.local.get("edm_auto_reconnect");
+        if (store && store.edm_auto_reconnect === false) {
+          return;
+        }
+        const st = await d.checkIfEdmRunning();
+        if (st.running) {
+          if (detectCurrentBrowser() === "firefox" && failedBeforeReady) {
+            d.nmhBridgeActive = true;
+            d.lastWsError = null;
+            d.connectionStatus = "connected";
+            if (d.reconnectTimer) {
+              clearTimeout(d.reconnectTimer);
+              d.reconnectTimer = null;
+            }
+            d.reconnectAttempts = 0;
+            if (d.popupPorts.size > 0 || hasActiveTasks(d.latestTasks)) d.startNmhPolling();
+            d.notifyPopupPorts();
+            return;
+          }
+          let freshToken = st.token;
+          if (freshToken && isValidToken(freshToken)) {
+            await chrome.storage.local.set({ edm_ws_token: freshToken });
+          } else if (failedBeforeReady) {
+            await chrome.storage.local.remove("edm_ws_token");
+            freshToken = await d.autoDetectAndSetToken() || void 0;
+          }
+          d.reconnectAttempts++;
+          const delay = Math.min(1e3 * Math.pow(2, Math.min(d.reconnectAttempts, 5)), 3e4);
+          if (d.reconnectTimer) clearTimeout(d.reconnectTimer);
+          d.reconnectTimer = setTimeout(() => {
+            if (d.connectionStatus !== "connected") {
+              connectWebSocket2(failedBeforeReady, freshToken);
+            }
+          }, delay);
+        } else {
+          d.nmhBridgeActive = false;
+          d.stopNmhPolling();
+          if (d.firefoxWakePort && !d.isWaking) {
+            d.releaseFirefoxWakePort();
+          }
+          if (d.reconnectTimer) {
+            clearTimeout(d.reconnectTimer);
+            d.reconnectTimer = null;
+          }
+          d.reconnectAttempts = 0;
+        }
+      };
+      ws.onerror = (ev) => {
+        clearTimeout(handshakeTimer);
+        if (!d.socketAuthenticated && !d.lastWsError) {
+          d.lastWsError = opened ? "ws_error after open" : "ws_error before open (blocked or refused)";
+        }
+        console.warn("[EDM Extension] WS error:", ev);
+        try {
+          ws.close();
+        } catch {
+        }
+      };
+    }
+    function startPingInterval2() {
+      stopPingInterval2();
+      d.pingInterval = setInterval(() => {
+        if (d.socket && d.socket.readyState === WebSocket.OPEN) {
+          d.socket.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 2e4);
+    }
+    function stopPingInterval2() {
+      if (d.pingInterval) {
+        clearInterval(d.pingInterval);
+        d.pingInterval = null;
+      }
+    }
+    return { connectWebSocket: connectWebSocket2, startPingInterval: startPingInterval2, stopPingInterval: stopPingInterval2 };
+  }
+
+  // src/background.ts
+  var WS_URL = "ws://127.0.0.1:14370";
+  var socket = null;
+  var connectionStatus = "asleep";
+  var latestLifecycleState = "active";
+  var nmhHealth = { ok: true };
+  var latestDiagnosticsReport = null;
+  var reconnectTimer = null;
+  var reconnectAttempts = 0;
+  var pingInterval = null;
+  var bypassNextDownload = false;
+  var latestTasks = [];
+  var currentEpoch = "";
+  var currentRev = 0;
+  var currentTheme = "dark";
+  var currentPalette = "blue";
+  var currentFontFamily = "system";
+  var currentDeletePreference = "always_ask";
+  var settingsHydrated = false;
+  var cachedExtEnabled = true;
+  var cachedInterceptionEnabled = true;
+  var cachedMinSizeKb = 0;
+  var cachedExcludedDomains = [];
+  var cachedAllowedExtensions = [];
+  function applyCachedSettings(res) {
+    if (!res) return;
+    settingsHydrated = true;
+    if ("edm_extension_enabled" in res) cachedExtEnabled = res.edm_extension_enabled !== false;
+    if ("edm_interception_enabled" in res) cachedInterceptionEnabled = res.edm_interception_enabled !== false;
+    if ("edm_min_size" in res) cachedMinSizeKb = Number(res.edm_min_size || 0) || 0;
+    if ("edm_excluded_domains" in res) {
+      cachedExcludedDomains = String(res.edm_excluded_domains || "").split("\n").map((d) => d.trim().toLowerCase()).filter(Boolean);
+    }
+    if ("edm_file_extensions" in res) {
+      cachedAllowedExtensions = String(res.edm_file_extensions || "").split(",").map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
+    }
+  }
+  chrome.storage.local.get(
+    [
+      "edm_theme",
+      "edm_palette",
+      "edm_font_family",
+      "edm_extension_enabled",
+      "edm_interception_enabled",
+      "edm_min_size",
+      "edm_excluded_domains",
+      "edm_file_extensions"
+    ],
+    (res) => {
+      if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
+      if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
+      if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
+      applyCachedSettings(res);
+      syncExtensionPowerBadge(cachedExtEnabled, syncActionBadge, () => cachedExtEnabled);
+    }
+  );
+  var pendingAcks = /* @__PURE__ */ new Map();
+  var popupPorts = /* @__PURE__ */ new Set();
+  var previousTaskStates = /* @__PURE__ */ new Map();
+  var detectedMediaByTab = /* @__PURE__ */ new Map();
+  var thumbLookupPending = /* @__PURE__ */ new Map();
+  var tabMediaLocks = /* @__PURE__ */ new Map();
+  var knownThumbsByKey = /* @__PURE__ */ new Map();
+  var tabUrlByTab = /* @__PURE__ */ new Map();
+  function withTabMediaLock(tabId, fn) {
+    const prev = tabMediaLocks.get(tabId) || Promise.resolve();
+    const next = prev.catch(() => {
+    }).then(async () => {
+      const list = await loadTabMedia(tabId);
+      await fn(list);
+      detectedMediaByTab.set(tabId, list.slice(0, 50));
+      persistTabMedia(tabId);
+      syncActionBadge();
+    });
+    tabMediaLocks.set(tabId, next);
+    return next;
+  }
   function persistTabMedia(tabId) {
     const list = detectedMediaByTab.get(tabId) || [];
     try {
@@ -237,35 +2409,6 @@
     } catch {
     }
     return mem || [];
-  }
-  function isPrivateOrLoopbackHostname(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-      const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-      if (h === "localhost" || h === "0.0.0.0" || h === "::1" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "metadata.google.internal" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h) || /^fe80:/i.test(h)) {
-        return true;
-      }
-      return false;
-    } catch {
-      return true;
-    }
-  }
-  async function toThumb(src) {
-    if (src.startsWith("data:")) return src;
-    if (src.startsWith("blob:")) throw new Error("blob poster unreachable from SW");
-    if (isPrivateOrLoopbackHostname(src)) throw new Error("blocked poster URL");
-    const res = await fetch(src);
-    if (!res.ok) throw new Error("poster " + res.status);
-    const img = await createImageBitmap(await res.blob());
-    const h = Math.max(48, Math.round(160 * img.height / Math.max(1, img.width)));
-    const canvas = new OffscreenCanvas(160, h);
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.72 });
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return "data:image/jpeg;base64," + btoa(bin);
   }
   async function findThumb(tabId, key) {
     const knownUrl = knownThumbsByKey.get(key);
@@ -290,27 +2433,6 @@
       }
     } catch {
       return null;
-    }
-  }
-  function mergeMediaGroup(target, dup) {
-    for (const u of dup.urls || []) {
-      if (u && !target.urls.includes(u)) target.urls.push(u);
-    }
-    for (const t of dup.tracks || []) {
-      const existing = target.tracks?.find((x) => x.url === t.url);
-      if (existing) {
-        if ((t.size || 0) > (existing.size || 0)) existing.size = t.size;
-      } else {
-        target.tracks = target.tracks || [];
-        target.tracks.push(t);
-      }
-    }
-    if ((dup.qualityScore || 0) > (target.qualityScore || 0)) {
-      target.qualityScore = dup.qualityScore;
-      target.url = dup.url;
-      target.size = dup.size || target.size;
-      target.title = dup.title || target.title;
-      if (dup.quality) target.quality = dup.quality;
     }
   }
   function scheduleFindThumb(tabId, key) {
@@ -349,39 +2471,9 @@
     thumbLookupPending.set(lock, p);
     return p;
   }
-  async function resolveGroupDownloadTarget(group) {
-    const urls = Array.isArray(group?.urls) && group.urls.length ? group.urls : [group?.url].filter(Boolean);
-    const hlsUrls = urls.filter((u) => /\.m3u8(\?|$)/i.test(u.split("?")[0]) || group?.format?.includes("HLS"));
-    if (hlsUrls.length > 1) {
-      for (const candidate of hlsUrls.slice(0, 6)) {
-        try {
-          const res = await fetch(candidate);
-          if (res.ok) {
-            const text = await res.text();
-            if (text.includes("#EXT-X-STREAM-INF")) return { url: candidate };
-          }
-        } catch {
-        }
-      }
-    }
-    const tracks = Array.isArray(group?.tracks) ? group.tracks : [];
-    const videoTracks = tracks.filter((t) => t.kind !== "audio").sort((a, b) => scoreVideoQuality(b.url, "", b.size || 0).score - scoreVideoQuality(a.url, "", a.size || 0).score);
-    const audioTracks = tracks.filter((t) => t.kind === "audio").sort((a, b) => (b.size || 0) - (a.size || 0));
-    return {
-      url: videoTracks[0]?.url || urls[0] || group.url,
-      audioUrl: audioTracks[0]?.url
-    };
-  }
   var activeHandoffsCount = 0;
   var isWaking = false;
   var pendingReload = false;
-  function detectCurrentBrowser() {
-    const ua = navigator.userAgent;
-    if (ua.includes("Edg/")) return "edge";
-    if (ua.includes("Firefox/")) return "firefox";
-    if (navigator.brave && typeof navigator.brave.isBrave === "function") return "brave";
-    return "chrome";
-  }
   function checkAndPerformAutoReload(_expectedVersion) {
     const currentVersion = chrome.runtime.getManifest().version;
     pendingReload = false;
@@ -482,29 +2574,6 @@
       }
     });
   }
-  function mapNmhStateToWs(state) {
-    switch (state) {
-      case "downloading":
-      case "probing":
-      case "verifying":
-        return "downloading";
-      case "paused":
-        return "paused";
-      case "completed":
-        return "completed";
-      case "failed":
-      case "cancelled":
-      case "link_expired":
-      case "needs_attention":
-        return "failed";
-      default:
-        return "queued";
-    }
-  }
-  var ACTIVE_TASK_STATUSES = /* @__PURE__ */ new Set(["downloading", "probing", "connecting", "allocating", "queued", "finishing"]);
-  function hasActiveTasks(tasks) {
-    return tasks.some((t) => ACTIVE_TASK_STATUSES.has(t.status));
-  }
   function notifyTaskTransitions(tasks) {
     if (!Array.isArray(tasks)) return;
     chrome.storage.local.get(["edm_notify_complete", "edm_notify_fail"]).then((st) => {
@@ -531,6 +2600,10 @@
           }
         }
         previousTaskStates.set(t.id, currentStatus);
+      }
+      const activeIds = new Set(tasks.map((t) => t.id));
+      for (const id of previousTaskStates.keys()) {
+        if (!activeIds.has(id)) previousTaskStates.delete(id);
       }
     });
   }
@@ -681,1344 +2754,253 @@
       chrome.action.setBadgeText({ text: "" });
     }
   }
-  async function checkNmhHealth() {
-    if (connectionStatus === "connected") {
-      nmhHealth = { ok: true };
-      return nmhHealth;
-    }
-    return new Promise((resolve) => {
-      try {
-        const extId = getActiveExtId();
-        chrome.runtime.sendNativeMessage(
-          "com.edm.nmh",
-          { type: "get_diagnostics", extension_id: extId },
-          async (response) => {
-            if (chrome.runtime.lastError) {
-              const st = await checkIfEdmRunning();
-              if (st.running) {
-                nmhHealth = { ok: true };
-                notifyPopupPorts();
-                return resolve(nmhHealth);
-              }
-              const err = chrome.runtime.lastError.message || "Native host not found";
-              nmhHealth = { ok: false, reason: err };
-              notifyPopupPorts();
-              return resolve(nmhHealth);
-            }
-            if (response && response.type === "diagnostics" && response.report) {
-              latestDiagnosticsReport = response.report;
-              const rep = response.report;
-              const myBrowser = rep.browsers.find((b) => b.origin_matched) || rep.browsers[0];
-              if (!rep.app_installed) {
-                nmhHealth = { ok: false, reason: "EDM desktop executable not found on disk", report: rep };
-              } else if (myBrowser && !myBrowser.helper_registered) {
-                nmhHealth = { ok: false, reason: `Native host not registered for ${myBrowser.browser}`, report: rep };
-              } else if (myBrowser && !myBrowser.manifest_exists) {
-                nmhHealth = { ok: false, reason: `Manifest file missing for ${myBrowser.browser}`, report: rep };
-              } else {
-                nmhHealth = { ok: true, report: rep };
-              }
-            } else {
-              nmhHealth = { ok: true };
-            }
-            notifyPopupPorts();
-            resolve(nmhHealth);
-          }
-        );
-      } catch (e) {
-        nmhHealth = { ok: false, reason: e?.message || "Failed to contact host" };
-        notifyPopupPorts();
-        resolve(nmhHealth);
-      }
-    });
-  }
-  var inFlightWakePromise = null;
-  async function wakeDesktop(showWindow = false) {
-    if (inFlightWakePromise) {
-      if (showWindow) {
-        try {
-          if (detectCurrentBrowser() === "firefox" && firefoxWakePort) {
-            firefoxWakePort.postMessage({ type: "wake", show_window: true });
-          } else {
-            chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "wake", show_window: true }, () => {
-              void chrome.runtime.lastError;
-            });
-          }
-        } catch {
-        }
-      }
-      return inFlightWakePromise;
-    }
-    inFlightWakePromise = (async () => {
-      isWaking = true;
-      connectionStatus = "waking";
-      notifyPopupPorts();
-      try {
-        const res = detectCurrentBrowser() === "firefox" ? await wakeViaPersistentPort(showWindow) : await new Promise((resolve) => {
-          chrome.runtime.sendNativeMessage(
-            "com.edm.nmh",
-            { type: "wake", show_window: showWindow },
-            async (response) => {
-              if (chrome.runtime.lastError) {
-                const err = chrome.runtime.lastError.message || "Failed to communicate with NMH";
-                const runningCheck = await checkIfEdmRunning();
-                if (runningCheck.running) {
-                  nmhHealth = { ok: true };
-                  return resolve({ ok: true, token: runningCheck.token });
-                }
-                nmhHealth = { ok: false, reason: err };
-                return resolve({ ok: false, error: err });
-              }
-              nmhHealth = { ok: true };
-              resolve(response || { ok: false, error: "No response from NMH" });
-            }
-          );
-        });
-        if (res && !res.ok && detectCurrentBrowser() === "firefox") {
-          const runningCheck = await checkIfEdmRunning();
-          if (runningCheck.running) {
-            nmhHealth = { ok: true };
-            res.ok = true;
-            res.token = res.token || runningCheck.token;
-          } else if (res.error) {
-            nmhHealth = { ok: false, reason: res.error };
-          }
-        }
-        if (res && res.ok) {
-          nmhHealth = { ok: true };
-          if (res.token && typeof res.token === "string" && res.token.length >= 32) {
-            await chrome.storage.local.set({ edm_ws_token: res.token });
-          }
-          const wsWaitMs = detectCurrentBrowser() === "firefox" ? 2500 : 2e4;
-          const connected = await connectWebSocketPromise(wsWaitMs, res.token);
-          if (connected) {
-            nmhBridgeActive = false;
-            stopNmhPolling();
-            connectionStatus = "connected";
-            notifyPopupPorts();
-            return { ok: true, token: res.token };
-          }
-          if (detectCurrentBrowser() === "firefox") {
-            const st = await queryNmhRunning();
-            if (st.running) {
-              nmhBridgeActive = true;
-              lastWsError = null;
-              connectionStatus = "connected";
-              if (popupPorts.size > 0 || hasActiveTasks(latestTasks)) startNmhPolling();
-              notifyPopupPorts();
-              return { ok: true, token: st.token || res.token };
-            }
-          }
-          connectionStatus = "asleep";
-          notifyPopupPorts();
-          return { ok: false, error: "Wake succeeded but WebSocket failed to connect within timeout" };
-        } else {
-          const runningCheck = await checkIfEdmRunning();
-          if (runningCheck.running) {
-            nmhHealth = { ok: true };
-            if (runningCheck.token) {
-              await chrome.storage.local.set({ edm_ws_token: runningCheck.token });
-            }
-            const connected = await connectWebSocketPromise(5e3, runningCheck.token);
-            if (connected) {
-              connectionStatus = "connected";
-              notifyPopupPorts();
-              return { ok: true, token: runningCheck.token };
-            }
-          }
-          connectionStatus = "asleep";
-          if (res && res.error) {
-            nmhHealth = { ok: false, reason: res.error };
-          }
-          notifyPopupPorts();
-          return { ok: false, error: res?.error || "Wake failed" };
-        }
-      } catch (err) {
-        connectionStatus = "asleep";
-        nmhHealth = { ok: false, reason: err?.message || String(err) };
-        notifyPopupPorts();
-        return { ok: false, error: err?.message || String(err) };
-      } finally {
-        isWaking = false;
-        inFlightWakePromise = null;
-        onHandoffSettle();
-      }
-    })();
-    return inFlightWakePromise;
-  }
   var connectPending = false;
-  async function connectWebSocketPromise(timeoutMs = 8e3, overrideToken) {
-    if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
-      return true;
-    }
-    connectWebSocket(true, overrideToken);
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (socket && socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
-        return true;
-      }
-      if (!connectPending && (!socket || socket.readyState === WebSocket.CLOSED)) {
-        connectWebSocket(false, overrideToken);
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    return socket !== null && socket.readyState === WebSocket.OPEN && connectionStatus === "connected";
-  }
-  function queryNmhRunning() {
-    return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_status" }, (res) => {
-          if (chrome.runtime.lastError || !res) {
-            return resolve({ running: false });
-          }
-          if (res.running || res.status === "running" || res.status === "connected") {
-            if (isValidToken(res.token)) {
-              return resolve({ running: true, token: res.token.trim() });
-            }
-            chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "get_token" }, (tokRes) => {
-              const tok = !chrome.runtime.lastError && isValidToken(tokRes?.token) ? tokRes.token.trim() : void 0;
-              resolve({ running: true, token: tok });
-            });
-            return;
-          }
-          return resolve({ running: false });
-        });
-      } catch {
-        resolve({ running: false });
-      }
-    });
-  }
-  async function checkIfEdmRunning() {
-    if (detectCurrentBrowser() === "firefox") {
-      const nmhStatus = await queryNmhRunning();
-      if (nmhStatus.running) return nmhStatus;
-    }
-    try {
-      const extId = getActiveExtId();
-      const headers = {
-        "X-EDM-Client": "extension",
-        "X-EDM-Extension-Id": extId
-      };
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 600);
-      const resp = await fetch("http://127.0.0.1:14370/token", {
-        method: "GET",
-        headers,
-        signal: ctrl.signal,
-        cache: "no-store"
-      });
-      clearTimeout(timer);
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
-          return { running: true, token: data.token };
-        }
-      }
-    } catch {
-    }
-    if (detectCurrentBrowser() === "firefox") {
-      return { running: false };
-    }
-    return queryNmhRunning();
-  }
-  async function connectWebSocket(force = false, overrideToken) {
-    if (socket) {
-      if (socket.readyState === WebSocket.OPEN && connectionStatus === "connected") {
-        return;
-      }
-      if (!force && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
-        return;
-      }
-      disconnectSocket();
-    }
-    if (connectPending && !force) {
-      return;
-    }
-    const mySeq = ++connectSeq;
-    connectPending = true;
-    connectionStatus = "connecting";
-    socketAuthenticated = false;
-    notifyPopupPorts();
-    let token;
-    try {
-      token = overrideToken && isValidToken(overrideToken) ? overrideToken.trim() : await getToken(force);
-    } finally {
-      if (mySeq === connectSeq) {
-        connectPending = false;
-      }
-    }
-    if (mySeq !== connectSeq) {
-      return;
-    }
-    disconnectSocket();
-    let ws;
-    try {
-      ws = new WebSocket(WS_URL);
-      socket = ws;
-    } catch (e) {
-      socket = null;
-      lastWsError = `ctor: ${e?.message || String(e)}`;
-      connectionStatus = "asleep";
-      notifyPopupPorts();
-      return;
-    }
-    let opened = false;
-    const handshakeTimer = setTimeout(() => {
-      if (socket === ws && connectionStatus !== "connected") {
-        lastWsError = opened ? "hello_timeout (5s waiting for ready)" : "connect_timeout (5s waiting for open)";
-        try {
-          ws.close();
-        } catch {
-        }
-      }
-    }, 5e3);
-    ws.onopen = () => {
-      opened = true;
-      reconnectAttempts = 0;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      if (socket === ws && ws.readyState === WebSocket.OPEN) {
-        const manifest = chrome.runtime.getManifest();
-        const browser = detectCurrentBrowser();
-        try {
-          ws.send(
-            JSON.stringify({
-              type: "hello",
-              token,
-              browser,
-              version: manifest.version,
-              extension_id: chrome.runtime.id
-            })
-          );
-        } catch (e) {
-          lastWsError = `hello_send: ${e?.message || String(e)}`;
-        }
-      }
-    };
-    ws.onmessage = (event) => {
-      try {
-        if (typeof event.data !== "string") return;
-        const data = JSON.parse(event.data);
-        if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.type !== "string") {
-          return;
-        }
-        switch (data.type) {
-          case "ready": {
-            clearTimeout(handshakeTimer);
-            socketAuthenticated = true;
-            lastWsError = null;
-            nmhBridgeActive = false;
-            stopNmhPolling();
-            connectionStatus = "connected";
-            nmhHealth = { ok: true };
-            if (typeof data.extension_version === "string") {
-              checkAndPerformAutoReload(data.extension_version);
-            }
-            if (socket && socket.readyState === WebSocket.OPEN) {
-              socket.send(JSON.stringify({ type: "subscribe" }));
-            }
-            startPingInterval();
-            notifyPopupPorts();
-            break;
-          }
-          case "pong": {
-            break;
-          }
-          case "snapshot": {
-            if (typeof data.extension_version === "string") {
-              checkAndPerformAutoReload(data.extension_version);
-            }
-            const epoch = typeof data.epoch === "string" ? data.epoch : "";
-            const rev = typeof data.rev === "number" ? data.rev : 0;
-            let tasksUpdated = false;
-            let validTasks = null;
-            if (Array.isArray(data.tasks)) {
-              const deduped = /* @__PURE__ */ new Map();
-              for (const t of data.tasks) {
-                if (t && typeof t === "object" && typeof t.id === "string" && typeof t.status === "string") {
-                  deduped.set(t.id, t);
-                }
-              }
-              validTasks = Array.from(deduped.values());
-            }
-            if (epoch !== currentEpoch) {
-              currentEpoch = epoch;
-              currentRev = rev;
-              if (validTasks) {
-                latestTasks = validTasks;
-                tasksUpdated = true;
-              }
-            } else if (rev >= currentRev) {
-              currentRev = rev;
-              if (validTasks) {
-                latestTasks = validTasks;
-                tasksUpdated = true;
-              }
-            }
-            if (tasksUpdated && Array.isArray(latestTasks)) {
-              notifyTaskTransitions(latestTasks);
-            }
-            if (data.theme) {
-              currentTheme = data.theme;
-              chrome.storage.local.set({ edm_theme: data.theme });
-            }
-            if (data.palette) {
-              currentPalette = data.palette;
-              chrome.storage.local.set({ edm_palette: data.palette });
-            }
-            if (data.font_family) {
-              currentFontFamily = data.font_family;
-              chrome.storage.local.set({ edm_font_family: data.font_family });
-            }
-            if (data.lifecycle_state) {
-              latestLifecycleState = data.lifecycle_state;
-            }
-            if (typeof data.delete_preference === "string" && data.delete_preference) {
-              currentDeletePreference = data.delete_preference;
-              chrome.storage.local.set({ deletePreference: data.delete_preference });
-            }
-            notifyPopupPorts();
-            break;
-          }
-          case "task_removed": {
-            if (data.id) {
-              if (data.epoch && data.epoch === currentEpoch && typeof data.rev === "number" && data.rev < currentRev) {
-                break;
-              }
-              if (data.epoch && data.epoch !== currentEpoch) {
-                currentEpoch = data.epoch;
-              }
-              if (typeof data.rev === "number") {
-                currentRev = data.rev;
-              }
-              latestTasks = latestTasks.filter((t) => t.id !== data.id);
-              notifyPopupPorts();
-            }
-            break;
-          }
-          case "ack": {
-            if (data.req_id && pendingAcks.has(data.req_id)) {
-              const pending = pendingAcks.get(data.req_id);
-              clearTimeout(pending.timer);
-              pendingAcks.delete(data.req_id);
-              pending.resolve({
-                ok: !!data.ok,
-                id: data.id,
-                error: data.error
-              });
-            }
-            break;
-          }
-          case "media_variants": {
-            if (data.req_id && pendingAcks.has(data.req_id)) {
-              const pending = pendingAcks.get(data.req_id);
-              clearTimeout(pending.timer);
-              pendingAcks.delete(data.req_id);
-              pending.resolve({
-                ok: true,
-                variants: data.variants || [],
-                is_drm: !!data.is_drm
-              });
-            }
-            break;
-          }
-          case "refresh_link": {
-            chrome.storage.local.set({
-              pending_refresh_task: {
-                task_id: data.task_id,
-                page_url: data.page_url,
-                filename: data.filename,
-                size: data.size,
-                timestamp: Date.now()
-              }
-            });
-            if (chrome.notifications) {
-              chrome.notifications.create({
-                type: "basic",
-                iconUrl: "logo.png",
-                title: "EDM: Link Expired",
-                message: `${data.filename || "Your download"} expired mid-download. Refresh link in popup to resume.`,
-                priority: 2
-              });
-            }
-            notifyPopupPorts();
-            break;
-          }
-          case "power_countdown": {
-            notifyPopupPorts();
-            break;
-          }
-          default:
-            break;
-        }
-      } catch (e) {
-        console.warn("[EDM Extension] Error handling inbound message:", e);
-      }
-    };
-    ws.onclose = async (event) => {
-      clearTimeout(handshakeTimer);
-      const failedBeforeReady = !socketAuthenticated;
-      socketAuthenticated = false;
-      if (failedBeforeReady) {
-        const reason = event?.reason ? ` (${event.reason})` : "";
-        lastWsError = `closed code=${event?.code ?? "?"} clean=${Boolean(event?.wasClean)} opened=${opened}${reason}`;
-        console.warn("[EDM Extension] WS closed before ready:", lastWsError);
-      }
-      if (socket === ws) {
-        socket = null;
-      }
-      for (const [reqId, pending] of pendingAcks) {
-        clearTimeout(pending.timer);
-        pending.resolve({ ok: false, error: "WebSocket connection closed" });
-        pendingAcks.delete(reqId);
-      }
-      connectionStatus = "asleep";
-      stopPingInterval();
-      notifyPopupPorts();
-      const store = await chrome.storage.local.get("edm_auto_reconnect");
-      if (store && store.edm_auto_reconnect === false) {
-        return;
-      }
-      const st = await checkIfEdmRunning();
-      if (st.running) {
-        if (detectCurrentBrowser() === "firefox" && failedBeforeReady) {
-          nmhBridgeActive = true;
-          lastWsError = null;
-          connectionStatus = "connected";
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
-          }
-          reconnectAttempts = 0;
-          if (popupPorts.size > 0 || hasActiveTasks(latestTasks)) startNmhPolling();
-          notifyPopupPorts();
-          return;
-        }
-        let freshToken = st.token;
-        if (freshToken && isValidToken(freshToken)) {
-          await chrome.storage.local.set({ edm_ws_token: freshToken });
-        } else if (failedBeforeReady) {
-          await chrome.storage.local.remove("edm_ws_token");
-          freshToken = await autoDetectAndSetToken() || void 0;
-        }
-        reconnectAttempts++;
-        const delay = Math.min(1e3 * Math.pow(2, Math.min(reconnectAttempts, 5)), 3e4);
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => {
-          if (connectionStatus !== "connected") {
-            connectWebSocket(failedBeforeReady, freshToken);
-          }
-        }, delay);
-      } else {
-        nmhBridgeActive = false;
-        stopNmhPolling();
-        if (firefoxWakePort && !isWaking) {
-          releaseFirefoxWakePort();
-        }
-        if (reconnectTimer) {
-          clearTimeout(reconnectTimer);
-          reconnectTimer = null;
-        }
-        reconnectAttempts = 0;
-      }
-    };
-    ws.onerror = (ev) => {
-      clearTimeout(handshakeTimer);
-      if (!socketAuthenticated && !lastWsError) {
-        lastWsError = opened ? "ws_error after open" : "ws_error before open (blocked or refused)";
-      }
-      console.warn("[EDM Extension] WS error:", ev);
-      try {
-        ws.close();
-      } catch {
-      }
-    };
-  }
-  function startPingInterval() {
-    stopPingInterval();
-    pingInterval = setInterval(() => {
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "ping" }));
-      }
-    }, 2e4);
-  }
-  function stopPingInterval() {
-    if (pingInterval) {
-      clearInterval(pingInterval);
-      pingInterval = null;
-    }
-  }
-  async function sendWsCreateTask(payload, timeoutMs = 5e3) {
-    const sendViaNmh = async () => {
-      const nmhCookies = (payload.cookies || []).map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain ?? null,
-        path: c.path ?? null
-      }));
-      const resp = await sendNmhRequest({
-        type: "add_download",
-        url: payload.url,
-        referrer: payload.referrer || null,
-        userAgent: payload.user_agent || navigator.userAgent,
-        cookies: nmhCookies,
-        filename: payload.filename || null,
-        source: detectCurrentBrowser()
-      });
-      if (resp && resp.type === "accepted") {
-        nmhBridgeActive = true;
-        connectionStatus = "connected";
-        startNmhPolling(true);
-        return { ok: true, id: resp.id };
-      }
-      return { ok: false, error: resp?.message || resp?.reason || "NMH add_download rejected" };
-    };
-    if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) {
-      if (nmhBridgeActive && detectCurrentBrowser() === "firefox") {
-        const nmhRes = await sendViaNmh();
-        if (nmhRes.ok) return nmhRes;
-      }
-      const wake = await wakeDesktop(false);
-      if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
-      if ((!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) && detectCurrentBrowser() === "firefox") {
-        return sendViaNmh();
-      }
-    }
-    return new Promise((resolve) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        if (detectCurrentBrowser() === "firefox") {
-          sendViaNmh().then(resolve);
-          return;
-        }
-        return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
-      }
-      const timer = setTimeout(() => {
-        pendingAcks.delete(payload.req_id);
-        resolve({ ok: false, error: "Timeout waiting for EDM desktop ack" });
-      }, timeoutMs);
-      pendingAcks.set(payload.req_id, { resolve, timer });
-      socket.send(JSON.stringify(payload));
-    });
-  }
-  async function sendWsTaskAction(id, action, delete_file, req_id) {
-    const rId = req_id || crypto.randomUUID();
-    if (action === "remove") {
-      latestTasks = latestTasks.filter((t) => t.id !== id);
-      notifyPopupPorts();
-    }
-    const sendActionViaNmh = async () => {
-      const typeMap = {
-        pause: "pause_download",
-        resume: "resume_download",
-        cancel: "cancel_download",
-        retry: "retry_download",
-        open_file: "open_downloaded_file",
-        open_folder: "open_download_folder",
-        remove: "remove_download_history"
-      };
-      const nmhType = typeMap[action];
-      if (!nmhType) return { ok: false, error: `Unsupported NMH action: ${action}` };
-      const msg = { type: nmhType, id };
-      if (action === "remove") msg.delete_file = !!delete_file;
-      const resp = await sendNmhRequest(msg);
-      if (resp && resp.type === "success") {
-        if (popupPorts.size > 0) syncTasksViaNmh();
-        return { ok: true };
-      }
-      return { ok: false, error: resp?.message || "NMH action failed" };
-    };
-    if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) {
-      if (nmhBridgeActive && detectCurrentBrowser() === "firefox") {
-        return sendActionViaNmh();
-      }
-      const wake = await wakeDesktop(false);
-      if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
-      if ((!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticated) && detectCurrentBrowser() === "firefox") {
-        return sendActionViaNmh();
-      }
-    }
-    return new Promise((resolve) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        if (detectCurrentBrowser() === "firefox") {
-          sendActionViaNmh().then(resolve);
-          return;
-        }
-        return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
-      }
-      const timer = setTimeout(() => {
-        pendingAcks.delete(rId);
-        resolve({ ok: false, error: "Action timeout waiting for EDM Desktop" });
-      }, 4e3);
-      pendingAcks.set(rId, { resolve, timer });
-      socket.send(
-        JSON.stringify({
-          type: "task_action",
-          req_id: rId,
-          id,
-          action,
-          delete_file: !!delete_file
-        })
-      );
-    });
-  }
-  async function sendWsRefreshTask(taskId, newUrl, reqId) {
-    const rId = reqId || crypto.randomUUID();
-    if (connectionStatus === "asleep" || !socket || socket.readyState !== WebSocket.OPEN) {
-      const wake = await wakeDesktop(false);
-      if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
-    }
-    return new Promise((resolve) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
-      }
-      const timer = setTimeout(() => {
-        pendingAcks.delete(rId);
-        resolve({ ok: false, error: "Refresh task timeout waiting for EDM Desktop" });
-      }, 16e3);
-      pendingAcks.set(rId, { resolve, timer });
-      socket.send(
-        JSON.stringify({
-          type: "refresh_task",
-          req_id: rId,
-          task_id: taskId,
-          new_url: newUrl
-        })
-      );
-    });
-  }
-  async function sendWsProbeMedia(url, reqId) {
-    const rId = reqId || crypto.randomUUID();
-    if (connectionStatus === "asleep" || !socket || socket.readyState !== WebSocket.OPEN) {
-      const wake = await wakeDesktop(false);
-      if (!wake.ok) return { ok: false, error: wake.error || "EDM Desktop is not running" };
-    }
-    return new Promise((resolve) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        return resolve({ ok: false, error: "WebSocket not connected to EDM Desktop" });
-      }
-      const timer = setTimeout(() => {
-        pendingAcks.delete(rId);
-        resolve({ ok: false, error: "Probe timeout waiting for EDM Desktop" });
-      }, 12e3);
-      pendingAcks.set(rId, {
-        resolve: (ack) => resolve(ack),
-        timer
-      });
-      socket.send(
-        JSON.stringify({
-          type: "probe_media",
-          req_id: rId,
-          media_url: url
-        })
-      );
-    });
-  }
-  chrome.runtime.onConnect.addListener((port) => {
-    if (port.name === "popup") {
-      popupPorts.add(port);
-      checkNmhHealth();
-      if (nmhBridgeActive) {
-        startNmhPolling(true);
-      } else if (socket && socket.readyState === WebSocket.OPEN && socketAuthenticated) {
-        try {
-          socket.send(JSON.stringify({ type: "subscribe" }));
-        } catch {
-        }
-      } else {
-        checkIfEdmRunning().then((st) => {
-          if (st.running) {
-            if (st.token) chrome.storage.local.set({ edm_ws_token: st.token });
-            connectWebSocket(false, st.token);
-          }
-        });
-      }
-      port.postMessage({
-        type: "snapshot",
-        tasks: latestTasks,
-        connectionStatus,
-        lifecycleState: latestLifecycleState,
-        nmhHealth,
-        nmhBridgeActive,
-        lastWsError,
-        diagnosticsReport: latestDiagnosticsReport,
-        epoch: currentEpoch,
-        rev: currentRev,
-        theme: currentTheme,
-        palette: currentPalette,
-        fontFamily: currentFontFamily,
-        currentVersion: chrome.runtime.getManifest().version,
-        browser: detectCurrentBrowser()
-      });
-      port.onMessage.addListener((msg) => {
-        if (msg.type === "task_action" && msg.id && msg.action) {
-          sendWsTaskAction(msg.id, msg.action, msg.delete_file, msg.req_id).then((ack) => {
-            try {
-              port.postMessage({ type: "ack", ...ack, req_id: msg.req_id || "" });
-            } catch {
-            }
-          });
-        } else if (msg.type === "create_task") {
-          const req_id = msg.req_id || crypto.randomUUID();
-          const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-          if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
-            try {
-              port.postMessage({ type: "ack", ok: false, error: "Invalid or unsupported URL scheme", req_id });
-            } catch {
-            }
-            return;
-          }
-          (async () => {
-            let cookies = [];
-            if (/^https?:\/\//i.test(rawUrl)) {
-              try {
-                const rawCookies = await chrome.cookies.getAll({ url: rawUrl });
-                cookies = rawCookies.map((c) => ({
-                  name: c.name,
-                  value: c.value,
-                  domain: c.domain,
-                  path: c.path
-                }));
-              } catch {
-              }
-            }
-            const ack = await sendWsCreateTask({
-              ...msg,
-              url: rawUrl,
-              cookies: msg.cookies || cookies,
-              user_agent: msg.user_agent || navigator.userAgent,
-              req_id
-            });
-            try {
-              port.postMessage({ type: "ack", ...ack, req_id });
-            } catch {
-            }
-          })();
-        } else if (msg.type === "refresh_task") {
-          const req_id = msg.req_id || crypto.randomUUID();
-          sendWsRefreshTask(msg.task_id, msg.new_url, req_id).then((ack) => {
-            try {
-              port.postMessage({ type: "ack", ...ack, req_id });
-            } catch {
-            }
-          });
-        } else if (msg.type === "reconnect") {
-          connectWebSocket();
-        } else if (msg.type === "wake_desktop") {
-          wakeDesktop(!!msg.show_window).then((res) => {
-            try {
-              port.postMessage({ type: "wake_result", ...res });
-            } catch {
-            }
-          });
-        } else if (msg.type === "get_diagnostics") {
-          checkNmhHealth().then((h) => {
-            try {
-              port.postMessage({ type: "diagnostics_report", report: h.report || latestDiagnosticsReport });
-            } catch {
-            }
-          });
-        } else if (msg.type === "repair_registration") {
-          chrome.runtime.sendNativeMessage("com.edm.nmh", { type: "repair_registration" }, (resp) => {
-            checkNmhHealth().then((h) => {
-              try {
-                port.postMessage({
-                  type: "repair_result",
-                  ok: !!resp?.ok,
-                  message: resp?.message || "Repair completed",
-                  report: h.report || latestDiagnosticsReport
-                });
-              } catch {
-              }
-            });
-          });
-        }
-      });
-      port.onDisconnect.addListener(() => {
-        popupPorts.delete(port);
-        if (popupPorts.size === 0 && !hasActiveTasks(latestTasks)) stopNmhPolling();
-      });
-    }
-  });
-  var handledDownloadIds = /* @__PURE__ */ new Set();
-  function safeDownloadCancel(downloadId) {
-    return new Promise((resolve) => {
-      try {
-        chrome.downloads.cancel(downloadId, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      } catch {
-        resolve();
-      }
-    });
-  }
-  function safeDownloadErase(query) {
-    return new Promise((resolve) => {
-      try {
-        chrome.downloads.erase(query, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      } catch {
-        resolve();
-      }
-    });
-  }
-  function safeDownloadPause(downloadId) {
-    return new Promise((resolve) => {
-      try {
-        chrome.downloads.pause(downloadId, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      } catch {
-        resolve();
-      }
-    });
-  }
-  function safeDownloadResume(downloadId) {
-    return new Promise((resolve) => {
-      try {
-        chrome.downloads.resume(downloadId, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      } catch {
-        resolve();
-      }
-    });
-  }
-  var recentInterceptedUrls = /* @__PURE__ */ new Map();
-  function markUrlIntercepted(url) {
-    const now = Date.now();
-    recentInterceptedUrls.set(url, now);
-    if (recentInterceptedUrls.size > 200) {
-      for (const [k, ts] of recentInterceptedUrls) {
-        if (now - ts > 15e3) recentInterceptedUrls.delete(k);
-      }
-    }
-  }
-  function wasRecentlyIntercepted(url) {
-    const ts = recentInterceptedUrls.get(url);
-    if (!ts) return false;
-    if (Date.now() - ts > 1e4) {
-      recentInterceptedUrls.delete(url);
-      return false;
-    }
-    return true;
-  }
-  function isDomainExcluded(url, excludedList) {
-    if (!excludedList.length) return false;
-    try {
-      const host = new URL(url).hostname.toLowerCase();
-      return excludedList.some(
-        (d) => host === d || host.endsWith("." + d) || d.startsWith("*.") && host.endsWith(d.slice(1))
-      );
-    } catch {
-      return false;
-    }
-  }
-  function isAllowedExtensionFilter(filename, allowedList) {
-    if (!allowedList.length || !filename) return true;
-    const fileExt = filename.split(".").pop()?.toLowerCase() || "";
-    return allowedList.includes(fileExt);
-  }
-  function extractFilenameFromUrl(url) {
-    try {
-      const u = new URL(url);
-      const last = u.pathname.split("/").pop();
-      if (last && last.includes(".")) return decodeURIComponent(last);
-    } catch {
-    }
-    return void 0;
-  }
-  var DOWNLOAD_CONTENT_TYPES = /* @__PURE__ */ new Set([
-    "application/octet-stream",
-    "binary/octet-stream",
-    "application/x-bittorrent",
-    "application/x-msdownload",
-    "application/x-msi",
-    "application/x-ms-installer",
-    "application/vnd.microsoft.portable-executable",
-    "application/x-apple-diskimage",
-    "application/x-iso9660-image",
-    "application/zip",
-    "application/x-zip-compressed",
-    "application/x-rar-compressed",
-    "application/vnd.rar",
-    "application/x-7z-compressed",
-    "application/x-tar",
-    "application/gzip",
-    "application/x-gzip",
-    "application/x-bzip2",
-    "application/x-xz",
-    "application/zstd",
-    "application/x-deb",
-    "application/x-rpm",
-    "application/x-executable",
-    "application/vnd.android.package-archive"
-  ]);
-  async function getCookiesForUrl(url, storeId) {
-    let cookies = [];
-    try {
-      const query = storeId ? { url, storeId } : { url };
-      const rawCookies = await chrome.cookies.getAll(query);
-      cookies = rawCookies.map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain,
-        path: c.path
-      }));
-    } catch (e) {
-      console.warn("[EDM Extension] Cookie retrieval failed:", e);
-    }
-    return cookies;
-  }
-  async function handoffPreemptedDownload(opts) {
-    const { url, filename, referrer = "", storeId } = opts;
-    const fallbackToBrowser = () => {
-      bypassNextDownload = true;
-      setTimeout(() => {
-        bypassNextDownload = false;
-      }, 4e3);
-      try {
-        chrome.downloads.download({ url, filename });
-      } catch {
-        try {
-          chrome.downloads.download({ url });
-        } catch {
-        }
-      }
-    };
-    activeHandoffsCount++;
-    try {
-      const cookies = await getCookiesForUrl(url, storeId);
-      const req_id = crypto.randomUUID();
-      const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
-      const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
-      if (!wsReady && !bridgeReady) {
-        const wakeRes = await wakeDesktop(false);
-        if (!wakeRes.ok) {
-          console.warn("[EDM Extension] NMH wake failed on preempted download:", wakeRes.error);
-          fallbackToBrowser();
-          try {
-            chrome.notifications.create("edm-wake-fail", {
-              type: "basic",
-              iconUrl: "logo.png",
-              title: "EDM Wake Failed \u2014 Download Handled by Browser",
-              message: `${wakeRes.error || "EDM could not be woken"}. Browser download started. Click to view Diagnostics.`
-            });
-          } catch {
-          }
-          return;
-        }
-      }
-      const ack = await sendWsCreateTask(
-        {
-          type: "create_task",
-          req_id,
-          url,
-          cookies,
-          referrer,
-          user_agent: navigator.userAgent,
-          filename
-        },
-        5e3
-      );
-      if (!ack || !ack.ok) {
-        console.warn("[EDM Extension] App rejected preempted task; falling back to browser download.");
-        fallbackToBrowser();
-      }
-    } catch (err) {
-      console.warn("[EDM Extension] Preempted download handoff failed:", err);
-      fallbackToBrowser();
-    } finally {
-      activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
-      onHandoffSettle();
-    }
-  }
-  function handleInterceptedDownload(item, safeSuggest) {
-    const url = item.finalUrl || item.url;
-    if (handledDownloadIds.has(item.id) || url && wasRecentlyIntercepted(url)) {
-      safeSuggest();
-      return false;
-    }
-    const isFallbackOnCreated = !onDeterminingFilenameApi;
-    if (isFallbackOnCreated && cachedExtEnabled && cachedInterceptionEnabled && !bypassNextDownload) {
-      safeDownloadPause(item.id);
-    }
-    handledDownloadIds.add(item.id);
-    if (handledDownloadIds.size > 500) {
-      const first = handledDownloadIds.values().next().value;
-      if (first !== void 0) handledDownloadIds.delete(first);
-    }
-    if (url) markUrlIntercepted(url);
-    activeHandoffsCount++;
-    (async () => {
-      const store = await chrome.storage.local.get([
-        "edm_extension_enabled",
-        "edm_interception_enabled",
-        "edm_min_size",
-        "edm_excluded_domains",
-        "edm_file_extensions"
-      ]);
-      applyCachedSettings(store);
-      if (!cachedExtEnabled || !cachedInterceptionEnabled) {
-        if (isFallbackOnCreated) await safeDownloadResume(item.id);
-        safeSuggest();
-        return;
-      }
-      const isTorrentFile = item.filename && item.filename.toLowerCase().endsWith(".torrent") || url && url.toLowerCase().split("?")[0].endsWith(".torrent") || item.mime === "application/x-bittorrent";
-      if (!isTorrentFile && cachedMinSizeKb > 0 && typeof item.fileSize === "number" && item.fileSize > 0) {
-        if (item.fileSize < cachedMinSizeKb * 1024) {
-          if (isFallbackOnCreated) await safeDownloadResume(item.id);
-          safeSuggest();
-          return;
-        }
-      }
-      if (bypassNextDownload) {
-        bypassNextDownload = false;
-        if (isFallbackOnCreated) await safeDownloadResume(item.id);
-        safeSuggest();
-        return;
-      }
-      if (!url || !url.startsWith("http://") && !url.startsWith("https://")) {
-        if (isFallbackOnCreated) await safeDownloadResume(item.id);
-        safeSuggest();
-        return;
-      }
-      if (isDomainExcluded(url, cachedExcludedDomains)) {
-        if (isFallbackOnCreated) await safeDownloadResume(item.id);
-        safeSuggest();
-        return;
-      }
-      let filename = void 0;
-      if (item.filename) {
-        const base = item.filename.split(/[\\/]/).pop();
-        if (base && base !== "download" && base !== "download.bin") {
-          filename = base;
-        }
-      }
-      if (!filename || !filename.includes(".")) {
-        filename = extractFilenameFromUrl(url) || filename;
-      }
-      if (!isAllowedExtensionFilter(filename, cachedAllowedExtensions)) {
-        if (isFallbackOnCreated) await safeDownloadResume(item.id);
-        safeSuggest();
-        return;
-      }
-      const cookies = await getCookiesForUrl(url, item.cookieStoreId);
-      const referrer = item.referrer || "";
-      const userAgent = navigator.userAgent;
-      const req_id = crypto.randomUUID();
-      const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
-      const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
-      if (!wsReady && !bridgeReady) {
-        await safeDownloadPause(item.id);
-        const wakeRes = await wakeDesktop(false);
-        if (!wakeRes.ok) {
-          console.warn("[EDM Extension] NMH wake failed or timed out:", wakeRes.error);
-          await safeDownloadResume(item.id);
-          safeSuggest();
-          try {
-            chrome.notifications.create("edm-wake-fail", {
-              type: "basic",
-              iconUrl: "logo.png",
-              title: "EDM Wake Failed \u2014 Download Handled by Browser",
-              message: `${wakeRes.error || "EDM could not be woken"}. Browser download resumed. Click to view Diagnostics.`,
-              priority: 2
-            });
-          } catch {
-          }
-          return;
-        }
-      } else if (bridgeReady) {
-        await safeDownloadPause(item.id);
-      }
-      try {
-        const ack = await sendWsCreateTask(
-          {
-            type: "create_task",
-            req_id,
-            url,
-            cookies,
-            referrer,
-            user_agent: userAgent,
-            filename
-          },
-          5e3
-        );
-        if (ack && ack.ok) {
-          await safeDownloadCancel(item.id);
-          await safeDownloadErase({ id: item.id });
-          safeSuggest();
-        } else {
-          console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
-          await safeDownloadResume(item.id);
-          safeSuggest();
-        }
-      } catch (err) {
-        console.warn("[EDM Extension] create_task failed, falling back to browser download:", err);
-        await safeDownloadResume(item.id);
-        safeSuggest();
-      }
-    })();
-    return true;
-  }
-  var onDeterminingFilenameApi = Reflect.get(chrome.downloads, "onDeterminingFilename");
-  if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === "function") {
-    onDeterminingFilenameApi.addListener((item, suggest) => {
-      let suggested = false;
-      const safeSuggest = (options) => {
-        if (!suggested) {
-          suggested = true;
-          activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
-          onHandoffSettle();
-          try {
-            if (options && options.filename) {
-              suggest(options);
-            } else {
-              suggest();
-            }
-          } catch (err) {
-            console.warn("[EDM Extension] suggest invocation:", err);
-          }
-        }
-      };
-      return handleInterceptedDownload(item, safeSuggest);
-    });
-  } else if (chrome.downloads?.onCreated) {
-    if (chrome.webRequest?.onHeadersReceived) {
-      chrome.webRequest.onHeadersReceived.addListener(
-        (details) => {
-          if (!cachedExtEnabled || !cachedInterceptionEnabled) return;
-          if (details.method !== "GET" || details.statusCode < 200 || details.statusCode >= 300) return;
-          if (details.statusCode === 204 || details.statusCode === 205) return;
-          const url = details.url;
-          if (!url || !url.startsWith("http://") && !url.startsWith("https://")) return;
-          if (wasRecentlyIntercepted(url)) return;
-          if (bypassNextDownload) {
-            bypassNextDownload = false;
-            return;
-          }
-          if (isDomainExcluded(url, cachedExcludedDomains)) return;
-          let contentType = "";
-          let contentDisposition = "";
-          let contentLength = 0;
-          let dispFilename;
-          for (const h of details.responseHeaders || []) {
-            const name = h.name.toLowerCase();
-            const val = h.value || "";
-            if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
-            else if (name === "content-disposition") {
-              contentDisposition = val.toLowerCase();
-              const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
-              if (m && m[1]) {
-                try {
-                  dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
-                } catch {
-                  dispFilename = m[1].trim().split(/[\\/]/).pop();
-                }
-              }
-            } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
-          }
-          const isAttachment = /\battachment\b/.test(contentDisposition);
-          const isBinaryMime = DOWNLOAD_CONTENT_TYPES.has(contentType);
-          if (!isAttachment && !isBinaryMime) return;
-          const filename = dispFilename || extractFilenameFromUrl(url);
-          const isTorrent = contentType === "application/x-bittorrent" || Boolean(filename && filename.toLowerCase().endsWith(".torrent")) || url.toLowerCase().split("?")[0].endsWith(".torrent");
-          if (!isTorrent && cachedMinSizeKb > 0 && contentLength > 0 && contentLength < cachedMinSizeKb * 1024) {
-            return;
-          }
-          if (!isAllowedExtensionFilter(filename, cachedAllowedExtensions)) return;
-          markUrlIntercepted(url);
-          const referrer = details.documentUrl || details.originUrl || (details.tabId >= 0 ? tabUrlByTab.get(details.tabId) : "") || "";
-          handoffPreemptedDownload({
-            url,
-            filename,
-            referrer,
-            storeId: details.cookieStoreId
-          });
-          return { cancel: true };
-        },
-        { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] },
-        ["blocking", "responseHeaders"]
-      );
-    }
-    chrome.downloads.onCreated.addListener((item) => {
-      if (item.state && item.state !== "in_progress") return;
-      let settled = false;
-      const safeDone = () => {
-        if (!settled) {
-          settled = true;
-          activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
-          onHandoffSettle();
-        }
-      };
-      handleInterceptedDownload(item, safeDone);
-    });
-  }
-  var DEFAULT_ICON_PATHS = {
-    16: "icons/icon-16.png",
-    32: "icons/icon-32.png",
-    48: "icons/icon-48.png",
-    128: "icons/icon-128.png"
+  var expectedDesktopVersion = void 0;
+  var bgCtx = {
+    get socket() {
+      return socket;
+    },
+    set socket(v) {
+      socket = v;
+    },
+    get socketAuthenticated() {
+      return socketAuthenticated;
+    },
+    set socketAuthenticated(v) {
+      socketAuthenticated = v;
+    },
+    get connectionStatus() {
+      return connectionStatus;
+    },
+    set connectionStatus(v) {
+      connectionStatus = v;
+    },
+    get lastWsError() {
+      return lastWsError;
+    },
+    set lastWsError(v) {
+      lastWsError = v;
+    },
+    get nmhBridgeActive() {
+      return nmhBridgeActive;
+    },
+    set nmhBridgeActive(v) {
+      nmhBridgeActive = v;
+    },
+    get latestTasks() {
+      return latestTasks;
+    },
+    set latestTasks(v) {
+      latestTasks = v;
+    },
+    get connectPending() {
+      return connectPending;
+    },
+    set connectPending(v) {
+      connectPending = v;
+    },
+    get isWaking() {
+      return isWaking;
+    },
+    set isWaking(v) {
+      isWaking = v;
+    },
+    get nmhHealth() {
+      return nmhHealth;
+    },
+    set nmhHealth(v) {
+      nmhHealth = v;
+    },
+    get latestLifecycleState() {
+      return latestLifecycleState;
+    },
+    set latestLifecycleState(v) {
+      latestLifecycleState = v;
+    },
+    get latestDiagnosticsReport() {
+      return latestDiagnosticsReport;
+    },
+    set latestDiagnosticsReport(v) {
+      latestDiagnosticsReport = v;
+    },
+    get currentEpoch() {
+      return currentEpoch;
+    },
+    set currentEpoch(v) {
+      currentEpoch = v;
+    },
+    get currentRev() {
+      return currentRev;
+    },
+    set currentRev(v) {
+      currentRev = v;
+    },
+    get pingInterval() {
+      return pingInterval;
+    },
+    set pingInterval(v) {
+      pingInterval = v;
+    },
+    get reconnectTimer() {
+      return reconnectTimer;
+    },
+    set reconnectTimer(v) {
+      reconnectTimer = v;
+    },
+    get reconnectAttempts() {
+      return reconnectAttempts;
+    },
+    set reconnectAttempts(v) {
+      reconnectAttempts = v;
+    },
+    get expectedDesktopVersion() {
+      return expectedDesktopVersion;
+    },
+    set expectedDesktopVersion(v) {
+      expectedDesktopVersion = v;
+    },
+    get WS_URL() {
+      return WS_URL;
+    },
+    popupPorts,
+    pendingAcks,
+    getActiveExtId,
+    getFallbackExtId,
+    getToken,
+    wakeViaPersistentPort,
+    releaseFirefoxWakePort,
+    disconnectSocket,
+    notifyPopupPorts,
+    syncActionBadge,
+    syncTasksViaNmh,
+    startNmhPolling,
+    stopNmhPolling,
+    sendNmhRequest,
+    notifyTaskTransitions,
+    checkAndPerformAutoReload,
+    get connectSeq() {
+      return connectSeq;
+    },
+    set connectSeq(v) {
+      connectSeq = v;
+    },
+    get firefoxWakePort() {
+      return firefoxWakePort;
+    },
+    set firefoxWakePort(v) {
+      firefoxWakePort = v;
+    },
+    get currentTheme() {
+      return currentTheme;
+    },
+    set currentTheme(v) {
+      currentTheme = v;
+    },
+    get currentPalette() {
+      return currentPalette;
+    },
+    set currentPalette(v) {
+      currentPalette = v;
+    },
+    get currentFontFamily() {
+      return currentFontFamily;
+    },
+    set currentFontFamily(v) {
+      currentFontFamily = v;
+    },
+    get currentDeletePreference() {
+      return currentDeletePreference;
+    },
+    set currentDeletePreference(v) {
+      currentDeletePreference = v;
+    },
+    onHandoffSettle,
+    autoDetectAndSetToken,
+    checkIfEdmRunning: () => checkIfEdmRunning(),
+    connectWebSocket: (force, tok) => connectWebSocket(force, tok),
+    checkNmhHealth: () => checkNmhHealth()
   };
-  var cachedOffIconImageData = null;
-  async function getOffIconImageData() {
-    if (cachedOffIconImageData) return cachedOffIconImageData;
-    if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") {
-      return null;
-    }
-    try {
-      const out = {};
-      for (const size of [16, 32, 48]) {
-        const resp = await fetch(chrome.runtime.getURL(`icons/icon-${size}.png`));
-        const bitmap = await createImageBitmap(await resp.blob());
-        const canvas = new OffscreenCanvas(size, size);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return null;
-        ctx.drawImage(bitmap, 0, 0, size, size);
-        const r = Math.max(3, Math.round(size * 0.22));
-        const ring = Math.max(1, Math.round(size * 0.06));
-        const cx = size - r - Math.max(0, Math.floor(ring * 0.5));
-        const cy = r + Math.max(0, Math.floor(ring * 0.5));
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + ring, 0, Math.PI * 2);
-        ctx.fillStyle = "#0F172A";
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fillStyle = "#EF4444";
-        ctx.fill();
-        out[size] = ctx.getImageData(0, 0, size, size);
-      }
-      cachedOffIconImageData = out;
-      return out;
-    } catch {
-      return null;
-    }
-  }
-  function syncExtensionPowerBadge(enabled) {
-    cachedExtEnabled = enabled;
-    try {
-      if (enabled) {
-        chrome.action.setIcon({ path: DEFAULT_ICON_PATHS });
-        syncActionBadge();
-        return;
-      }
-      chrome.action.setBadgeText({ text: "" });
-      getOffIconImageData().then((imageData) => {
-        if (cachedExtEnabled) return;
-        if (imageData) {
-          chrome.action.setIcon({ imageData });
-        }
-      });
-    } catch {
-    }
-  }
+  var { checkNmhHealth, wakeDesktop, connectWebSocketPromise, queryNmhRunning, checkIfEdmRunning } = createNmhHealth(bgCtx);
+  var { connectWebSocket, startPingInterval, stopPingInterval } = createWsConnect(bgCtx);
+  var { sendWsCreateTask, sendWsTaskAction, sendWsRefreshTask, sendWsProbeMedia } = createWsActions({
+    getConnectionStatus: () => connectionStatus,
+    setConnectionStatus: (v) => {
+      connectionStatus = v;
+    },
+    isNmhBridgeActive: () => nmhBridgeActive,
+    setNmhBridgeActive: (v) => {
+      nmhBridgeActive = v;
+    },
+    getLatestTasks: () => latestTasks,
+    setLatestTasks: (v) => {
+      latestTasks = v;
+    },
+    getPopupPorts: () => popupPorts,
+    wakeDesktop: (show) => wakeDesktop(show),
+    isSocketAuthenticated: () => socketAuthenticated,
+    getSocket: () => socket,
+    connectWebSocketPromise,
+    connectWebSocket,
+    sendNmhRequest,
+    startNmhPolling,
+    syncTasksViaNmh,
+    notifyPopupPorts
+  }, pendingAcks);
+  registerPopupPort({
+    getConnectionStatus: () => connectionStatus,
+    getLastWsError: () => lastWsError,
+    isNmhBridgeActive: () => nmhBridgeActive,
+    getLatestTasks: () => latestTasks,
+    isSocketAuthenticated: () => socketAuthenticated,
+    getSocket: () => socket,
+    getCurrentTheme: () => currentTheme,
+    getCurrentPalette: () => currentPalette,
+    getCurrentFontFamily: () => currentFontFamily,
+    startNmhPolling,
+    stopNmhPolling,
+    syncTasksViaNmh,
+    sendWsCreateTask,
+    sendWsTaskAction,
+    wakeDesktop,
+    connectWebSocket,
+    notifyPopupPorts,
+    sendNmhRequest,
+    getActiveExtId,
+    checkNmhHealth,
+    checkIfEdmRunning,
+    sendWsRefreshTask,
+    getLatestLifecycleState: () => latestLifecycleState,
+    getNmhHealth: () => nmhHealth,
+    getLatestDiagnosticsReport: () => latestDiagnosticsReport,
+    getCurrentEpoch: () => currentEpoch,
+    getCurrentRev: () => currentRev
+  }, popupPorts);
+  var handledDownloadIds = /* @__PURE__ */ new Set();
+  registerDownloadInterception({
+    incHandoffs: () => {
+      activeHandoffsCount++;
+    },
+    decHandoffs: () => {
+      activeHandoffsCount = Math.max(0, activeHandoffsCount - 1);
+    },
+    getBypassNextDownload: () => bypassNextDownload,
+    setBypassNextDownload: (v) => {
+      bypassNextDownload = v;
+    },
+    getSettingsHydrated: () => settingsHydrated,
+    getCachedExtEnabled: () => cachedExtEnabled,
+    getCachedInterceptionEnabled: () => cachedInterceptionEnabled,
+    getCachedMinSizeKb: () => cachedMinSizeKb,
+    getCachedExcludedDomains: () => cachedExcludedDomains,
+    getCachedAllowedExtensions: () => cachedAllowedExtensions,
+    isNmhBridgeActive: () => nmhBridgeActive,
+    isSocketAuthenticated: () => socketAuthenticated,
+    getSocket: () => socket,
+    applyCachedSettings,
+    onHandoffSettle,
+    sendWsCreateTask,
+    wakeDesktop
+  }, handledDownloadIds, tabUrlByTab);
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
     const patch = {};
@@ -2035,636 +3017,46 @@
       applyCachedSettings(patch);
     }
     if (changes.edm_extension_enabled) {
-      syncExtensionPowerBadge(cachedExtEnabled);
+      syncExtensionPowerBadge(cachedExtEnabled, syncActionBadge, () => cachedExtEnabled);
     }
   });
-  var PRIVILEGED_ACTIONS = /* @__PURE__ */ new Set([
-    "wake_desktop",
-    "update_token",
-    "test_token",
-    "auto_detect_token",
-    "refresh_task",
-    "get_detected_media",
-    "capture_tab_preview",
-    "probe_media",
-    "check_update",
-    "reload_extension"
-  ]);
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    const isExtensionSender = !_sender?.tab && _sender?.id === chrome.runtime.id;
-    if (PRIVILEGED_ACTIONS.has(msg?.action) && !isExtensionSender) {
-      sendResponse({ ok: false, error: "Unauthorized sender" });
-      return true;
-    }
-    if (msg?.type === "edm-download" && typeof msg.pageUrl === "string") {
-      const rawUrl = msg.pageUrl.trim();
-      if (!/^https?:\/\//i.test(rawUrl)) {
-        sendResponse({ ok: false, error: "Invalid URL" });
-        return true;
-      }
-      const req_id = crypto.randomUUID();
-      (async () => {
-        const res = await sendWsCreateTask({
-          type: "create_task",
-          req_id,
-          url: rawUrl,
-          referrer: _sender?.tab?.url || rawUrl,
-          user_agent: navigator.userAgent
-        });
-        sendResponse(res);
-      })();
-      return true;
-    }
-    if (msg.action === "wake_desktop") {
-      wakeDesktop(!!msg.show_window).then((res) => {
-        sendResponse(res);
-      });
-      return true;
-    }
-    if (msg.action === "bypass_next") {
-      if (!isExtensionSender && _sender?.id !== chrome.runtime.id) {
-        sendResponse({ ok: false, error: "Unauthorized sender" });
-        return true;
-      }
-      bypassNextDownload = true;
-      setTimeout(() => {
-        bypassNextDownload = false;
-      }, 4e3);
-      sendResponse({ ok: true });
-      return true;
-    }
-    if (msg.action === "get_status") {
-      sendResponse({
-        connectionStatus,
-        tasksCount: latestTasks.length,
-        activeTasks: latestTasks.filter((t) => t.status === "downloading").length,
-        theme: currentTheme,
-        palette: currentPalette,
-        fontFamily: currentFontFamily
-      });
-      return true;
-    }
-    if (msg.action === "update_token") {
-      if (msg.token) {
-        chrome.storage.local.set({ edm_ws_token: msg.token }).then(() => {
-          connectWebSocket(true, msg.token);
-          sendResponse({ ok: true });
-        });
-        return true;
-      }
-    }
-    if (msg.action === "test_token") {
-      let testToken = msg.token && typeof msg.token === "string" ? msg.token.trim() : "";
-      const start = Date.now();
-      let testWs = null;
-      let finished = false;
-      (async () => {
-        if (!isValidToken(testToken)) {
-          testToken = await getToken();
-        }
-        if (connectionStatus === "asleep" || connectionStatus === "disconnected" || !socket && !nmhBridgeActive || socket && socket.readyState !== WebSocket.OPEN && !nmhBridgeActive) {
-          try {
-            const wakeRes = await wakeDesktop(false);
-            if (wakeRes) {
-              if (!wakeRes.ok) {
-                sendResponse({ ok: false, error: wakeRes.error || "Failed to wake EDM Desktop" });
-                return;
-              }
-              if (wakeRes.token) {
-                testToken = wakeRes.token;
-              }
-            }
-          } catch (err) {
-            sendResponse({ ok: false, error: err?.message || "Failed to wake EDM Desktop" });
-            return;
-          }
-        }
-        if (detectCurrentBrowser() === "firefox" && nmhBridgeActive && (!socket || socket.readyState !== WebSocket.OPEN)) {
-          const resp = await sendNmhRequest({ type: "get_status" });
-          if (resp && resp.type === "status" && resp.running) {
-            sendResponse({ ok: true, latency: Date.now() - start });
-            return;
-          }
-        }
-        const timer = setTimeout(() => {
-          if (!finished) {
-            finished = true;
-            if (testWs) testWs.close();
-            sendResponse({ ok: false, error: "Connection timed out after 3 seconds" });
-          }
-        }, 3500);
-        try {
-          testWs = new WebSocket(WS_URL);
-          testWs.onopen = () => {
-            testWs?.send(
-              JSON.stringify({
-                type: "hello",
-                token: testToken,
-                browser: detectCurrentBrowser(),
-                version: chrome.runtime.getManifest().version,
-                extension_id: chrome.runtime.id
-              })
-            );
-          };
-          testWs.onmessage = (event) => {
-            if (!finished) {
-              try {
-                const data = JSON.parse(event.data);
-                if (data.type === "ready") {
-                  finished = true;
-                  clearTimeout(timer);
-                  const latency = Date.now() - start;
-                  testWs?.close();
-                  if (testToken && testToken.length >= 32) {
-                    chrome.storage.local.set({ edm_ws_token: testToken });
-                  }
-                  sendResponse({ ok: true, latency });
-                }
-              } catch {
-              }
-            }
-          };
-          testWs.onerror = () => {
-            if (!finished) {
-              finished = true;
-              clearTimeout(timer);
-              sendResponse({ ok: false, error: "WebSocket connection error to 127.0.0.1:14370" });
-            }
-          };
-          testWs.onclose = () => {
-            if (!finished) {
-              finished = true;
-              clearTimeout(timer);
-              sendResponse({ ok: false, error: "Connection closed (Invalid token or origin)" });
-            }
-          };
-        } catch (e) {
-          if (!finished) {
-            finished = true;
-            clearTimeout(timer);
-            sendResponse({ ok: false, error: e?.message || "Failed to initiate WebSocket test" });
-          }
-        }
-      })();
-      return true;
-    }
-    if (msg.action === "auto_detect_token") {
-      autoDetectAndSetToken().then((token) => {
-        if (token) {
-          connectWebSocket(true, token);
-          sendResponse({ ok: true, token });
-        } else {
-          sendResponse({
-            ok: false,
-            error: "Could not auto-detect token from EDM Desktop. Please ensure EDM Desktop application is running."
-          });
-        }
-      });
-      return true;
-    }
-    if (msg.action === "refresh_task") {
-      sendWsRefreshTask(msg.task_id, msg.new_url).then((res) => {
-        sendResponse(res);
-      });
-      return true;
-    }
-    if (msg.action === "create_task") {
-      const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-      if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
-        sendResponse({ ok: false, error: "Invalid or unsupported URL scheme" });
-        return true;
-      }
-      const req_id = crypto.randomUUID();
-      (async () => {
-        let targetUrl = rawUrl;
-        if (typeof msg.media_key === "string" && typeof msg.tabId === "number") {
-          const list = await loadTabMedia(msg.tabId);
-          const group = list.find((g) => g.key === msg.media_key);
-          if (group) {
-            const resolved = await resolveGroupDownloadTarget(group);
-            if (resolved.url) targetUrl = resolved.url;
-          }
-        }
-        let cookies = [];
-        if (isExtensionSender && /^https?:\/\//i.test(targetUrl)) {
-          try {
-            const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
-            cookies = rawCookies.map((c) => ({
-              name: c.name,
-              value: c.value,
-              domain: c.domain,
-              path: c.path
-            }));
-          } catch {
-          }
-        }
-        const res = await sendWsCreateTask({
-          type: "create_task",
-          req_id,
-          url: targetUrl,
-          filename: isExtensionSender ? msg.filename : typeof msg.filename === "string" ? msg.filename.slice(0, 255) : void 0,
-          referrer: isExtensionSender ? msg.referrer : _sender?.tab?.url || "",
-          user_agent: navigator.userAgent,
-          cookies
-        });
-        sendResponse(res);
-      })();
-      return true;
-    }
-    if (msg.action === "media_detected") {
-      const tabId = _sender.tab?.id;
-      if (tabId && Array.isArray(msg.media)) {
-        const videoOnly = msg.media.filter(
-          (m) => m && m.type !== "audio" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
-        );
-        withTabMediaLock(tabId, (list) => {
-          for (const m of videoOnly) {
-            if (!m?.url) continue;
-            const cleaned = cleanUrl(m.url);
-            const key = mediaKey(cleaned);
-            const existing = list.find((g) => g.key === key);
-            if (existing) {
-              if (!existing.urls.includes(cleaned)) existing.urls.push(cleaned);
-              if (!existing.thumbnail) scheduleFindThumb(tabId, key);
-            } else {
-              list.push({
-                ...m,
-                key,
-                url: cleaned,
-                urls: [cleaned],
-                tracks: [{ url: cleaned, size: m.size, kind: "video" }]
-              });
-              scheduleFindThumb(tabId, key);
-            }
-          }
-        });
-      }
-      sendResponse({ ok: true });
-      return true;
-    }
-    if (msg.action === "get_detected_media") {
-      const tabId = msg.tabId;
-      if (!tabId) {
-        sendResponse({ ok: true, media: [] });
-        return true;
-      }
-      loadTabMedia(tabId).then(async (media) => {
-        const lookups = [];
-        for (const g of media) {
-          if (g?.key && !g.thumbnail) lookups.push(scheduleFindThumb(tabId, g.key));
-        }
-        if (lookups.length > 0) {
-          await Promise.race([
-            Promise.allSettled(lookups),
-            new Promise((r) => setTimeout(r, 350))
-          ]);
-        }
-        sendResponse({ ok: true, media: detectedMediaByTab.get(tabId) || media });
-      });
-      return true;
-    }
-    if (msg.action === "capture_tab_preview") {
-      const windowId = typeof msg.windowId === "number" ? msg.windowId : chrome.windows.WINDOW_ID_CURRENT;
-      chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 72 }, (dataUrl) => {
-        if (chrome.runtime.lastError || !dataUrl) {
-          sendResponse({ ok: false });
-        } else {
-          sendResponse({ ok: true, dataUrl });
-        }
-      });
-      return true;
-    }
-    if (msg.action === "probe_media") {
-      sendWsProbeMedia(msg.url).then((res) => {
-        sendResponse(res);
-      });
-      return true;
-    }
-    if (msg.action === "check_update") {
-      const currentVer = chrome.runtime.getManifest().version;
-      const requestUpdateCheckFn = Reflect.get(chrome.runtime, "requestUpdateCheck");
-      if (typeof requestUpdateCheckFn !== "function") {
-        chrome.storage.local.set({
-          expected_extension_version: currentVer,
-          edm_update_status: "latest"
-        });
-        sendResponse({ ok: true, status: "no_update", version: currentVer });
-        return true;
-      }
-      try {
-        requestUpdateCheckFn.call(chrome.runtime, (status, details) => {
-          if (chrome.runtime.lastError) {
-            chrome.storage.local.set({
-              expected_extension_version: currentVer,
-              edm_update_status: "latest"
-            });
-            sendResponse({ ok: true, status: "no_update", version: currentVer });
-          } else {
-            const nextVer = details?.version || currentVer;
-            const hasUpdate = status === "update_available" && compareVersions(currentVer, nextVer) < 0;
-            chrome.storage.local.set({
-              expected_extension_version: hasUpdate ? nextVer : currentVer,
-              edm_update_status: hasUpdate ? "update_available" : "latest"
-            });
-            sendResponse({
-              ok: true,
-              status: hasUpdate ? "update_available" : "no_update",
-              version: hasUpdate ? nextVer : currentVer
-            });
-          }
-        });
-      } catch {
-        chrome.storage.local.set({
-          expected_extension_version: currentVer,
-          edm_update_status: "latest"
-        });
-        sendResponse({ ok: true, status: "no_update", version: currentVer });
-      }
-      return true;
-    }
-    if (msg.action === "reload_extension") {
-      sendResponse({ ok: true });
-      setTimeout(() => {
-        try {
-          chrome.runtime.reload();
-        } catch (e) {
-          console.warn("[EDM Extension] reload error:", e);
-        }
-      }, 150);
-      return true;
-    }
-  });
-  chrome.tabs.onRemoved.addListener((tabId) => {
-    detectedMediaByTab.delete(tabId);
-    tabUrlByTab.delete(tabId);
-    tabMediaLocks.delete(tabId);
-    try {
-      chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {
-      });
-    } catch {
-    }
-    syncActionBadge();
-  });
-  chrome.tabs.onActivated.addListener(() => {
-    syncActionBadge();
-  });
-  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.url) {
-      tabUrlByTab.set(tabId, changeInfo.url);
-      detectedMediaByTab.delete(tabId);
-      try {
-        chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {
-        });
-      } catch {
-      }
-      syncActionBadge();
-    }
-  });
-  chrome.runtime.onInstalled.addListener((details) => {
-    if (details.reason === "update" || details.reason === "install") {
-      chrome.storage.local.remove([
-        "edm_tasks",
-        "edm_history",
-        "edm_tasks_cache",
-        "downloads",
-        "history"
-      ]);
-    }
-    chrome.contextMenus.removeAll(() => {
-      chrome.contextMenus.create({
-        id: "edm_download_link",
-        title: "Download with EDM",
-        contexts: ["link", "video", "audio", "image"]
-      });
-      chrome.contextMenus.create({
-        id: "edm_download_all_links",
-        title: "Download all links with EDM",
-        contexts: ["page", "selection"]
-      });
-    });
-  });
-  if (chrome.webRequest?.onHeadersReceived) {
-    chrome.webRequest.onHeadersReceived.addListener(
-      (details) => {
-        if (details.tabId < 0 || details.statusCode >= 400) return;
-        const url = details.url;
-        if (!/^https?:\/\//i.test(url)) return;
-        const cleanPath = url.split("?")[0].toLowerCase();
-        if (/\.(ts|m4s|aac|vtt|srt)(\?|$)/i.test(cleanPath) || cleanPath.includes("videoplayback")) {
-          return;
-        }
-        const headers = details.responseHeaders || [];
-        let contentType = "";
-        let contentLength = 0;
-        let dispFilename = "";
-        for (const h of headers) {
-          const name = h.name.toLowerCase();
-          const val = h.value || "";
-          if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
-          else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
-          else if (name === "content-disposition") {
-            const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
-            if (m && m[1]) {
-              try {
-                dispFilename = decodeURIComponent(m[1]).trim();
-              } catch {
-                dispFilename = m[1].trim();
-              }
-            }
-          }
-        }
-        if (cleanPath.includes("pbs.twimg.com/") && /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[\w-]+/.test(cleanPath)) {
-          const xKey = mediaKey(url);
-          if (xKey.startsWith("x:")) {
-            knownThumbsByKey.set(xKey, url);
-            if (knownThumbsByKey.size > 120) {
-              const firstKey = knownThumbsByKey.keys().next().value;
-              if (firstKey) knownThumbsByKey.delete(firstKey);
-            }
-            withTabMediaLock(details.tabId, (list) => {
-              const group = list.find((m) => m.key === xKey);
-              if (group && !group.thumbnail) scheduleFindThumb(details.tabId, xKey);
-            });
-          }
-          return;
-        }
-        const isHls = cleanPath.endsWith(".m3u8") || contentType === "application/vnd.apple.mpegurl" || contentType === "application/x-mpegurl";
-        const isDash = cleanPath.endsWith(".mpd") || contentType === "application/dash+xml";
-        const isMetaCdn = cleanPath.includes("fbcdn.net") || cleanPath.includes("cdninstagram.com");
-        const isAudioTrack = contentType.startsWith("audio/");
-        const isVideoStream = contentType.startsWith("video/") && contentType !== "video/mp2t" || /\.(mp4|mkv|webm|mov|m4v|flv|ogv)(\?|$)/i.test(cleanPath) || /\.(mp4|mkv|webm|mov|m4v|flv|ogv|m3u8|mpd)$/i.test(dispFilename);
-        if (!isHls && !isDash && !isVideoStream && !(isMetaCdn && isAudioTrack)) return;
-        if (!isHls && !isDash && !isMetaCdn && contentLength > 0 && contentLength < 128 * 1024) return;
-        if (!isHls && !isDash && isMetaCdn && !isAudioTrack && contentLength > 0 && contentLength < 700 * 1024) return;
-        const cleanedUrl = cleanUrl(url);
-        let key = mediaKey(cleanedUrl);
-        const efgMeta = isMetaCdn ? parseFbcdnEfg(new URL(cleanedUrl)) : null;
-        const vencodeTag = String(efgMeta?.vencode_tag || "").toLowerCase();
-        const trackKind = isAudioTrack || vencodeTag.includes("audio") || vencodeTag.includes("heaac") || vencodeTag.includes("mp4a") || /(?:cmaf_audio|dash_audio|\/cmaf_96\.mp4)/i.test(cleanPath) ? "audio" : isHls ? "hls" : isDash ? "dash" : "video";
-        const qualityInfo = trackKind !== "audio" ? scoreVideoQuality(cleanedUrl, vencodeTag, contentLength) : { score: 0 };
-        const format = isHls ? "HLS (m3u8)" : isDash ? "DASH (mpd)" : contentType.split("/")[1]?.toUpperCase() || "VIDEO";
-        const title = dispFilename || cleanPath.split("/").pop() || `Stream (${format})`;
-        withTabMediaLock(details.tabId, async (list) => {
-          if (isMetaCdn && !tabUrlByTab.has(details.tabId)) {
-            await new Promise((resolve) => {
-              chrome.tabs.get(details.tabId, (tab) => {
-                if (!chrome.runtime.lastError && tab?.url) tabUrlByTab.set(details.tabId, tab.url);
-                resolve();
-              });
-            });
-          }
-          const cachedTabUrl = tabUrlByTab.get(details.tabId) || "";
-          const isFacebookTab = /facebook\.com|fb\.com/i.test(cachedTabUrl);
-          if (isMetaCdn && !key.startsWith("fb:")) {
-            if (/\/(reel|reels|p|videos|watch|share\/[rv])|permalink\.php|story\.php/i.test(cachedTabUrl)) {
-              key = `meta-single:${details.tabId}`;
-            } else if (isFacebookTab || key.startsWith("fb-path:")) {
-              key = `fb-feed:${details.tabId}:${Math.floor(Date.now() / 6e4)}`;
-            }
-          }
-          const existing = list.find((m) => m.key === key);
-          if (existing) {
-            if (!existing.urls.includes(cleanedUrl)) existing.urls.push(cleanedUrl);
-            const existingTrack = existing.tracks?.find((t) => t.url === cleanedUrl);
-            if (existingTrack) {
-              if (contentLength > (existingTrack.size || 0)) existingTrack.size = contentLength;
-            } else {
-              existing.tracks = existing.tracks || [];
-              existing.tracks.push({ url: cleanedUrl, size: contentLength || void 0, kind: trackKind });
-            }
-            if (trackKind !== "audio" && qualityInfo.score > (existing.qualityScore || 0)) {
-              existing.qualityScore = qualityInfo.score;
-              existing.size = contentLength || existing.size;
-              existing.url = cleanedUrl;
-              existing.title = title;
-              if (qualityInfo.label) existing.quality = qualityInfo.label;
-            }
-            if (!existing.thumbnail) scheduleFindThumb(details.tabId, key);
-          } else {
-            if (trackKind === "audio") return;
-            const entry = {
-              key,
-              url: cleanedUrl,
-              urls: [cleanedUrl],
-              tracks: [{ url: cleanedUrl, size: contentLength > 0 ? contentLength : void 0, kind: trackKind }],
-              title,
-              quality: qualityInfo.label,
-              qualityScore: qualityInfo.score,
-              type: "video",
-              format,
-              size: contentLength > 0 ? contentLength : void 0,
-              source: "webRequest"
-            };
-            list.unshift(entry);
-            scheduleFindThumb(details.tabId, key);
-          }
-        }).then(() => {
-          chrome.tabs.get(details.tabId, (tab) => {
-            if (chrome.runtime.lastError || !tab) return;
-            if (tab.url) tabUrlByTab.set(details.tabId, tab.url);
-            const tabTitle = tab.title?.trim();
-            const currentList = detectedMediaByTab.get(details.tabId);
-            if (!currentList) return;
-            const target = currentList.find((m) => m.key === key);
-            if (target && tabTitle) {
-              target.tabTitle = tabTitle;
-              persistTabMedia(details.tabId);
-            }
-          });
-        });
-      },
-      { urls: ["<all_urls>"] },
-      ["responseHeaders"]
-    );
-  }
-  chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-    if (info.menuItemId === "edm_download_all_links") {
-      if (!tab?.id) return;
-      try {
-        const links = await new Promise((resolve) => {
-          chrome.tabs.sendMessage(tab.id, { action: "collect_page_links" }, (resp) => {
-            if (chrome.runtime.lastError || !Array.isArray(resp)) {
-              resolve([]);
-            } else {
-              resolve(resp);
-            }
-          });
-        });
-        if (links.length === 0) {
-          chrome.notifications.create({
-            type: "basic",
-            iconUrl: "logo.png",
-            title: "EDM \u2014 No Links Found",
-            message: "No downloadable links were found on this page."
-          });
-          return;
-        }
-        await chrome.storage.local.set({
-          pending_batch_links: {
-            links,
-            referrer: tab.url || "",
-            createdAt: Date.now()
-          }
-        });
-        if (chrome.action && typeof chrome.action.openPopup === "function") {
-          try {
-            await chrome.action.openPopup();
-            return;
-          } catch {
-          }
-        }
-        chrome.notifications.create({
-          type: "basic",
-          iconUrl: "logo.png",
-          title: "EDM \u2014 Links Captured",
-          message: `Found ${links.length} links. Click the EDM extension icon to review and download.`
-        });
-      } catch (err) {
-        console.warn("[EDM Extension] collect_page_links failed:", err);
-      }
-      return;
-    }
-    const targetUrl = info.linkUrl || info.srcUrl;
-    if (!targetUrl) return;
-    const wsReady = Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated);
-    const bridgeReady = nmhBridgeActive && detectCurrentBrowser() === "firefox";
-    if (!wsReady && !bridgeReady) {
-      const wakeRes = await wakeDesktop(false);
-      if (!wakeRes.ok) {
-        chrome.notifications.create({
-          type: "basic",
-          iconUrl: "logo.png",
-          title: "EDM Offline",
-          message: "Could not wake EDM Desktop to handle context menu download."
-        });
-        return;
-      }
-    }
-    const req_id = crypto.randomUUID();
-    let cookies = [];
-    if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
-      try {
-        const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
-        cookies = rawCookies.map((c) => ({ name: c.name, value: c.value }));
-      } catch {
-      }
-    }
-    const ack = await sendWsCreateTask({
-      type: "create_task",
-      req_id,
-      url: targetUrl,
-      referrer: tab?.url,
-      user_agent: navigator.userAgent,
-      cookies
-    });
-    if (ack && ack.ok) {
-      chrome.notifications.create({
-        type: "basic",
-        iconUrl: "logo.png",
-        title: "EDM \u2014 Task Added",
-        message: `Started: ${targetUrl.split("/").pop()?.split("?")[0] || "Download"}`
-      });
-    }
+  registerRuntimeMessages({
+    getBypassNextDownload: () => bypassNextDownload,
+    setBypassNextDownload: (v) => {
+      bypassNextDownload = v;
+    },
+    getConnectionStatus: () => connectionStatus,
+    getLatestTasks: () => latestTasks,
+    getCurrentTheme: () => currentTheme,
+    getCurrentPalette: () => currentPalette,
+    getCurrentFontFamily: () => currentFontFamily,
+    isNmhBridgeActive: () => nmhBridgeActive,
+    getSocket: () => socket,
+    getWsUrl: () => WS_URL,
+    sendWsCreateTask,
+    sendWsRefreshTask,
+    sendWsProbeMedia,
+    wakeDesktop,
+    connectWebSocket,
+    loadTabMedia,
+    withTabMediaLock,
+    scheduleFindThumb,
+    getToken,
+    sendNmhRequest,
+    autoDetectAndSetToken,
+    syncActionBadge
+  }, detectedMediaByTab, tabUrlByTab, tabMediaLocks);
+  registerContextMenus({
+    sendWsCreateTask,
+    wakeDesktop,
+    isNmhBridgeActive: () => nmhBridgeActive,
+    isWsReady: () => Boolean(socket && socket.readyState === WebSocket.OPEN && socketAuthenticated),
+    knownThumbsByKey,
+    tabUrlByTab,
+    detectedMediaByTab,
+    withTabMediaLock,
+    scheduleFindThumb,
+    persistTabMedia
   });
   chrome.notifications.onClicked.addListener((notifId) => {
     if (notifId === "edm-wake-fail") {

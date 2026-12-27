@@ -358,9 +358,13 @@ export function saveSettings(settings: EdmSettings): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
     // Also sync the theme and palette for CSS hooks
-    document.documentElement.setAttribute("data-mode", settings.general.theme === "system" ? "dark" : settings.general.theme);
+    const resolvedTheme =
+      settings.general.theme === "system"
+        ? (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark")
+        : settings.general.theme;
+    document.documentElement.setAttribute("data-mode", resolvedTheme);
     document.documentElement.setAttribute("data-palette", settings.general.palette);
-    document.documentElement.setAttribute("data-theme", settings.general.theme === "system" ? "dark" : settings.general.theme);
+    document.documentElement.setAttribute("data-theme", resolvedTheme);
     // Sync to native backend store
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       tauriSaveSettings(settings).catch(() => {});

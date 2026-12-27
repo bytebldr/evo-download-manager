@@ -206,9 +206,14 @@ pub fn spawn_post_download_scan(
     }
 
     if mode == ScanMode::Off || mode == ScanMode::MotwOnly || full_path.is_dir() {
-        let _ = store.set_scan_status(id, "not_scanned");
+        let status = if full_path.is_dir() {
+            "skipped_directory"
+        } else {
+            "not_scanned"
+        };
+        let _ = store.set_scan_status(id, status);
         tokio::spawn(async move {
-            ws_mgr.update_task_scan_status(&ws_id, "not_scanned").await;
+            ws_mgr.update_task_scan_status(&ws_id, status).await;
             ws_mgr.broadcast_snapshot().await;
         });
         return;

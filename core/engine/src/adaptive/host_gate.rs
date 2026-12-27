@@ -60,6 +60,75 @@ impl HostConcurrencyGate {
         self.waiters.load(Ordering::Acquire) > 0
     }
 
+    /// Acquires an RAII `HostPermit` without polling by waking immediately on `cancel_notify`.
+    pub async fn acquire_with_notify(
+        self: &Arc<Self>,
+        cancelled: &AtomicBool,
+        cancel_notify: &Notify,
+        timeout: Duration,
+    ) -> Option<HostPermit> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut waiting_counted = false;
+
+        struct WaiterGuard<'a>(&'a AtomicU32, bool);
+        impl<'a> Drop for WaiterGuard<'a> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+        }
+        let mut wguard = WaiterGuard(&self.waiters, false);
+
+        loop {
+            // Pin both notifiers BEFORE checking state to guarantee no lost wakeups.
+            let cancel_notified = cancel_notify.notified();
+            tokio::pin!(cancel_notified);
+            if cancelled.load(Ordering::Acquire) {
+                return None;
+            }
+
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+
+            let max = self.max_permits.load(Ordering::Acquire);
+            let cur = self.active_permits.load(Ordering::Acquire);
+            if cur < max
+                && self
+                    .active_permits
+                    .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                return Some(HostPermit {
+                    gate: Arc::clone(self),
+                });
+            }
+
+            if !waiting_counted {
+                self.waiters.fetch_add(1, Ordering::AcqRel);
+                waiting_counted = true;
+                wguard.1 = true;
+            }
+
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return None;
+            }
+
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = &mut cancel_notified => {
+                    if cancelled.load(Ordering::Acquire) {
+                        return None;
+                    }
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    return None;
+                }
+            }
+        }
+    }
+
     /// Acquires an RAII `HostPermit`, returning `None` if cancelled or timed out.
     pub async fn acquire(
         self: &Arc<Self>,

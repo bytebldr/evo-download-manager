@@ -288,6 +288,20 @@ pub fn set_speed_limit(
     state: State<'_, AppState>,
     bytes_per_sec: Option<u64>,
 ) -> Result<(), String> {
-    state.global_limiter.set_limit(bytes_per_sec.unwrap_or(0));
+    let limit = bytes_per_sec.unwrap_or(0);
+    state.global_limiter.set_limit(limit);
+    // Persist so restarts retain the user's speed limit instead of resetting to unlimited.
+    let mut settings_json = state
+        .store
+        .get_setting("app_settings")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !settings_json.get("downloads").is_some_and(|d| d.is_object()) {
+        settings_json["downloads"] = serde_json::json!({});
+    }
+    settings_json["downloads"]["globalSpeedLimitBytesPerSecond"] = serde_json::json!(limit);
+    let _ = state.store.set_setting("app_settings", &settings_json.to_string());
     Ok(())
 }

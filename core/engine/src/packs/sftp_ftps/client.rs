@@ -119,18 +119,19 @@ pub fn build_transfer_plan(
                 "--silent".to_string(),
                 "--show-error".to_string(),
                 "--location".to_string(),
+                "--proto".to_string(),
+                "=ftps".to_string(),
+                "--proto-redir".to_string(),
+                "=ftps".to_string(),
                 "--ssl-reqd".to_string(),
             ];
             if !spec.verify_tls {
                 args.push("--insecure".to_string());
             }
             if spec.username.is_some() || spec.password.is_some() {
-                args.push("--user".to_string());
-                args.push(format!(
-                    "{}:{}",
-                    spec.username.as_deref().unwrap_or("anonymous"),
-                    spec.password.as_deref().unwrap_or("")
-                ));
+                // Avoid exposing credentials on process command line.
+                args.push("--config".to_string());
+                args.push("-".to_string());
             }
             args.push("-o".to_string());
             args.push(dest_str.to_string());
@@ -141,6 +142,9 @@ pub fn build_transfer_plan(
             Ok(TransferPlan { program, args })
         }
         RemoteProtocol::Sftp => {
+            if spec.host.starts_with('-') {
+                return Err("SFTP host must not start with '-'".to_string());
+            }
             let program = if cfg!(windows) { "sftp.exe" } else { "sftp" }.to_string();
             let host_key_opt = if spec.strict_host_key {
                 "StrictHostKeyChecking=yes"
@@ -148,7 +152,12 @@ pub fn build_transfer_plan(
                 "StrictHostKeyChecking=accept-new"
             };
             let source = match &spec.username {
-                Some(u) => format!("{}@{}:{}", u, spec.host, spec.remote_path),
+                Some(u) => {
+                    if u.starts_with('-') {
+                        return Err("SFTP username must not start with '-'".to_string());
+                    }
+                    format!("{}@{}:{}", u, spec.host, spec.remote_path)
+                }
                 None => format!("{}:{}", spec.host, spec.remote_path),
             };
             let args = vec![
@@ -158,6 +167,7 @@ pub fn build_transfer_plan(
                 "BatchMode=yes".to_string(),
                 "-o".to_string(),
                 host_key_opt.to_string(),
+                "--".to_string(),
                 source,
                 dest_str.to_string(),
             ];
@@ -174,9 +184,16 @@ pub async fn execute_remote_transfer(
     let plan = build_transfer_plan(spec, local_dest)?;
 
     let mut cmd = crate::packs::process::configure_hidden_command(&plan.program, &plan.args);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let has_ftps_creds = matches!(spec.protocol, RemoteProtocol::Ftps)
+        && (spec.username.is_some() || spec.password.is_some());
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if has_ftps_creds {
+        cmd.stdin(Stdio::piped());
+    }
 
-    let output = cmd.output().await.map_err(|e| {
+    let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!(
                 "Required transfer binary '{}' not found on PATH",
@@ -186,6 +203,28 @@ pub async fn execute_remote_transfer(
             format!("Failed to launch '{}': {}", plan.program, e)
         }
     })?;
+
+    if has_ftps_creds {
+        use tokio::io::AsyncWriteExt;
+        if let Some(mut stdin) = child.stdin.take() {
+            let user = spec.username.as_deref().unwrap_or("anonymous");
+            let pass = spec.password.as_deref().unwrap_or("");
+            let escaped = format!("{}:{}", user, pass)
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            let cfg = format!("user = \"{}\"\n", escaped);
+            let _ = stdin.write_all(cfg.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        }
+    }
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(30 * 60),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| format!("{} transfer timed out after 30 minutes", plan.program))?
+    .map_err(|e| format!("Failed waiting for '{}': {}", plan.program, e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

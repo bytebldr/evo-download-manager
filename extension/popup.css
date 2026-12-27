@@ -473,6 +473,7 @@ body {
   color: var(--accent-badge-text);
 }
 
+
 /* Main Content Area */
 .content-area {
   flex: 1;
@@ -836,6 +837,7 @@ body {
   height: 14px;
 }
 
+
 .btn-icon-primary {
   color: var(--accent);
 }
@@ -1179,6 +1181,7 @@ input:checked + .slider:before {
   color: var(--text-primary);
   cursor: pointer;
 }
+
 
 .inline-btn-danger {
   background: rgba(239, 68, 68, 0.18);

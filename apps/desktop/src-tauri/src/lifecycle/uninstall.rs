@@ -66,10 +66,10 @@ fn perform_windows_uninstallation(purge_user_data: bool) -> Result<(), String> {
         }
     }
 
-    // 5. Spawn background detached PowerShell script to remove files after this process terminates
+    // 5. Spawn background detached PowerShell script passing target path via env var (avoids quote injection).
     let target_str = target_dir
         .as_ref()
-        .map(|p| p.to_string_lossy().replace('\'', "''"))
+        .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
 
     let purge_clause = if purge_user_data {
@@ -79,12 +79,12 @@ fn perform_windows_uninstallation(purge_user_data: bool) -> Result<(), String> {
     };
 
     let cleanup_script = format!(
-        "Start-Sleep -Seconds 1; Stop-Process -Name 'EDM','edm-desktop-app','edm-nmh' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; if ('{target}' -ne '' -and (Test-Path '{target}')) {{ Remove-Item -LiteralPath '{target}' -Recurse -Force -ErrorAction SilentlyContinue }}; {purge}",
-        target = target_str,
+        "Start-Sleep -Seconds 1; Stop-Process -Name 'EDM','edm-desktop-app','edm-nmh' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; if ($env:EDM_TARGET_DIR -and $env:EDM_TARGET_DIR -ne '' -and (Test-Path -LiteralPath $env:EDM_TARGET_DIR)) {{ Remove-Item -LiteralPath $env:EDM_TARGET_DIR -Recurse -Force -ErrorAction SilentlyContinue }}; {purge}",
         purge = purge_clause
     );
 
     let _ = std::process::Command::new("powershell")
+        .env("EDM_TARGET_DIR", &target_str)
         .creation_flags(CREATE_NO_WINDOW)
         .args([
             "-NoProfile",

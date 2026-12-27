@@ -89,11 +89,25 @@ impl Drop for HeadlessDaemon {
 }
 
 fn is_allowed_origin(origin: &str) -> bool {
-    let lower = origin.trim().to_ascii_lowercase();
-    lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("tauri://localhost")
-        || lower.starts_with("https://tauri.localhost")
+    let Ok(parsed) = url::Url::parse(origin.trim()) else {
+        return false;
+    };
+    match (parsed.scheme(), parsed.host_str()) {
+        ("http", Some("127.0.0.1")) | ("http", Some("localhost")) | ("http", Some("[::1]")) => {
+            true
+        }
+        ("tauri", Some("localhost")) | ("https", Some("tauri.localhost")) => true,
+        _ => false,
+    }
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let mut diff = ab.len() ^ bb.len();
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
 }
 
 async fn handle_connection(
@@ -148,7 +162,10 @@ async fn handle_connection(
     }
 
     let expected_bearer = format!("Bearer {}", expected_token);
-    if auth_header.as_deref() != Some(expected_bearer.as_str()) {
+    if !auth_header
+        .as_deref()
+        .is_some_and(|got| ct_eq(got, &expected_bearer))
+    {
         return write_http_json(
             &mut writer,
             401,

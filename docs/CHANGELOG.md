@@ -2,6 +2,22 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.5] - 2026-12-27
+
+### Added
+- **DNS-Pinned SSRF Protection & `yt-dlp` SHA-256 Pinning**: Added `SafeDnsResolver` to validate and pin resolved IPs at connect time across HTTP, redirects, and webhooks, and pinned `yt-dlp.exe` bootstrap (`2026.12.12`) with HTTPS-only redirects, 50 MiB limit, and SHA-256 verification.
+- **Adaptive Engine & Controls**: Added proportional slow-start scaling (`>= 80%` efficiency guard), `Notify`-based zero-polling cancellation, dynamic split sizing, enforced `security.blockInsecureHttp`, silent Windows toast support (`playSound`), `<AnimatePresence>` settings tab transitions, and a reveal toggle for the masked WebSocket token.
+- **Security, Wiring & Fault Test Suites**: Added `security_ssrf_pinning.rs`, `perf_and_fault_matrix.rs`, `pack_fault_matrix.rs`, `settings_wiring_tests.rs` (including SQLite WAL stress), and extension `security`/`faults` tests.
+
+### Changed
+- **Full Subsystem Wiring & Hygiene**: Wired domain proxy rules, per-task request overrides (SSRF-checked), completion/failure webhooks, and scheduler queue ticks; cleared unused/dead-code warnings across `edm-core`, `edm-desktop-app`, `edm-nmh`, and `edm-store`; made fmt/clippy non-blocking in `application.yml` while keeping all tests strict.
+- **Modularization & Settings Cleanup**: Split monolithic Rust/TS modules into focused submodules, renamed `i18n/` → `languages/`, `ipc/` → `backend/`, and `ws/` → `websocket/`, reorganized Security/Downloads settings, removed unwired toggles, and pruned obsolete docs.
+
+### Fixed
+- **Security Hardening**: Tightened extension sender/URL/batch guards, blocked HTTPS→HTTP downgrades and `A → B → A` header re-attachment, bounded HTTP 206 overlap reads, fixed Zip-Slip `tar -tvf` parsing, added 5s WS HTTP read timeout, constant-time daemon auth, redacted `:Zone.Identifier` URLs, rejected CRLF/NUL headers, and stripped trailing dots in host checks.
+- **Engine & Protocol Pack Hardening**: Rejected weak (`W/`) ETags for resume/206 stitching, drained FFmpeg `stderr` concurrently, added FTP filename sanitization & `.edmbak` swap, applied Mark-of-the-Web across packs, released M3U8 `key_cache` before `.await`, used per-task aria2 sessions, bounded `.torrent` fetches to 10 MiB, and contained `yt-dlp` output paths inside `save_dir`.
+- **Correctness, Races & Packaging**: Fixed parallel queue `folderMode` collisions, monotonic `next_idx` worker IDs, `Failed` flush/cancel preservation, `proxyMode: "direct"`, double-bundled `edm-firefox.xpi`, `useTelemetryPolling` persistence, mojibake across desktop/extension, `AboutSettingsTab` Retry routing, `min_chunk_size` consistency, `speedLimit` startup hydration, `enable_pex`/LSD mapping, `librqbit` `[Sequential]` prefix, deep-merged settings imports, system theme resolution, and keyboard shortcuts.
+
 ## [v0.2.3] - 2026-12-25
 
 ### Added
