@@ -1,4 +1,5 @@
     use super::*;
+    use crate::adaptive::types::AdaptiveDecision;
 
     struct NetSim {
         link_cap_bps: f64,

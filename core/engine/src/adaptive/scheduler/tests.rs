@@ -1,4 +1,5 @@
     use super::*;
+    use crate::adaptive::types::WorkerStatus;
 
     fn make_dummy_worker(idx: u32, start: u64, end: u64, pos: u64) -> Arc<AdaptiveWorker> {
         let w = Arc::new(AdaptiveWorker::new(

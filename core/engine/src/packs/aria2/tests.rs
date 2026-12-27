@@ -1,4 +1,7 @@
     use super::*;
+    use edm_ipc::DownloadState;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
     use axum::{extract::State, routing::post, Json, Router};
     use std::sync::atomic::AtomicUsize;
 

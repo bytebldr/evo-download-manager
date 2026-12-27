@@ -365,6 +365,7 @@ pub(crate) fn should_invalidate_resume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
     use edm_ipc::DownloadState;
 
     #[test]

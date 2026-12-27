@@ -1,5 +1,11 @@
     use super::helpers::{build_checkpoint_segments, redact_headers};
     use super::*;
+    use super::helpers::should_invalidate_resume;
+    use crate::adaptive::range_set::RangeSet;
+    use crate::adaptive::scheduler::WorkScheduler;
+    use chrono::Utc;
+    use edm_ipc::DownloadState;
+    use edm_store::DownloadRecord;
 
     fn sample_record(
         etag: Option<&str>,
