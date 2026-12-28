@@ -95,3 +95,20 @@ pub fn is_loopback_host(host: &str) -> bool {
         "127.0.0.1:8998" | "localhost:8998" | "127.0.0.1" | "localhost"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_loopback_hosts_and_origins() {
+        assert!(is_loopback_host("127.0.0.1:8998"));
+        assert!(is_loopback_host("localhost:8998"));
+        assert!(!is_loopback_host("evil.example.com:8998"));
+        assert!(!is_loopback_host("127.0.0.1.evil.com:8998"));
+
+        assert!(is_allowed_http_origin(FORWARD_ORIGIN));
+        assert!(!is_allowed_http_origin("https://evil.example.com"));
+        assert!(!is_allowed_http_origin("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    }
+}

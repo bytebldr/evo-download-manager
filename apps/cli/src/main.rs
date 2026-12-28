@@ -146,3 +146,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_subcommands_and_rejects_unknown() {
+        assert!(Cli::try_parse_from(["edm", "probe", "https://example.com/a.bin"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "edm",
+            "download",
+            "https://example.com/a.bin",
+            "-c",
+            "16",
+            "-o",
+            "."
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["edm", "verify", "a.bin", "b.bin"]).is_ok());
+        assert!(Cli::try_parse_from(["edm", "nope"]).is_err());
+        assert!(Cli::try_parse_from(["edm", "download"]).is_err());
+    }
+}

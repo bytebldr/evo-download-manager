@@ -14,7 +14,6 @@ version = "0.2.5"
 edition = "2021"
 authors = ["bytebldr"]
 license = "GPL-3.0-only"
-repository = "https://github.com/bytebldr/evo-download-manager"
 
 [workspace.dependencies]
 tokio = { version = "1.43", features = ["full"] }
