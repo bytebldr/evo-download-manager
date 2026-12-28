@@ -10,11 +10,11 @@ use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 use url::Url;
 
+use super::helpers::has_expiry_query_params;
 use super::helpers::{
     apply_limit_rate, await_checkpoint, build_checkpoint_segments, is_unexpected_html_response,
     pick_best_mirror, redact_headers, should_invalidate_resume,
 };
-use super::helpers::has_expiry_query_params;
 use super::{
     ActiveDownloadGuard, AdaptiveDownloadTask, AdaptiveEngine, BudgetState, MirrorLaneState,
     TelemetryCallback, GLOBAL_CONNECTION_BUDGET, TAIL_THRESHOLD_BYTES,
@@ -27,9 +27,7 @@ use crate::adaptive::scheduler::WorkScheduler;
 use crate::adaptive::types::{
     AccelerationMode, AdaptiveDecision, AdaptiveTelemetry, ControllerPhase,
 };
-use crate::adaptive::worker::{
-    epoch_ms_now, origin_key, AdaptiveWorkerEvent,
-};
+use crate::adaptive::worker::{epoch_ms_now, origin_key, AdaptiveWorkerEvent};
 use crate::planner::Planner;
 use crate::probe::Probe;
 
@@ -1984,5 +1982,3 @@ impl AdaptiveEngine {
         Ok(final_path)
     }
 }
-
-

@@ -1,9 +1,7 @@
 use std::str::FromStr;
 
 use edm_core::routing::RequestOverride;
-use edm_core::security::{
-    is_private_or_loopback_host, validate_redirect_target, SafeDnsResolver,
-};
+use edm_core::security::{is_private_or_loopback_host, validate_redirect_target, SafeDnsResolver};
 use reqwest::dns::{Name, Resolve};
 use url::Url;
 

@@ -17,7 +17,10 @@ pub struct FtpPack;
 
 fn reject_crlf(label: &str, value: &str) -> Result<String, String> {
     if value.contains('\r') || value.contains('\n') || value.contains('\0') {
-        return Err(format!("FTP {} contains forbidden control characters", label));
+        return Err(format!(
+            "FTP {} contains forbidden control characters",
+            label
+        ));
     }
     Ok(value.to_string())
 }

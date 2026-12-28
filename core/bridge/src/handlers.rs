@@ -356,10 +356,7 @@ pub async fn handle_message_with_options(
                     } else {
                         r.size_done
                     };
-                    let (completed_at, snap) = meta_map
-                        .get(&r.id)
-                        .cloned()
-                        .unwrap_or((None, None));
+                    let (completed_at, snap) = meta_map.get(&r.id).cloned().unwrap_or((None, None));
                     overviews.push(DownloadOverview {
                         id: r.id,
                         url: r.url,

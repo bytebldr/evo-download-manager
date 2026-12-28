@@ -3,8 +3,7 @@ use std::path::PathBuf;
 use tracing::info;
 
 pub fn perform_silent_uninstallation() {
-    let purge = std::env::args()
-        .any(|a| a == "--clean-uninstall" || a == "--purge-data");
+    let purge = std::env::args().any(|a| a == "--clean-uninstall" || a == "--purge-data");
     let _ = perform_native_uninstallation(purge);
 }
 

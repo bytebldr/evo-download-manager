@@ -1,111 +1,111 @@
-    use super::*;
-    use serde_json::json;
+use super::*;
+use serde_json::json;
 
-    #[test]
-    fn test_default_auto_adaptive_starts_at_2_with_ceiling_64() {
-        let (cfg, _, _) = resolve_adaptive_and_network(None, None);
-        assert!(cfg.auto_scale);
-        assert_eq!(cfg.initial_connections, 1);
-        assert_eq!(cfg.min_connections, 1);
-        assert_eq!(cfg.max_connections, 64);
-        assert_eq!(cfg.max_connections_per_host, 64);
-    }
+#[test]
+fn test_default_auto_adaptive_starts_at_2_with_ceiling_64() {
+    let (cfg, _, _) = resolve_adaptive_and_network(None, None);
+    assert!(cfg.auto_scale);
+    assert_eq!(cfg.initial_connections, 1);
+    assert_eq!(cfg.min_connections, 1);
+    assert_eq!(cfg.max_connections, 64);
+    assert_eq!(cfg.max_connections_per_host, 64);
+}
 
-    #[test]
-    fn test_legacy_settings_6_streams_migrates_to_auto_32() {
-        let legacy = json!({
-            "downloads": {
-                "maxConnectionsPerFile": 6
-            }
-        });
-        let (cfg, _, _) = resolve_adaptive_and_network(Some(&legacy), None);
-        assert!(cfg.auto_scale);
-        assert_eq!(cfg.initial_connections, 1);
-        assert_eq!(cfg.max_connections, 32);
-        assert_eq!(cfg.max_connections_per_host, 32);
-    }
+#[test]
+fn test_legacy_settings_6_streams_migrates_to_auto_32() {
+    let legacy = json!({
+        "downloads": {
+            "maxConnectionsPerFile": 6
+        }
+    });
+    let (cfg, _, _) = resolve_adaptive_and_network(Some(&legacy), None);
+    assert!(cfg.auto_scale);
+    assert_eq!(cfg.initial_connections, 1);
+    assert_eq!(cfg.max_connections, 32);
+    assert_eq!(cfg.max_connections_per_host, 32);
+}
 
-    #[test]
-    fn test_explicit_auto_0_and_64_max_and_single_stream_1() {
-        let settings = json!({
-            "downloads": {
-                "autoAdaptiveStreams": true,
-                "maxConnectionsPerFile": 48
-            }
-        });
+#[test]
+fn test_explicit_auto_0_and_64_max_and_single_stream_1() {
+    let settings = json!({
+        "downloads": {
+            "autoAdaptiveStreams": true,
+            "maxConnectionsPerFile": 48
+        }
+    });
 
-        let (auto_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(0));
-        assert!(auto_cfg.auto_scale);
-        assert_eq!(auto_cfg.initial_connections, 1);
-        assert_eq!(auto_cfg.max_connections, 48);
+    let (auto_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(0));
+    assert!(auto_cfg.auto_scale);
+    assert_eq!(auto_cfg.initial_connections, 1);
+    assert_eq!(auto_cfg.max_connections, 48);
 
-        let (cap64_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(64));
-        assert!(cap64_cfg.auto_scale);
-        assert_eq!(cap64_cfg.initial_connections, 1);
-        assert_eq!(cap64_cfg.max_connections, 64);
-        assert_eq!(cap64_cfg.max_connections_per_host, 64);
+    let (cap64_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(64));
+    assert!(cap64_cfg.auto_scale);
+    assert_eq!(cap64_cfg.initial_connections, 1);
+    assert_eq!(cap64_cfg.max_connections, 64);
+    assert_eq!(cap64_cfg.max_connections_per_host, 64);
 
-        let (single_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(1));
-        assert!(!single_cfg.auto_scale);
-        assert_eq!(single_cfg.initial_connections, 1);
-        assert_eq!(single_cfg.min_connections, 1);
-        assert_eq!(single_cfg.max_connections, 1);
-        assert_eq!(single_cfg.max_connections_per_host, 1);
-    }
+    let (single_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(1));
+    assert!(!single_cfg.auto_scale);
+    assert_eq!(single_cfg.initial_connections, 1);
+    assert_eq!(single_cfg.min_connections, 1);
+    assert_eq!(single_cfg.max_connections, 1);
+    assert_eq!(single_cfg.max_connections_per_host, 1);
+}
 
-    #[test]
-    fn test_extension_classification_and_fixed_edm_routing() {
-        assert_eq!(classify_category("setup.exe", false, false), "Programs");
-        assert_eq!(classify_category("firmware.bin", false, false), "Programs");
-        assert_eq!(
-            classify_category("archive.tar.gz", false, false),
-            "Compressed"
-        );
-        assert_eq!(
-            classify_category("installer.dmg", false, false),
-            "Compressed"
-        );
-        assert_eq!(classify_category("ubuntu.iso", false, false), "Compressed");
-        assert_eq!(classify_category("movie.mkv", false, false), "Video");
-        assert_eq!(classify_category("song.flac", false, false), "Music");
-        assert_eq!(classify_category("photo.webp", false, false), "Pictures");
-        assert_eq!(classify_category("report.pdf", false, false), "Documents");
+#[test]
+fn test_extension_classification_and_fixed_edm_routing() {
+    assert_eq!(classify_category("setup.exe", false, false), "Programs");
+    assert_eq!(classify_category("firmware.bin", false, false), "Programs");
+    assert_eq!(
+        classify_category("archive.tar.gz", false, false),
+        "Compressed"
+    );
+    assert_eq!(
+        classify_category("installer.dmg", false, false),
+        "Compressed"
+    );
+    assert_eq!(classify_category("ubuntu.iso", false, false), "Compressed");
+    assert_eq!(classify_category("movie.mkv", false, false), "Video");
+    assert_eq!(classify_category("song.flac", false, false), "Music");
+    assert_eq!(classify_category("photo.webp", false, false), "Pictures");
+    assert_eq!(classify_category("report.pdf", false, false), "Documents");
 
-        let tmp = std::env::temp_dir().join("edm_fixed_route_test");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let settings = json!({
-            "downloads": { "defaultDirectory": tmp.to_string_lossy() },
-            "storage": { "folderMode": "fixed", "filenameConflictPolicy": "rename" }
-        });
+    let tmp = std::env::temp_dir().join("edm_fixed_route_test");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let settings = json!({
+        "downloads": { "defaultDirectory": tmp.to_string_lossy() },
+        "storage": { "folderMode": "fixed", "filenameConflictPolicy": "rename" }
+    });
 
-        let (name_arch, dir_arch, cat_arch) = resolve_destination(
-            Some(&settings),
-            "https://example.com/pkg.7z",
-            Some("pkg.7z"),
-            None,
-            None,
-            (false, false, false),
-        )
-        .unwrap();
-        assert_eq!(name_arch, "pkg.7z");
-        assert_eq!(cat_arch, "Compressed");
-        assert_eq!(dir_arch, tmp.join("EDM").join("Archives"));
+    let (name_arch, dir_arch, cat_arch) = resolve_destination(
+        Some(&settings),
+        "https://example.com/pkg.7z",
+        Some("pkg.7z"),
+        None,
+        None,
+        (false, false, false),
+    )
+    .unwrap();
+    assert_eq!(name_arch, "pkg.7z");
+    assert_eq!(cat_arch, "Compressed");
+    assert_eq!(dir_arch, tmp.join("EDM").join("Archives"));
 
-        let (_, dir_prog, cat_prog) = resolve_destination(
-            Some(&settings),
-            "https://example.com/app.bin",
-            Some("app.bin"),
-            None,
-            None,
-            (false, false, false),
-        )
-        .unwrap();
-        assert_eq!(cat_prog, "Programs");
-        assert_eq!(dir_prog, tmp.join("EDM").join("Programs"));
-        assert!(tmp.join("EDM").join("Video").is_dir());
-        assert!(tmp.join("EDM").join("Audio").is_dir());
-        assert!(tmp.join("EDM").join("Pictures").is_dir());
-        assert!(tmp.join("EDM").join("Documents").is_dir());
+    let (_, dir_prog, cat_prog) = resolve_destination(
+        Some(&settings),
+        "https://example.com/app.bin",
+        Some("app.bin"),
+        None,
+        None,
+        (false, false, false),
+    )
+    .unwrap();
+    assert_eq!(cat_prog, "Programs");
+    assert_eq!(dir_prog, tmp.join("EDM").join("Programs"));
+    assert!(tmp.join("EDM").join("Video").is_dir());
+    assert!(tmp.join("EDM").join("Audio").is_dir());
+    assert!(tmp.join("EDM").join("Pictures").is_dir());
+    assert!(tmp.join("EDM").join("Documents").is_dir());
 
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

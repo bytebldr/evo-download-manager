@@ -1,9 +1,9 @@
+use super::{queued_selected_files_map, telemetry, try_start_next_queued};
+use crate::state::AppState;
+use edm_ipc::DownloadState;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use edm_ipc::DownloadState;
 use uuid::Uuid;
-use crate::state::AppState;
-use super::{queued_selected_files_map, telemetry, try_start_next_queued};
 
 async fn delete_file_with_recycle_fallback(path: &Path) {
     if !path.exists() {
@@ -218,4 +218,3 @@ pub fn spawn_missing_file_reconciler(state: AppState, rt_handle: tokio::runtime:
         }
     });
 }
-

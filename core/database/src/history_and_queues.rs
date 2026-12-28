@@ -153,7 +153,6 @@ impl Store {
         Ok(csv)
     }
 
-
     pub fn list_queues(&self) -> std::result::Result<Vec<QueueRecord>, StoreError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
@@ -223,5 +222,4 @@ impl Store {
         conn.execute("DELETE FROM queues WHERE id = ?1", params![queue_id])?;
         Ok(())
     }
-
 }

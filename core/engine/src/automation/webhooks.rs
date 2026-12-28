@@ -150,9 +150,11 @@ mod tests {
         });
 
         let url = format!("http://{addr}/hook");
-        assert!(dispatch_completion_webhook(&url, json!({ "event": "edm.test" }))
-            .await
-            .is_err());
+        assert!(
+            dispatch_completion_webhook(&url, json!({ "event": "edm.test" }))
+                .await
+                .is_err()
+        );
         let parsed = Url::parse(&url).unwrap();
         let status = post_webhook(parsed, json!({ "event": "edm.test" }), true)
             .await

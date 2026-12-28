@@ -238,4 +238,3 @@ pub async fn emit_prompt_add_download_async(
         .and_then(|r| r.ok())
         .unwrap_or(false)
 }
-

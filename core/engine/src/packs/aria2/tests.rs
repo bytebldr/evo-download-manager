@@ -1,49 +1,49 @@
-    use super::*;
-    use edm_ipc::DownloadState;
-    use std::sync::atomic::Ordering;
-    use std::sync::Arc;
-    use axum::{extract::State, routing::post, Json, Router};
-    use std::sync::atomic::AtomicUsize;
+use super::*;
+use axum::{extract::State, routing::post, Json, Router};
+use edm_ipc::DownloadState;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-    #[test]
-    fn test_aria2_can_handle_routing_scores() {
-        assert_eq!(
-            Aria2Pack::can_handle("https://example.com/ubuntu.iso.metalink", 0),
-            90
-        );
-        assert_eq!(
-            Aria2Pack::can_handle("https://example.com/ubuntu.meta4", 0),
-            90
-        );
-        assert_eq!(Aria2Pack::can_handle("https://example.com/file.bin", 2), 90);
-        assert_eq!(Aria2Pack::can_handle("https://example.com/file.bin", 0), 10);
-        assert_eq!(Aria2Pack::can_handle("magnet:?xt=urn:btih:abc", 0), 0);
-    }
+#[test]
+fn test_aria2_can_handle_routing_scores() {
+    assert_eq!(
+        Aria2Pack::can_handle("https://example.com/ubuntu.iso.metalink", 0),
+        90
+    );
+    assert_eq!(
+        Aria2Pack::can_handle("https://example.com/ubuntu.meta4", 0),
+        90
+    );
+    assert_eq!(Aria2Pack::can_handle("https://example.com/file.bin", 2), 90);
+    assert_eq!(Aria2Pack::can_handle("https://example.com/file.bin", 0), 10);
+    assert_eq!(Aria2Pack::can_handle("magnet:?xt=urn:btih:abc", 0), 0);
+}
 
-    #[test]
-    fn test_aria2_state_and_error_mapping() {
-        assert_eq!(
-            Aria2Pack::map_aria2_state("active"),
-            DownloadState::Downloading
-        );
-        assert_eq!(Aria2Pack::map_aria2_state("waiting"), DownloadState::Queued);
-        assert_eq!(Aria2Pack::map_aria2_state("paused"), DownloadState::Paused);
-        assert_eq!(
-            Aria2Pack::map_aria2_state("complete"),
-            DownloadState::Completed
-        );
-        assert_eq!(Aria2Pack::map_aria2_state("error"), DownloadState::Failed);
+#[test]
+fn test_aria2_state_and_error_mapping() {
+    assert_eq!(
+        Aria2Pack::map_aria2_state("active"),
+        DownloadState::Downloading
+    );
+    assert_eq!(Aria2Pack::map_aria2_state("waiting"), DownloadState::Queued);
+    assert_eq!(Aria2Pack::map_aria2_state("paused"), DownloadState::Paused);
+    assert_eq!(
+        Aria2Pack::map_aria2_state("complete"),
+        DownloadState::Completed
+    );
+    assert_eq!(Aria2Pack::map_aria2_state("error"), DownloadState::Failed);
 
-        assert!(Aria2Pack::translate_aria2_error(Some("9"), None).contains("disk space"));
-        assert!(Aria2Pack::translate_aria2_error(Some("3"), None).contains("404"));
-    }
+    assert!(Aria2Pack::translate_aria2_error(Some("9"), None).contains("disk space"));
+    assert!(Aria2Pack::translate_aria2_error(Some("3"), None).contains("404"));
+}
 
-    #[tokio::test]
-    async fn test_aria2_rpc_client_mock_server() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_clone = calls.clone();
+#[tokio::test]
+async fn test_aria2_rpc_client_mock_server() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_clone = calls.clone();
 
-        let app =
+    let app =
             Router::new()
                 .route(
                     "/jsonrpc",
@@ -74,28 +74,28 @@
                 )
                 .with_state(calls_clone);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let srv = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
 
-        let rpc = Aria2RpcClient::new(format!("http://{}/jsonrpc", addr), "test-secret".into());
-        let gid = rpc
-            .add_uri(
-                &[
-                    "https://mirror1.example/a.iso".into(),
-                    "https://mirror2.example/a.iso".into(),
-                ],
-                serde_json::json!({"max-connection-per-server": "16"}),
-            )
-            .await
-            .unwrap();
-        assert_eq!(gid, "2089b05ecca3d829");
+    let rpc = Aria2RpcClient::new(format!("http://{}/jsonrpc", addr), "test-secret".into());
+    let gid = rpc
+        .add_uri(
+            &[
+                "https://mirror1.example/a.iso".into(),
+                "https://mirror2.example/a.iso".into(),
+            ],
+            serde_json::json!({"max-connection-per-server": "16"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gid, "2089b05ecca3d829");
 
-        let st = rpc.tell_status(&gid).await.unwrap();
-        assert_eq!(st.status, "complete");
-        assert_eq!(st.connections, "8");
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
-        srv.abort();
-    }
+    let st = rpc.tell_status(&gid).await.unwrap();
+    assert_eq!(st.status, "complete");
+    assert_eq!(st.connections, "8");
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    srv.abort();
+}

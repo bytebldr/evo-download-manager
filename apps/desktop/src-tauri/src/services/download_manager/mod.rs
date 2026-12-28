@@ -1,7 +1,9 @@
 mod maintenance;
 mod queue;
 
-pub use maintenance::{reconcile_missing_files, remove_download_task, spawn_missing_file_reconciler};
+pub use maintenance::{
+    reconcile_missing_files, remove_download_task, spawn_missing_file_reconciler,
+};
 pub use queue::try_start_next_queued;
 
 mod config;
@@ -247,7 +249,10 @@ pub(super) fn execute_download_internal(
 
     // Atomically check active slot cap and reserve handle under a single mutex lock
     // so concurrent starts cannot exceed max_active_downloads.
-    type ReservedSlot = (Arc<AtomicBool>, Arc<Mutex<Option<edm_core::AdaptiveTelemetry>>>);
+    type ReservedSlot = (
+        Arc<AtomicBool>,
+        Arc<Mutex<Option<edm_core::AdaptiveTelemetry>>>,
+    );
     let reserved_slot: Option<ReservedSlot> = {
         let mut tasks = crate::lock_unpoisoned(&state.tasks);
         let active_count = tasks
@@ -288,12 +293,20 @@ pub(super) fn execute_download_internal(
                 .map(|r| r.category.clone())
                 .unwrap_or_else(|| category.into()),
             state: DownloadState::Queued,
-            size_total: effective_size.or_else(|| existing_record.as_ref().and_then(|r| r.size_total)),
+            size_total: effective_size
+                .or_else(|| existing_record.as_ref().and_then(|r| r.size_total)),
             size_done: existing_record.as_ref().map(|r| r.size_done).unwrap_or(0),
-            resumable: existing_record.as_ref().map(|r| r.resumable).unwrap_or(true),
+            resumable: existing_record
+                .as_ref()
+                .map(|r| r.resumable)
+                .unwrap_or(true),
             etag: existing_record.as_ref().and_then(|r| r.etag.clone()),
-            last_modified: existing_record.as_ref().and_then(|r| r.last_modified.clone()),
-            content_type: existing_record.as_ref().and_then(|r| r.content_type.clone()),
+            last_modified: existing_record
+                .as_ref()
+                .and_then(|r| r.last_modified.clone()),
+            content_type: existing_record
+                .as_ref()
+                .and_then(|r| r.content_type.clone()),
             referer: referer.clone(),
             user_agent: user_agent.clone(),
             connections: exec_cfg.adaptive.max_connections,
@@ -509,7 +522,6 @@ pub(super) fn execute_download_internal(
 
     Ok((id, true))
 }
-
 
 #[cfg(test)]
 mod tests;

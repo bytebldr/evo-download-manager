@@ -88,7 +88,10 @@ impl MediaGrabber {
         Ok(variants)
     }
 
-    async fn read_text_bounded(resp: reqwest::Response, max_bytes: usize) -> Result<String, String> {
+    async fn read_text_bounded(
+        resp: reqwest::Response,
+        max_bytes: usize,
+    ) -> Result<String, String> {
         use futures_util::StreamExt;
         let mut buf = Vec::new();
         let mut stream = resp.bytes_stream();
@@ -109,7 +112,10 @@ impl MediaGrabber {
     ) -> Result<(Vec<StreamVariant>, bool), String> {
         let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("Media probe returned HTTP {}", resp.status().as_u16()));
+            return Err(format!(
+                "Media probe returned HTTP {}",
+                resp.status().as_u16()
+            ));
         }
         let text = Self::read_text_bounded(resp, 4 * 1024 * 1024).await?;
         if Self::is_drm_protected(&text) {

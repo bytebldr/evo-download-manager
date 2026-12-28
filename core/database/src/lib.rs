@@ -247,7 +247,6 @@ impl Store {
         Ok(())
     }
 
-
     pub fn checkpoint(&self) -> std::result::Result<(), StoreError> {
         let conn = self.lock_conn()?;
         conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA optimize;")?;

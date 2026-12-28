@@ -237,7 +237,8 @@ pub fn launch_detached(exe: &PathBuf, show_window: bool) -> Option<u32> {
             cmd
         };
 
-        let breakaway_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB;
+        let breakaway_flags =
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB;
         match build_cmd(breakaway_flags).spawn() {
             Ok(child) => {
                 let pid = child.id();
@@ -499,4 +500,3 @@ pub fn wake_desktop(show_window: bool) -> AppReply {
         }
     }
 }
-

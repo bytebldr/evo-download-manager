@@ -342,7 +342,14 @@ mod tests {
                    third=ftp://alice:ftppass@ftp.example.com/c?k=ftp_sig \
                    fourth=sftp://bob:sftppass@sftp.example.com/d";
         let redacted = redact_secrets(raw);
-        for leak in ["first_sig", "hunter2", "second_sig", "ftppass", "ftp_sig", "sftppass"] {
+        for leak in [
+            "first_sig",
+            "hunter2",
+            "second_sig",
+            "ftppass",
+            "ftp_sig",
+            "sftppass",
+        ] {
             assert!(!redacted.contains(leak), "leaked '{leak}' in: {redacted}");
         }
         assert!(redacted.contains("https://secret.example.com/a?[REDACTED_QUERY]"));

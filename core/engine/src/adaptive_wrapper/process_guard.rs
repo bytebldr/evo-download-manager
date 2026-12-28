@@ -76,7 +76,13 @@ impl FfmpegSupervisor {
 
         loop {
             line_buf.clear();
-            let n = match tokio::io::AsyncBufReadExt::read_until(&mut stdout_reader, b'\n', &mut line_buf).await {
+            let n = match tokio::io::AsyncBufReadExt::read_until(
+                &mut stdout_reader,
+                b'\n',
+                &mut line_buf,
+            )
+            .await
+            {
                 Ok(n) => n,
                 Err(_) => break,
             };

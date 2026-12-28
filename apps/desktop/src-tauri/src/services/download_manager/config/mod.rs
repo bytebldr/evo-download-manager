@@ -1,10 +1,9 @@
 mod conflicts;
 mod routing;
 
-pub(super) use routing::resolve_destination;
 #[cfg(test)]
 pub(super) use routing::classify_category;
-
+pub(super) use routing::resolve_destination;
 
 use edm_core::adaptive::types::TorrentPowerConfig;
 use edm_core::adaptive::AdaptiveConfig;
@@ -207,7 +206,10 @@ fn resolve_proxy_url(settings_val: Option<&serde_json::Value>) -> Option<String>
         .and_then(|v| v.as_str())
         .unwrap_or("http");
     let host = net.get("proxyHost").and_then(|v| v.as_str()).unwrap_or("");
-    let port = net.get("proxyPort").and_then(|v| v.as_u64()).unwrap_or(8080);
+    let port = net
+        .get("proxyPort")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(8080);
     if host.trim().is_empty() {
         return None;
     }

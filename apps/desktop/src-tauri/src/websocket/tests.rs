@@ -570,8 +570,7 @@ async fn test_batch_add_reports_task_errors_accurately() {
         .await
         .unwrap();
     let bad_reply = ws_stream.next().await.unwrap().unwrap();
-    let bad_parsed: OutboundWsMessage =
-        serde_json::from_str(bad_reply.to_text().unwrap()).unwrap();
+    let bad_parsed: OutboundWsMessage = serde_json::from_str(bad_reply.to_text().unwrap()).unwrap();
     match bad_parsed {
         OutboundWsMessage::Ack { req_id, ok, .. } => {
             assert_eq!(req_id, "bad-1");

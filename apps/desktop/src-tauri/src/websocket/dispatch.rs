@@ -82,41 +82,42 @@ pub async fn handle_ws_connection(
 
     // Enforce first message MUST be: hello {token} within 5 seconds
     let hello_result = tokio::time::timeout(Duration::from_secs(5), ws_rx.next()).await;
-    let (authenticated, auth_err, client_browser, client_version, client_ext_id) = match hello_result {
-        Ok(Some(Ok(Message::Text(text)))) => {
-            if text.len() > MAX_WS_MESSAGE_SIZE {
-                (false, "oversized_hello", None, None, None)
-            } else if let Ok(InboundWsMessage::Hello {
-                token,
-                browser,
-                version,
-                extension_id,
-            }) = serde_json::from_str::<InboundWsMessage>(&text)
-            {
-                let token_ok = manager.verify_token_constant_time(&token);
-                let ext_ok = matches!(
-                    extension_id.as_deref(),
-                    Some(id) if edm_ipc::extensions::is_allowed_extension_id(id)
-                );
-                let reason = if !token_ok && !ext_ok {
-                    "token_and_extension_id_mismatch"
-                } else if !token_ok {
-                    "token_mismatch"
-                } else if !ext_ok {
-                    "extension_id_mismatch"
+    let (authenticated, auth_err, client_browser, client_version, client_ext_id) =
+        match hello_result {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                if text.len() > MAX_WS_MESSAGE_SIZE {
+                    (false, "oversized_hello", None, None, None)
+                } else if let Ok(InboundWsMessage::Hello {
+                    token,
+                    browser,
+                    version,
+                    extension_id,
+                }) = serde_json::from_str::<InboundWsMessage>(&text)
+                {
+                    let token_ok = manager.verify_token_constant_time(&token);
+                    let ext_ok = matches!(
+                        extension_id.as_deref(),
+                        Some(id) if edm_ipc::extensions::is_allowed_extension_id(id)
+                    );
+                    let reason = if !token_ok && !ext_ok {
+                        "token_and_extension_id_mismatch"
+                    } else if !token_ok {
+                        "token_mismatch"
+                    } else if !ext_ok {
+                        "extension_id_mismatch"
+                    } else {
+                        ""
+                    };
+                    (token_ok && ext_ok, reason, browser, version, extension_id)
                 } else {
-                    ""
-                };
-                (token_ok && ext_ok, reason, browser, version, extension_id)
-            } else {
-                (false, "invalid_hello_json", None, None, None)
+                    (false, "invalid_hello_json", None, None, None)
+                }
             }
-        }
-        Ok(Some(Ok(_))) => (false, "non_text_frame", None, None, None),
-        Ok(Some(Err(_))) => (false, "ws_read_error", None, None, None),
-        Ok(None) => (false, "closed_before_hello", None, None, None),
-        Err(_) => (false, "hello_timeout_5s", None, None, None),
-    };
+            Ok(Some(Ok(_))) => (false, "non_text_frame", None, None, None),
+            Ok(Some(Err(_))) => (false, "ws_read_error", None, None, None),
+            Ok(None) => (false, "closed_before_hello", None, None, None),
+            Err(_) => (false, "hello_timeout_5s", None, None, None),
+        };
 
     if !authenticated {
         warn!(

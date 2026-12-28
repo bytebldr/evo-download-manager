@@ -73,9 +73,7 @@ impl PackExecutor {
                         && raw[2].is_ascii_digit()
                     {
                         let code = [raw[0], raw[1], raw[2]];
-                        if raw[3] == b' '
-                            && expected_code.is_none_or(|ec| ec == code)
-                        {
+                        if raw[3] == b' ' && expected_code.is_none_or(|ec| ec == code) {
                             break;
                         } else if raw[3] == b'-' && expected_code.is_none() {
                             expected_code = Some(code);
@@ -93,10 +91,11 @@ impl PackExecutor {
                 if reply.len() > 64 * 1024 {
                     return Err(format!("FTP {} reply exceeded size limit", step));
                 }
-                let n = tokio::time::timeout(std::time::Duration::from_secs(15), stream.read(&mut tmp))
-                    .await
-                    .map_err(|_| format!("FTP {} timed out", step))?
-                    .map_err(|e| format!("FTP {} read error: {}", step, e))?;
+                let n =
+                    tokio::time::timeout(std::time::Duration::from_secs(15), stream.read(&mut tmp))
+                        .await
+                        .map_err(|_| format!("FTP {} timed out", step))?
+                        .map_err(|e| format!("FTP {} read error: {}", step, e))?;
                 if n == 0 {
                     return Err(format!("FTP {} closed connection unexpectedly", step));
                 }
@@ -154,9 +153,7 @@ impl PackExecutor {
             .parse::<std::net::IpAddr>()
             .map_err(|e| format!("Invalid FTP PASV IP '{}': {}", data_ip, e))?;
         if let Some(peer_ip) = control_peer_ip {
-            if data_ip_parsed != peer_ip
-                && crate::security::is_private_or_loopback_host(&data_ip)
-            {
+            if data_ip_parsed != peer_ip && crate::security::is_private_or_loopback_host(&data_ip) {
                 let _ = tokio::fs::remove_file(&part_file).await;
                 return Err(format!(
                     "Blocked FTP PASV bounce to private/mismatched IP {}",
@@ -313,5 +310,4 @@ impl PackExecutor {
         let _ = crate::security::apply_mark_of_the_web(&target_file, Some(&task.url));
         Ok(target_file)
     }
-
 }

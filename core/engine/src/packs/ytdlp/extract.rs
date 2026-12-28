@@ -108,5 +108,4 @@ impl YtDlpPack {
             best_audio_url,
         })
     }
-
 }

@@ -90,4 +90,3 @@ pub fn is_queue_active_at_time(queue: &QueueRecord, now: DateTime<Local>) -> boo
         true
     }
 }
-

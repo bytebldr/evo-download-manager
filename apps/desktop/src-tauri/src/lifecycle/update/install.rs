@@ -2,7 +2,9 @@ use super::super::platform;
 use super::super::types::OtaProgress;
 use super::check::verify_release_sha256;
 use super::launch::launch_installer_windows;
-use super::{append_update_log, get_update_dir, kill_zombie_update_processes, set_latest_installer_path};
+use super::{
+    append_update_log, get_update_dir, kill_zombie_update_processes, set_latest_installer_path,
+};
 use crate::AppState;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
@@ -323,4 +325,3 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
 
     Ok(())
 }
-

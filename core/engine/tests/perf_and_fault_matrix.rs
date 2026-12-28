@@ -46,18 +46,25 @@ async fn serve_file(State(st): State<FaultState>, headers: HeaderMap) -> Respons
     }
 
     let total = st.data.len();
-    let force_200 = st
-        .ignore_range_after
-        .is_some_and(|after| hit > after);
+    let force_200 = st.ignore_range_after.is_some_and(|after| hit > after);
 
     if !force_200 {
         if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
             if let Some(spec) = range_val.strip_prefix("bytes=") {
                 let mut parts = spec.split('-');
-                let start = parts.next().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                let start = parts
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0);
                 let end = parts
                     .next()
-                    .and_then(|s| if s.is_empty() { None } else { s.parse::<usize>().ok() })
+                    .and_then(|s| {
+                        if s.is_empty() {
+                            None
+                        } else {
+                            s.parse::<usize>().ok()
+                        }
+                    })
                     .unwrap_or(total.saturating_sub(1))
                     .min(total.saturating_sub(1));
                 if start <= end && start < total {
@@ -139,7 +146,10 @@ async fn fault_transient_503_recovers_with_exact_sha256() {
     let got = std::fs::read(&out).unwrap();
     assert_eq!(got.len(), data.len());
     assert_eq!(sha256_hex(&got), sha256_hex(&data));
-    println!("[diag] transient_503_recovery elapsed_ms={}", elapsed.as_millis());
+    println!(
+        "[diag] transient_503_recovery elapsed_ms={}",
+        elapsed.as_millis()
+    );
 }
 
 #[tokio::test]
@@ -181,7 +191,10 @@ async fn fault_slow_requests_jitter_completes_without_corruption() {
     let elapsed = t0.elapsed();
     let got = std::fs::read(&out).unwrap();
     assert_eq!(sha256_hex(&got), sha256_hex(&data));
-    assert!(elapsed < Duration::from_secs(10), "unexpected stall: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "unexpected stall: {elapsed:?}"
+    );
     println!("[diag] slow_jitter elapsed_ms={}", elapsed.as_millis());
 }
 
@@ -227,7 +240,13 @@ async fn fault_wrong_content_range_does_not_corrupt() {
                             .unwrap_or(0);
                         let end = parts
                             .next()
-                            .and_then(|s| if s.is_empty() { None } else { s.parse::<usize>().ok() })
+                            .and_then(|s| {
+                                if s.is_empty() {
+                                    None
+                                } else {
+                                    s.parse::<usize>().ok()
+                                }
+                            })
                             .unwrap_or(total - 1)
                             .min(total - 1);
                         let slice = served[start..=end].to_vec();
@@ -241,12 +260,9 @@ async fn fault_wrong_content_range_does_not_corrupt() {
                                 format!("bytes {forged_start}-{end}/{total}"),
                             )
                             .header(header::ACCEPT_RANGES, "bytes")
-                            .body(Body::from_stream(stream::iter(vec![Ok::<
-                                _,
-                                std::io::Error,
-                            >(
-                                axum::body::Bytes::from(slice),
-                            )])))
+                            .body(Body::from_stream(stream::iter(vec![
+                                Ok::<_, std::io::Error>(axum::body::Bytes::from(slice)),
+                            ])))
                             .unwrap();
                     }
                 }
@@ -332,7 +348,13 @@ async fn fault_mid_stream_drop_recovers_with_exact_sha256() {
                             .unwrap_or(0);
                         let end = parts
                             .next()
-                            .and_then(|s| if s.is_empty() { None } else { s.parse::<usize>().ok() })
+                            .and_then(|s| {
+                                if s.is_empty() {
+                                    None
+                                } else {
+                                    s.parse::<usize>().ok()
+                                }
+                            })
                             .unwrap_or(total - 1)
                             .min(total - 1);
                         let slice = served[start..=end].to_vec();
@@ -348,10 +370,9 @@ async fn fault_mid_stream_drop_recovers_with_exact_sha256() {
                                 )
                                 .header(header::ACCEPT_RANGES, "bytes")
                                 .header(header::ETAG, r#""strong-drop""#)
-                                .body(Body::from_stream(stream::iter(vec![Ok::<
-                                    _,
-                                    std::io::Error,
-                                >(partial)])))
+                                .body(Body::from_stream(stream::iter(vec![
+                                    Ok::<_, std::io::Error>(partial),
+                                ])))
                                 .unwrap();
                         }
                         return Response::builder()

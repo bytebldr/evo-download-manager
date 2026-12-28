@@ -345,7 +345,6 @@ impl Store {
         Ok(())
     }
 
-
     pub fn save_encrypted_cookies(
         &self,
         id: Uuid,
@@ -467,5 +466,4 @@ impl Store {
         }
         Ok(None)
     }
-
 }

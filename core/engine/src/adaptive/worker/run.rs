@@ -8,8 +8,8 @@ use tokio::time::timeout;
 use tracing::{debug, warn};
 
 use super::helpers::{
-    epoch_ms_now, jittered_backoff, normalize_etag, parse_content_range,
-    parse_retry_after, protocol_from_version, sleep_or_cancel, wait_for_cancel,
+    epoch_ms_now, jittered_backoff, normalize_etag, parse_content_range, parse_retry_after,
+    protocol_from_version, sleep_or_cancel, wait_for_cancel,
 };
 use super::{
     AdaptiveWorker, AdaptiveWorkerEvent, FlushOutcome, MAX_STAGING_AGE,
@@ -49,9 +49,10 @@ impl AdaptiveWorker {
         let mut received_200_full_stream = false;
 
         if !self.spawn_delay.is_zero()
-            && sleep_or_cancel(&self.cancelled, &self.cancel_notify, self.spawn_delay).await {
-                return;
-            }
+            && sleep_or_cancel(&self.cancelled, &self.cancel_notify, self.spawn_delay).await
+        {
+            return;
+        }
 
         while retries < max_retries && !self.cancelled.load(Ordering::Relaxed) {
             // Respect host-wide rate-limit pause window before acquiring semaphore or connecting
@@ -165,7 +166,13 @@ impl AdaptiveWorker {
                     retries += 1;
                     self.retry_count.store(retries, Ordering::Relaxed);
                     drop(_host_permit);
-                    if sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries)).await {
+                    if sleep_or_cancel(
+                        &self.cancelled,
+                        &self.cancel_notify,
+                        jittered_backoff(self.idx, retries),
+                    )
+                    .await
+                    {
                         return;
                     }
                     continue;
@@ -296,7 +303,13 @@ impl AdaptiveWorker {
                     return;
                 }
                 drop(_host_permit);
-                if sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries)).await {
+                if sleep_or_cancel(
+                    &self.cancelled,
+                    &self.cancel_notify,
+                    jittered_backoff(self.idx, retries),
+                )
+                .await
+                {
                     return;
                 }
                 continue;
@@ -467,7 +480,13 @@ impl AdaptiveWorker {
                     retries += 1;
                     self.retry_count.store(retries, Ordering::Relaxed);
                     drop(_host_permit);
-                    if sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries)).await {
+                    if sleep_or_cancel(
+                        &self.cancelled,
+                        &self.cancel_notify,
+                        jittered_backoff(self.idx, retries),
+                    )
+                    .await
+                    {
                         return;
                     }
                     continue;
@@ -480,7 +499,13 @@ impl AdaptiveWorker {
                     retries += 1;
                     self.retry_count.store(retries, Ordering::Relaxed);
                     drop(_host_permit);
-                    if sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries)).await {
+                    if sleep_or_cancel(
+                        &self.cancelled,
+                        &self.cancel_notify,
+                        jittered_backoff(self.idx, retries),
+                    )
+                    .await
+                    {
                         return;
                     }
                     continue;
@@ -512,8 +537,12 @@ impl AdaptiveWorker {
                         retries += 1;
                         self.retry_count.store(retries, Ordering::Relaxed);
                         drop(_host_permit);
-                        if sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries))
-                            .await
+                        if sleep_or_cancel(
+                            &self.cancelled,
+                            &self.cancel_notify,
+                            jittered_backoff(self.idx, retries),
+                        )
+                        .await
                         {
                             return;
                         }
@@ -649,8 +678,12 @@ impl AdaptiveWorker {
             self.retry_count.store(retries, Ordering::Relaxed);
             drop(_host_permit);
             self.is_reconnecting.store(true, Ordering::Release);
-            let aborted =
-                sleep_or_cancel(&self.cancelled, &self.cancel_notify, jittered_backoff(self.idx, retries)).await;
+            let aborted = sleep_or_cancel(
+                &self.cancelled,
+                &self.cancel_notify,
+                jittered_backoff(self.idx, retries),
+            )
+            .await;
             self.is_reconnecting.store(false, Ordering::Release);
             if aborted {
                 return;
@@ -670,5 +703,3 @@ impl AdaptiveWorker {
             .await;
     }
 }
-
-

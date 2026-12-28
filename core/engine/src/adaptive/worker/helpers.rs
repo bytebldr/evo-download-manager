@@ -143,7 +143,11 @@ pub(super) async fn wait_for_cancel(cancelled: &AtomicBool, cancel_notify: &Noti
     }
 }
 
-pub(super) async fn sleep_or_cancel(cancelled: &AtomicBool, cancel_notify: &Notify, dur: Duration) -> bool {
+pub(super) async fn sleep_or_cancel(
+    cancelled: &AtomicBool,
+    cancel_notify: &Notify,
+    dur: Duration,
+) -> bool {
     if dur.is_zero() {
         return cancelled.load(Ordering::Acquire);
     }
@@ -152,4 +156,3 @@ pub(super) async fn sleep_or_cancel(cancelled: &AtomicBool, cancel_notify: &Noti
         _ = tokio::time::sleep(dur) => cancelled.load(Ordering::Acquire),
     }
 }
-

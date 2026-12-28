@@ -79,8 +79,8 @@ async fn load_add_torrent(
             .build()
             .map_err(|e| format!("Failed to build HTTP client for .torrent fetch: {}", e))?;
 
-        let initial_url = url::Url::parse(url)
-            .map_err(|e| format!("Invalid .torrent URL: {}", e))?;
+        let initial_url =
+            url::Url::parse(url).map_err(|e| format!("Invalid .torrent URL: {}", e))?;
         let mut current_url = initial_url.clone();
         const MAX_TORRENT_REDIRECTS: usize = 10;
 

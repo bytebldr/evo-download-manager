@@ -143,4 +143,3 @@ pub(crate) fn toggle_tray_flyout(app: &tauri::AppHandle, rect: tauri::Rect) {
     let _ = win.set_focus();
     crate::os::assets::schedule_working_set_trim(1200);
 }
-

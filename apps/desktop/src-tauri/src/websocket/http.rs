@@ -11,11 +11,8 @@ pub async fn handle_http_token_request(
     manager: Arc<WsManager>,
 ) {
     let mut buf = [0u8; 2048];
-    let n = match tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        stream.read(&mut buf),
-    )
-    .await
+    let n = match tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf))
+        .await
     {
         Ok(Ok(read_bytes)) if read_bytes > 0 => read_bytes,
         _ => return,

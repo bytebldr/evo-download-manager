@@ -452,4 +452,3 @@ fn resolve_category_dir(
 
     routed_path
 }
-

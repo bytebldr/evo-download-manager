@@ -177,11 +177,10 @@ fn perform_windows_installation(options: InstallOptions) -> Result<(), String> {
         ];
         let mut copied_nmh = false;
         for c in &candidate_paths {
-            if c.exists()
-                && std::fs::copy(c, &target_nmh).is_ok() {
-                    copied_nmh = true;
-                    break;
-                }
+            if c.exists() && std::fs::copy(c, &target_nmh).is_ok() {
+                copied_nmh = true;
+                break;
+            }
         }
         if !copied_nmh {
             if let Some(found_nmh) = find_file_recursive(current_dir, "edm-nmh.exe") {

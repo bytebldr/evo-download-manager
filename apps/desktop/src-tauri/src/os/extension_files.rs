@@ -187,13 +187,19 @@ pub fn prepare_extension_files_internal() -> Result<String, String> {
 
                             let dest_file = target_dir.join(filename);
                             if let Err(e) = std::fs::write(&dest_file, &file_bytes) {
-                                tracing::warn!("Failed writing extension file {:?}: {}", dest_file, e);
+                                tracing::warn!(
+                                    "Failed writing extension file {:?}: {}",
+                                    dest_file,
+                                    e
+                                );
                                 all_ok = false;
                                 break;
                             }
                         }
                         if all_ok {
-                            if let Err(e) = std::fs::copy(&hashes_path, target_dir.join("hashes.json")) {
+                            if let Err(e) =
+                                std::fs::copy(&hashes_path, target_dir.join("hashes.json"))
+                            {
                                 tracing::warn!("Failed copying hashes.json: {}", e);
                             } else {
                                 copied_from_disk = true;

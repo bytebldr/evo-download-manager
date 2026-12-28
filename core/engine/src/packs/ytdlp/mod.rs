@@ -108,7 +108,6 @@ impl YtDlpPack {
         }
         Err("yt-dlp refresh returned no playable stream URLs".to_string())
     }
-
 }
 
 mod download;

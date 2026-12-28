@@ -305,4 +305,3 @@ impl Aria2Pack {
         })
     }
 }
-

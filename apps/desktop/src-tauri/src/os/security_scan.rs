@@ -107,10 +107,7 @@ pub async fn detect_antivirus_products_internal() -> Vec<AntivirusProduct> {
             }),
         )
         .await;
-        res.ok()
-            .and_then(|r| r.ok())
-            .flatten()
-            .unwrap_or_default()
+        res.ok().and_then(|r| r.ok()).flatten().unwrap_or_default()
     }
     #[cfg(not(windows))]
     {

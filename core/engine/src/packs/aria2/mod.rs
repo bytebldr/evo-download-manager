@@ -298,6 +298,5 @@ impl Aria2RpcClient {
     }
 }
 
-
 #[cfg(test)]
 mod tests;

@@ -89,12 +89,10 @@ jobs:
       - name: Verify architecture invariants
         shell: powershell
         run: .\scripts\verify-invariants.ps1
-      - name: Format check (non-blocking)
-        continue-on-error: true
+      - name: Format check
         run: cargo fmt --all -- --check
-      - name: Workspace clippy (non-blocking)
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets
+      - name: Workspace clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Core, Store, IPC, NMH, CLI & Desktop tests
         shell: bash
         run: |

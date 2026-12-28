@@ -22,7 +22,10 @@ async fn noisy_stderr_drain_does_not_deadlock() {
     #[cfg(not(windows))]
     let mut cmd = {
         let mut c = tokio::process::Command::new("sh");
-        c.args(["-c", "i=0; while [ $i -lt 160 ]; do printf '%1024s\\n' '' >&2; i=$((i+1)); done"]);
+        c.args([
+            "-c",
+            "i=0; while [ $i -lt 160 ]; do printf '%1024s\\n' '' >&2; i=$((i+1)); done",
+        ]);
         c
     };
 
@@ -50,7 +53,10 @@ async fn noisy_stderr_drain_does_not_deadlock() {
         .expect("wait failed");
     let drained_bytes = drain.await.unwrap();
     assert!(status.success());
-    assert!(drained_bytes >= 128 * 1024, "expected >=128 KiB drained, got {drained_bytes}");
+    assert!(
+        drained_bytes >= 128 * 1024,
+        "expected >=128 KiB drained, got {drained_bytes}"
+    );
     println!(
         "[diag] noisy_stderr_drain bytes={drained_bytes} elapsed_ms={}",
         t0.elapsed().as_millis()
@@ -86,7 +92,10 @@ fn request_override_blocks_crlf_and_ssrf_matrix() {
             headers: vec![],
             proxy_url: None,
         };
-        assert!(ov.validate().is_err(), "Expected '{bad_url}' to be rejected");
+        assert!(
+            ov.validate().is_err(),
+            "Expected '{bad_url}' to be rejected"
+        );
     }
 
     let crlf_hdr = RequestOverride {
@@ -175,7 +184,10 @@ async fn m3u8_rejects_oversized_key_and_dash_rejects_bad_xml() {
     let err = PackExecutor::execute(task, engine, reqwest::Client::new(), None)
         .await
         .expect_err("expected oversized AES key or SSRF rejection");
-    assert!(!err.contains("SECRET_KEY_TOK"), "key URL query leaked: {err}");
+    assert!(
+        !err.contains("SECRET_KEY_TOK"),
+        "key URL query leaked: {err}"
+    );
     assert!(!dir.path().join("../../evil.ts").exists());
 }
 
@@ -186,9 +198,11 @@ async fn bittorrent_rejects_bad_bencode_and_traversal_entries() {
     let dir = tempfile::tempdir().unwrap();
     let html_torrent = dir.path().join("fake.torrent");
     std::fs::write(&html_torrent, b"<html>login page</html>").unwrap();
-    assert!(BitTorrentPack::inspect_torrent(&html_torrent.to_string_lossy(), dir.path())
-        .await
-        .is_err());
+    assert!(
+        BitTorrentPack::inspect_torrent(&html_torrent.to_string_lossy(), dir.path())
+            .await
+            .is_err()
+    );
 
     // Minimal bencoded multi-file torrent containing path traversal ["..", "evil.exe"]
     let traversal_torrent = dir.path().join("traversal.torrent");

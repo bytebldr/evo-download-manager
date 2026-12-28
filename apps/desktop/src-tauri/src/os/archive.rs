@@ -60,9 +60,7 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
-    !trimmed
-        .split(['/', '\\'])
-        .any(|seg| seg == "..")
+    !trimmed.split(['/', '\\']).any(|seg| seg == "..")
 }
 
 /// Extracts `archive_path` into a dedicated subfolder after verifying all member paths are safe.
@@ -111,7 +109,10 @@ pub async fn extract_archive_safely(
         // Reject symlink ('l') and hardlink ('h') entries in `tar -tvf` output.
         if let Some(first_ch) = trimmed.chars().next() {
             if matches!(first_ch, 'l' | 'h' | 'b' | 'c' | 'p') {
-                return Err(format!("Blocked unsafe archive link/special entry: {}", trimmed));
+                return Err(format!(
+                    "Blocked unsafe archive link/special entry: {}",
+                    trimmed
+                ));
             }
         }
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();

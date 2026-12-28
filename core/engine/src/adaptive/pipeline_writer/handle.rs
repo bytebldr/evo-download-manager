@@ -343,4 +343,3 @@ impl Drop for PipelinedWriterHandle {
         }
     }
 }
-

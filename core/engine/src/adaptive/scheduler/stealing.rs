@@ -7,10 +7,10 @@ use tracing::info;
 use super::super::pipeline_writer::PipelinedWriterTx;
 use super::super::types::WorkerStatus;
 use super::super::worker::{AdaptiveWorker, AdaptiveWorkerEvent};
-use crate::limiter::TokenBucketLimiter;
 use super::{
     WorkScheduler, HEDGE_MIN_VICTIM_ETA_SECS, MIN_TAIL_CHUNK_BYTES, STEAL_MIN_VICTIM_ETA_SECS,
 };
+use crate::limiter::TokenBucketLimiter;
 
 impl WorkScheduler {
     pub fn claim_next_range(&self, victim_idx: u32, min_chunk: u64) -> Option<(u64, u64)> {
@@ -400,5 +400,4 @@ impl WorkScheduler {
 
         Some(hedge_worker)
     }
-
 }

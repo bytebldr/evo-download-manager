@@ -252,5 +252,4 @@ impl AdaptiveWorker {
 
         Err(format!("Exceeded {} redirect hops", MAX_REDIRECTS))
     }
-
 }

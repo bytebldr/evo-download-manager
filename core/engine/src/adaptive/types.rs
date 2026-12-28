@@ -264,7 +264,6 @@ pub struct WorkerTelemetry {
     pub bytes_last_250ms: u64,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdaptiveTelemetry {
     pub download_id: String,

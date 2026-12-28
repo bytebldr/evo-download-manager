@@ -293,11 +293,16 @@ pub fn set_speed_limit(
         .flatten()
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .unwrap_or_else(|| serde_json::json!({}));
-    if !settings_json.get("downloads").is_some_and(|d| d.is_object()) {
+    if !settings_json
+        .get("downloads")
+        .is_some_and(|d| d.is_object())
+    {
         settings_json["downloads"] = serde_json::json!({});
     }
     settings_json["downloads"]["globalSpeedLimitBytesPerSecond"] = serde_json::json!(limit);
-    let _ = state.store.set_setting("app_settings", &settings_json.to_string());
+    let _ = state
+        .store
+        .set_setting("app_settings", &settings_json.to_string());
     state.ws_manager.bump_rev();
     Ok(())
 }

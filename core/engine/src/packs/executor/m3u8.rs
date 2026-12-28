@@ -132,19 +132,16 @@ impl PackExecutor {
                 let _ = tokio::fs::remove_dir_all(&temp_dir).await;
                 return Err(format!("M3U8 init segment returned HTTP {}", code));
             }
-            let init_bytes = match read_bytes_bounded(
-                init_resp,
-                MAX_INIT_SEGMENT_BYTES,
-                "M3U8 init segment",
-            )
-            .await
-            {
-                Ok(b) => b,
-                Err(e) => {
-                    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                    return Err(e);
-                }
-            };
+            let init_bytes =
+                match read_bytes_bounded(init_resp, MAX_INIT_SEGMENT_BYTES, "M3U8 init segment")
+                    .await
+                {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                        return Err(e);
+                    }
+                };
             let init_path = temp_dir.join("init.mp4");
             if let Err(e) = tokio::fs::write(&init_path, init_bytes).await {
                 let _ = tokio::fs::remove_dir_all(&temp_dir).await;
@@ -184,30 +181,28 @@ impl PackExecutor {
                                 return Err("Download cancelled by user".to_string());
                             }
                             validate_nested_http_url(&task.url, &seg.url)?;
-                            let req = apply_task_headers_for_url(client.get(&seg.url), &task, &seg.url);
+                            let req =
+                                apply_task_headers_for_url(client.get(&seg.url), &task, &seg.url);
 
                             match req.send().await {
-                                Ok(resp) if resp.status().is_success() => {
-                                    match read_bytes_bounded(
-                                        resp,
-                                        MAX_MEDIA_SEGMENT_BYTES,
-                                        "M3U8 media segment",
-                                    )
-                                    .await
-                                    {
-                                        Ok(b) => {
-                                            raw_bytes_opt = Some(b);
-                                            break;
-                                        }
-                                        Err(e) if e.contains("exceeded") => {
-                                            return Err(format!("Segment #{}: {}", i + 1, e));
-                                        }
-                                        Err(e) => {
-                                            last_err =
-                                                format!("Segment #{} read error: {}", i + 1, e);
-                                        }
+                                Ok(resp) if resp.status().is_success() => match read_bytes_bounded(
+                                    resp,
+                                    MAX_MEDIA_SEGMENT_BYTES,
+                                    "M3U8 media segment",
+                                )
+                                .await
+                                {
+                                    Ok(b) => {
+                                        raw_bytes_opt = Some(b);
+                                        break;
                                     }
-                                }
+                                    Err(e) if e.contains("exceeded") => {
+                                        return Err(format!("Segment #{}: {}", i + 1, e));
+                                    }
+                                    Err(e) => {
+                                        last_err = format!("Segment #{} read error: {}", i + 1, e);
+                                    }
+                                },
                                 Ok(resp) => {
                                     last_err = format!(
                                         "Segment #{} returned HTTP {}",
@@ -242,19 +237,16 @@ impl PackExecutor {
                             } else {
                                 validate_nested_http_url(&task.url, key_url)?;
                                 let safe_key_url = crate::observability::redact_secrets(key_url);
-                                let k_resp = apply_task_headers_for_url(
-                                    client.get(key_url),
-                                    &task,
-                                    key_url,
-                                )
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!(
-                                        "Failed to fetch HLS key from {}: {}",
-                                        safe_key_url, e
-                                    )
-                                })?;
+                                let k_resp =
+                                    apply_task_headers_for_url(client.get(key_url), &task, key_url)
+                                        .send()
+                                        .await
+                                        .map_err(|e| {
+                                            format!(
+                                                "Failed to fetch HLS key from {}: {}",
+                                                safe_key_url, e
+                                            )
+                                        })?;
                                 if !k_resp.status().is_success() {
                                     return Err(format!(
                                         "HLS key {} returned HTTP {}",
@@ -285,7 +277,9 @@ impl PackExecutor {
                             let iv = seg.iv.unwrap_or_else(|| {
                                 crate::packs::remux::sequence_to_iv(seg.sequence_number)
                             });
-                            crate::packs::remux::decrypt_aes128_segment(&raw_bytes, &key_bytes, &iv)?
+                            crate::packs::remux::decrypt_aes128_segment(
+                                &raw_bytes, &key_bytes, &iv,
+                            )?
                         } else {
                             raw_bytes.to_vec()
                         };
@@ -415,5 +409,4 @@ impl PackExecutor {
         let _ = crate::security::apply_mark_of_the_web(&out, Some(&task.url));
         Ok(out)
     }
-
 }

@@ -363,7 +363,6 @@ impl WorkScheduler {
 
         worker
     }
-
 }
 
 mod lifecycle;

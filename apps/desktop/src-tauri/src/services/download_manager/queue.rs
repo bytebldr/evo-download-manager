@@ -1,9 +1,9 @@
+use super::{config, execute_download_internal, queued_selected_files_map, telemetry};
+use crate::state::{ActiveTaskHandle, AppState};
+use edm_ipc::DownloadState;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use edm_ipc::DownloadState;
-use crate::state::{ActiveTaskHandle, AppState};
-use super::{config, execute_download_internal, queued_selected_files_map, telemetry};
 
 pub fn try_start_next_queued(state: &AppState) {
     let settings_val = config::load_app_settings(state);
@@ -124,4 +124,3 @@ pub fn try_start_next_queued(state: &AppState) {
         });
     }
 }
-

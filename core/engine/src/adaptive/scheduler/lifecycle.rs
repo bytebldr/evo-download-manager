@@ -6,8 +6,8 @@ use tracing::info;
 
 use super::super::pipeline_writer::PipelinedWriterTx;
 use super::super::types::{WorkerStatus, WorkerTelemetry};
-use super::super::worker::AdaptiveWorkerEvent;
 use super::super::worker::AdaptiveWorker;
+use super::super::worker::AdaptiveWorkerEvent;
 use super::{WorkScheduler, WorkerRuntime};
 use crate::limiter::TokenBucketLimiter;
 
@@ -380,5 +380,4 @@ impl WorkScheduler {
 
         before.saturating_sub(self.workers.len())
     }
-
 }

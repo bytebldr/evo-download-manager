@@ -11,13 +11,8 @@ use uuid::Uuid;
 
 use super::client_registry::ClientRegistry;
 use super::host_gate::HostRegistry;
-use super::types::{
-    AdaptiveConfig, AdaptiveTelemetry,
-    TransportProtocol,
-};
-use super::worker::{
-    origin_key, protocol_from_version,
-};
+use super::types::{AdaptiveConfig, AdaptiveTelemetry, TransportProtocol};
+use super::worker::{origin_key, protocol_from_version};
 use crate::limiter::TokenBucketLimiter;
 
 pub type TelemetryCallback = Arc<dyn Fn(AdaptiveTelemetry) + Send + Sync>;
@@ -300,8 +295,8 @@ impl AdaptiveEngine {
             // Allow subdomain <-> apex CDN hops while blocking unrelated domains under multi-part TLDs (e.g. *.co.uk).
             const MULTIPART_SUFFIXES: &[&str] = &[
                 "co.uk", "org.uk", "gov.uk", "ac.uk", "net.uk", "com.au", "net.au", "org.au",
-                "co.jp", "ne.jp", "or.jp", "co.nz", "co.za", "co.in", "net.in", "org.in",
-                "com.br", "com.cn", "co.kr", "com.mx", "com.sg", "com.hk", "com.tw", "co.id",
+                "co.jp", "ne.jp", "or.jp", "co.nz", "co.za", "co.in", "net.in", "org.in", "com.br",
+                "com.cn", "co.kr", "com.mx", "com.sg", "com.hk", "com.tw", "co.id",
             ];
             let registrable = |host: &str| -> Option<String> {
                 let parts: Vec<&str> = host.split('.').collect();
@@ -404,7 +399,6 @@ impl AdaptiveEngine {
             detected_proto,
         ))
     }
-
 }
 
 mod download;

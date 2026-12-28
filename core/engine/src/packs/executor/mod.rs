@@ -3,9 +3,7 @@
 
 use super::bittorrent::BitTorrentPack;
 use super::ed2k::Ed2kPack;
-use crate::adaptive::{
-    AdaptiveDownloadTask, AdaptiveEngine, TelemetryCallback,
-};
+use crate::adaptive::{AdaptiveDownloadTask, AdaptiveEngine, TelemetryCallback};
 use reqwest::Client;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,7 +27,10 @@ pub(crate) fn validate_nested_http_url(base_url: &str, target_url: &str) -> Resu
     let target = url::Url::parse(target_url)
         .map_err(|e| format!("Invalid nested URL '{}': {}", safe_target, e))?;
     if target.scheme() != "http" && target.scheme() != "https" {
-        return Err(format!("Blocked non-HTTP nested URL scheme '{}'", target.scheme()));
+        return Err(format!(
+            "Blocked non-HTTP nested URL scheme '{}'",
+            target.scheme()
+        ));
     }
     if let Ok(base) = url::Url::parse(base_url) {
         crate::security::validate_redirect_target(&base, &target, false)?;

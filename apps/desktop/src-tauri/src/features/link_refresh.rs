@@ -158,8 +158,8 @@ pub async fn validate_and_refresh_link(
                 use futures_util::StreamExt;
                 let mut new_bytes = Vec::with_capacity(overlap_size as usize);
                 while let Some(chunk_res) = stream.next().await {
-                    let chunk = chunk_res
-                        .map_err(|e| format!("Failed to read overlap bytes: {}", e))?;
+                    let chunk =
+                        chunk_res.map_err(|e| format!("Failed to read overlap bytes: {}", e))?;
                     if new_bytes.len().saturating_add(chunk.len()) as u64 > overlap_size {
                         return Err("Overlap verification response exceeded expected size".into());
                     }

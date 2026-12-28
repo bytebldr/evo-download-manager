@@ -235,8 +235,7 @@ impl Probe {
             let same_origin = match (url::Url::parse(url), url::Url::parse(&final_url)) {
                 (Ok(a), Ok(b)) => {
                     a.scheme().eq_ignore_ascii_case(b.scheme())
-                        && a.host_str()
-                            .map(|h| h.to_ascii_lowercase())
+                        && a.host_str().map(|h| h.to_ascii_lowercase())
                             == b.host_str().map(|h| h.to_ascii_lowercase())
                         && a.port_or_known_default() == b.port_or_known_default()
                 }

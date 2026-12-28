@@ -357,7 +357,9 @@ pub fn is_private_or_loopback_host(host: &str) -> bool {
 
 /// Resolves a hostname and rejects any private, loopback, link-local, or CGNAT address.
 /// Blocks DNS records that point to internal hosts (literal check alone cannot catch these).
-pub async fn validate_resolved_host_not_private(url: &url::Url) -> Result<Vec<std::net::SocketAddr>, String> {
+pub async fn validate_resolved_host_not_private(
+    url: &url::Url,
+) -> Result<Vec<std::net::SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "URL is missing host".to_string())?;
@@ -370,14 +372,18 @@ pub async fn validate_resolved_host_not_private(url: &url::Url) -> Result<Vec<st
         .map_err(|e| format!("DNS resolution failed for '{}': {}", host, e))?
         .collect();
     if addrs.is_empty() {
-        return Err(format!("DNS resolution returned no addresses for '{}'", host));
+        return Err(format!(
+            "DNS resolution returned no addresses for '{}'",
+            host
+        ));
     }
     for addr in &addrs {
         let ip_str = addr.ip().to_string();
         if is_private_or_loopback_host(&ip_str) {
             return Err(format!(
                 "Blocked SSRF: '{}' resolved to private/loopback address {}",
-                host, addr.ip()
+                host,
+                addr.ip()
             ));
         }
     }
@@ -398,9 +404,8 @@ impl reqwest::dns::Resolve for SafeDnsResolver {
             if !allow_loopback && is_private_or_loopback_host(&host) {
                 return Err(format!("Blocked private/loopback host '{}'", host).into());
             }
-            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .collect();
+            let addrs: Vec<std::net::SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
             if addrs.is_empty() {
                 return Err(format!("DNS resolution returned no addresses for '{}'", host).into());
             }

@@ -187,7 +187,10 @@ fn main() {
         .and_then(|v| {
             v.get("downloads")
                 .and_then(|d| d.get("globalSpeedLimitBytesPerSecond"))
-                .or_else(|| v.get("network").and_then(|n| n.get("globalSpeedLimitBytesPerSecond")))
+                .or_else(|| {
+                    v.get("network")
+                        .and_then(|n| n.get("globalSpeedLimitBytesPerSecond"))
+                })
                 .and_then(|n| n.as_u64())
         })
         .unwrap_or(0);
@@ -974,7 +977,6 @@ fn main() {
             }
         });
 }
-
 
 #[cfg(test)]
 mod tests;

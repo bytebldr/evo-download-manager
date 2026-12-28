@@ -109,6 +109,8 @@ mod tests {
 
         assert!(is_allowed_http_origin(FORWARD_ORIGIN));
         assert!(!is_allowed_http_origin("https://evil.example.com"));
-        assert!(!is_allowed_http_origin("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        assert!(!is_allowed_http_origin(
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
     }
 }

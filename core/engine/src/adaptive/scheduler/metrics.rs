@@ -6,8 +6,8 @@ use tokio::sync::mpsc;
 
 use super::super::pipeline_writer::PipelinedWriterTx;
 use super::super::types::{WorkerStatus, WorkerTelemetry};
-use super::super::worker::AdaptiveWorkerEvent;
 use super::super::worker::AdaptiveWorker;
+use super::super::worker::AdaptiveWorkerEvent;
 use super::{SnapshotState, WorkScheduler};
 use crate::limiter::TokenBucketLimiter;
 
@@ -413,5 +413,3 @@ impl WorkScheduler {
         }
     }
 }
-
-

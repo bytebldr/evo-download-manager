@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 
-pub(super) fn join_writer_thread(handle: std::thread::JoinHandle<io::Result<()>>) -> io::Result<()> {
+pub(super) fn join_writer_thread(
+    handle: std::thread::JoinHandle<io::Result<()>>,
+) -> io::Result<()> {
     match handle.join() {
         Ok(res) => res,
         Err(panic_payload) => {
@@ -412,4 +414,3 @@ fn write_all_at_offset(file: &File, offset: u64, data: &[u8]) -> io::Result<()> 
         f.write_all(data)
     }
 }
-

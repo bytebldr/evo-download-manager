@@ -221,4 +221,3 @@ fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {
     }
     None
 }
-

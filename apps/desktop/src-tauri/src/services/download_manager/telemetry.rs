@@ -170,8 +170,7 @@ pub(super) fn build_telemetry_callback(
         let prev_bytes = last_db_bytes.load(Ordering::Relaxed);
         let should_update_db = {
             let mut inst = crate::lock_unpoisoned(&last_db_time);
-            if inst.elapsed() >= Duration::from_millis(1500)
-                && telem.downloaded_bytes != prev_bytes
+            if inst.elapsed() >= Duration::from_millis(1500) && telem.downloaded_bytes != prev_bytes
             {
                 *inst = Instant::now();
                 true
@@ -411,7 +410,10 @@ pub(super) async fn handle_download_completion(
             .await;
     }
 
-    if matches!(final_state, DownloadState::Completed | DownloadState::Failed) {
+    if matches!(
+        final_state,
+        DownloadState::Completed | DownloadState::Failed
+    ) {
         if let Ok(Some(raw_cfg)) = store.get_setting("edm_automation_config") {
             if let Ok(cfg) =
                 serde_json::from_str::<edm_core::automation::webhooks::AutomationConfig>(&raw_cfg)

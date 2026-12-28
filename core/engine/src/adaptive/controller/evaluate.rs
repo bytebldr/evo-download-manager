@@ -4,8 +4,8 @@ use super::super::types::{
     AccelerationMode, AccelerationProfile, AdaptiveDecision, BottleneckClass, ControllerPhase,
 };
 use super::{
-    cut_rate_limit, smooth_step_down, AdaptiveController, ControllerSample,
-    RTT_BUFFERBLOAT_FLOOR, RTT_BUFFERBLOAT_MULTIPLIER, TRANSIENT_ERROR_THRESHOLD,
+    cut_rate_limit, smooth_step_down, AdaptiveController, ControllerSample, RTT_BUFFERBLOAT_FLOOR,
+    RTT_BUFFERBLOAT_MULTIPLIER, TRANSIENT_ERROR_THRESHOLD,
 };
 
 impl AdaptiveController {
@@ -522,7 +522,11 @@ impl AdaptiveController {
                         self.last_adjustment = now;
                         let reason = format!(
                             "{} {} -> {} ({:.2} Mbps >= {:.2} Mbps)",
-                            if step > 1 { "Slow-start ramp" } else { "Linear ramp" },
+                            if step > 1 {
+                                "Slow-start ramp"
+                            } else {
+                                "Linear ramp"
+                            },
                             n,
                             to,
                             ewma_bps / 1_000_000.0,
@@ -854,5 +858,3 @@ impl AdaptiveController {
         }
     }
 }
-
-

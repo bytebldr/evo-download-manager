@@ -267,4 +267,3 @@ pub fn collect_diagnostics(_ext_id: Option<String>) -> DiagnosticsReport {
         connected_extension_id: None,
     }
 }
-

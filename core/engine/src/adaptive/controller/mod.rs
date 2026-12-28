@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use tracing::debug;
 
 use super::types::{
-    AccelerationMode, AccelerationProfile, AdaptiveConfig, BottleneckClass,
-    ControllerPhase, TransportProtocol,
+    AccelerationMode, AccelerationProfile, AdaptiveConfig, BottleneckClass, ControllerPhase,
+    TransportProtocol,
 };
 
 pub const CONNECTION_STEPS: &[u32] = &[1, 4, 8, 12, 16, 24, 32, 48, 64];
@@ -500,7 +500,6 @@ impl AdaptiveController {
             .fold(0.0_f64, f64::max)
             .max(ewma_bps);
     }
-
 }
 
 mod evaluate;

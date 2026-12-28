@@ -11,9 +11,9 @@ mod helpers;
 mod io;
 mod run;
 
+pub(crate) use helpers::{epoch_ms_now, normalize_etag, origin_key, protocol_from_version};
 pub use helpers::{parse_content_range, parse_retry_after};
 pub use run::WorkerLimits;
-pub(crate) use helpers::{epoch_ms_now, normalize_etag, origin_key, protocol_from_version};
 
 pub(super) const WRITE_STAGING_THRESHOLD: usize = 256 * 1024; // 256 KiB coalescing buffer
 pub(super) const MAX_STAGING_AGE: Duration = Duration::from_millis(150);
@@ -71,7 +71,6 @@ pub enum AdaptiveWorkerEvent {
         reason: String,
     },
 }
-
 
 pub(super) enum FlushOutcome {
     Continue,
@@ -275,7 +274,6 @@ impl AdaptiveWorker {
         let last = self.last_activity_ms.load(Ordering::Relaxed);
         now.saturating_sub(last) > (timeout_secs * 1000)
     }
-
 }
 
 #[cfg(test)]

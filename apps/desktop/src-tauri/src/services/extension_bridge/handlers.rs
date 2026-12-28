@@ -1,4 +1,6 @@
-use super::{build_extension_settings_reply, emit_prompt_add_download_async, should_ask_before_download};
+use super::{
+    build_extension_settings_reply, emit_prompt_add_download_async, should_ask_before_download,
+};
 use edm_ipc::{AppReply, DownloadOverview, DownloadState, ExtensionMessage, PROTOCOL_VERSION};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -132,10 +134,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 };
 
                 if matches_filter {
-                    let (completed_at, snap) = meta_map
-                        .get(&r.id)
-                        .cloned()
-                        .unwrap_or((None, None));
+                    let (completed_at, snap) = meta_map.get(&r.id).cloned().unwrap_or((None, None));
                     overviews.push(DownloadOverview {
                         id: r.id,
                         url: r.url,
@@ -408,11 +407,10 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                     r.user_agent,
                 ) {
                     Ok((_, true)) => {
-                        let _ = state.store.update_download_state(
-                            id,
-                            DownloadState::Downloading,
-                            None,
-                        );
+                        let _ =
+                            state
+                                .store
+                                .update_download_state(id, DownloadState::Downloading, None);
                     }
                     Ok((_, false)) => {}
                     Err(e) => {
@@ -477,4 +475,3 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         },
     }
 }
-
