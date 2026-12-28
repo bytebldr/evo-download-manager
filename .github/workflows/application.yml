@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           cargo test -p edm-core --lib
-          cargo test -p edm-core --test adaptive_http_integration --test chaos_integration --test reliability_phase2
+          cargo test -p edm-core --test adaptive_http_integration --test chaos_integration --test reliability_phase2 --test v014_32parallel_chaos --test pack_fault_matrix --test perf_and_fault_matrix --test security_ssrf_pinning --test video_integrity_diagnostic
           cargo test -p edm-store -p edm-ipc -p edm-nmh -p edm-cli -p edm-desktop-app
 
   release:

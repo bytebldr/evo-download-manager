@@ -52,19 +52,14 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-fn deterministic_byte(idx: u64, seed: u64) -> u8 {
-    ((idx.wrapping_mul(1337).wrapping_add(seed)) % 256) as u8
-}
-
 fn expected_sha256_hex(len: u64, seed: u64) -> String {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut off = 0u64;
     while off < len {
         let take = ((len - off) as usize).min(buf.len());
-        let base = (off ^ seed) as u8;
         for (i, b) in buf[..take].iter_mut().enumerate() {
-            *b = base.wrapping_add((i & 0xff) as u8);
+            *b = (off.wrapping_add(i as u64) ^ seed) as u8;
         }
         hasher.update(&buf[..take]);
         off += take as u64;
@@ -168,11 +163,10 @@ async fn handle_throttled_file(
         let step = 64 * 1024u64;
         let next_end = (pos + step - 1).min(end);
         let len = (next_end - pos + 1) as usize;
-        // Fast deterministic fill so debug-build CPU doesn't bottleneck 32-stream network throttle
+        // Range-invariant deterministic fill so arbitrary Range splits match repr-digest
         let mut buf = vec![0u8; len];
-        let base = (pos ^ seed) as u8;
         for (i, b) in buf.iter_mut().enumerate() {
-            *b = base.wrapping_add((i & 0xff) as u8);
+            *b = (pos.wrapping_add(i as u64) ^ seed) as u8;
         }
         if per_conn_bps > 0 && len > 1 {
             let delay_ms = (len as u64 * 1000) / per_conn_bps.max(1);

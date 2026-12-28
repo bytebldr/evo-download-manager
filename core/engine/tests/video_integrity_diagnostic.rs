@@ -23,7 +23,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-pub const TEST_FILE_SIZE: u64 = 64 * 1024 * 1024; // 64 MiB
+pub const DEFAULT_FILE_SIZE: u64 = 16 * 1024 * 1024; // 16 MiB default (override via EDM_DIAG_FILE_MB)
 pub const SEED: u64 = 0x9E3779B97F4A7C15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,8 +176,9 @@ async fn handle_file(State(state): State<MockServerState>, headers_in: HeaderMap
                 .into_response()
         }
         ServerBehavior::ThrottleSomeWorkers => {
-            // (e) Throttles some connections hard so work stealing triggers
-            let is_throttled = req_idx == 0 || start < 4 * 1024 * 1024;
+            // (e) Throttles first half so asymmetric work stealing triggers at any file size
+            let throttle_cutoff = total_len / 2;
+            let is_throttled = req_idx == 0 || start < throttle_cutoff;
             if is_throttled {
                 let chunk_size = 64 * 1024;
                 let chunks: Vec<Bytes> = slice_data
@@ -251,6 +252,7 @@ pub async fn run_diagnostic_matrix_test(
     golden_path: &Path,
     file_bytes: Arc<Vec<u8>>,
 ) -> VerificationReport {
+    let file_size = file_bytes.len() as u64;
     let (addr, server_handle) = spawn_diagnostic_server(file_bytes.clone(), behavior).await;
     let url = format!("http://{}/file.mp4", addr);
 
@@ -258,11 +260,12 @@ pub async fn run_diagnostic_matrix_test(
     let store = Store::open_in_memory().unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
+    let min_chunk_size = (file_size / 32).max(256 * 1024);
     let config = AdaptiveConfig {
         initial_connections: connections,
         min_connections: 1,
         max_connections: connections,
-        min_chunk_size: 1024 * 1024, // 1 MiB
+        min_chunk_size,
         sample_interval: Duration::from_millis(50),
         cooldown_duration: Duration::from_millis(100),
         stall_timeout: Duration::from_secs(3),
@@ -299,12 +302,12 @@ pub async fn run_diagnostic_matrix_test(
             return VerificationReport {
                 file_a_path: golden_path.to_string_lossy().to_string(),
                 file_b_path: String::new(),
-                file_a_size: TEST_FILE_SIZE,
+                file_a_size: file_size,
                 file_b_size: 0,
                 file_a_sha256: "GOLDEN".to_string(),
                 file_b_sha256: format!("ERROR: {}", e),
                 is_identical: false,
-                total_diff_bytes: TEST_FILE_SIZE,
+                total_diff_bytes: file_size,
                 total_diff_ranges: 1,
                 diff_ranges: vec![],
             };
@@ -320,11 +323,22 @@ pub async fn run_diagnostic_matrix_test(
 
 #[tokio::test]
 async fn test_phase1_diagnostic_matrix() {
+    let file_size = std::env::var("EDM_DIAG_FILE_MB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&mb| mb >= 1)
+        .map(|mb| mb * 1024 * 1024)
+        .unwrap_or(DEFAULT_FILE_SIZE);
     let golden_dir = TempDir::new().unwrap();
-    let golden_path = golden_dir.path().join("golden_64mb.mp4");
+    let golden_path = golden_dir
+        .path()
+        .join(format!("golden_{}mb.mp4", file_size / (1024 * 1024)));
 
-    println!("Generating 64 MiB ground-truth deterministic buffer...");
-    let file_bytes = Arc::new(generate_deterministic_buffer(TEST_FILE_SIZE, SEED));
+    println!(
+        "Generating {} MiB ground-truth deterministic buffer...",
+        file_size / (1024 * 1024)
+    );
+    let file_bytes = Arc::new(generate_deterministic_buffer(file_size, SEED));
     {
         let mut f = File::create(&golden_path).unwrap();
         f.write_all(&file_bytes).unwrap();
