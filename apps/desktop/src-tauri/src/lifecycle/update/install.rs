@@ -207,7 +207,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
         use std::os::windows::ffi::OsStrExt;
 
         #[repr(C)]
-        struct GUID {
+        struct Guid {
             data1: u32,
             data2: u16,
             data3: u16,
@@ -219,7 +219,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
             cb_struct: u32,
             pcwsz_file_path: *const u16,
             h_file: *mut std::ffi::c_void,
-            pg_known_subject: *mut GUID,
+            pg_known_subject: *mut Guid,
         }
 
         #[repr(C)]
@@ -243,7 +243,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
         extern "system" {
             fn WinVerifyTrust(
                 hwnd: *mut std::ffi::c_void,
-                pgActionID: *mut GUID,
+                pgActionID: *mut Guid,
                 pWVTData: *mut WINTRUST_DATA,
             ) -> i32;
         }
@@ -261,7 +261,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
             .chain(std::iter::once(0))
             .collect();
 
-        let mut action_guid = GUID {
+        let mut action_guid = Guid {
             data1: 0x00AAC56B,
             data2: 0xCD44,
             data3: 0x11d0,

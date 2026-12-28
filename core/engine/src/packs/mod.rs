@@ -94,7 +94,7 @@ pub fn route_by_capability(
                 }
             }
         };
-        if score > 0 && best.map_or(true, |(b_score, _)| score > b_score) {
+        if score > 0 && best.is_none_or(|(b_score, _)| score > b_score) {
             best = Some((score, cap.pack_id));
         }
     }
@@ -330,7 +330,7 @@ impl FeaturePackManager {
         if clean_path.ends_with(".torrent")
             || std::path::Path::new(trimmed)
                 .extension()
-                .map_or(false, |e| e.eq_ignore_ascii_case("torrent"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("torrent"))
         {
             let suggested = trimmed
                 .split('/')

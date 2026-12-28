@@ -28,12 +28,12 @@ pub fn open_store() -> Result<Store, String> {
 
 fn lock_store<'a>(
     store: &'a Arc<Mutex<Store>>,
-) -> Result<std::sync::MutexGuard<'a, Store>, AppReply> {
+) -> Result<std::sync::MutexGuard<'a, Store>, Box<AppReply>> {
     store.lock().map_err(|e| {
         tracing::error!("Store mutex poisoned: {}", e);
-        AppReply::Error {
+        Box::new(AppReply::Error {
             message: "Internal state lock error".into(),
-        }
+        })
     })
 }
 
@@ -268,7 +268,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::GetStatus => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let downloads = s.list_all_downloads().unwrap_or_default();
             let active = downloads
@@ -313,7 +313,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::ListDownloads { filter } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let records = s.list_all_downloads().unwrap_or_default();
             let meta_map = s.list_all_downloads_meta().unwrap_or_default();
@@ -402,7 +402,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::GetDownload { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let records = s.list_all_downloads().unwrap_or_default();
             if let Some(r) = records.into_iter().find(|d| d.id == id) {
@@ -650,7 +650,7 @@ pub async fn handle_message_with_options(
 
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let _ = s.insert_download(&record);
 
@@ -660,7 +660,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::PauseDownload { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let _ = s.update_download_state(id, DownloadState::Paused, None);
             AppReply::Success {
@@ -672,7 +672,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::ResumeDownload { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let _ = s.update_download_state(id, DownloadState::Downloading, None);
             AppReply::Success {
@@ -684,7 +684,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::CancelDownload { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let _ =
                 s.update_download_state(id, DownloadState::Cancelled, Some("Cancelled by user"));
@@ -697,7 +697,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::RetryDownload { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             let _ = s.update_download_state(id, DownloadState::Downloading, None);
             AppReply::Success {
@@ -709,7 +709,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::OpenDownloadedFile { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             if let Ok(records) = s.list_all_downloads() {
                 if let Some(r) = records.into_iter().find(|d| d.id == id) {
@@ -731,7 +731,7 @@ pub async fn handle_message_with_options(
         ExtensionMessage::OpenDownloadFolder { id } => {
             let s = match lock_store(store) {
                 Ok(guard) => guard,
-                Err(reply) => return reply,
+                Err(reply) => return *reply,
             };
             if let Ok(records) = s.list_all_downloads() {
                 if let Some(r) = records.into_iter().find(|d| d.id == id) {
@@ -782,7 +782,7 @@ pub async fn handle_message_with_options(
             let maybe_record = {
                 let s = match lock_store(store) {
                     Ok(guard) => guard,
-                    Err(reply) => return reply,
+                    Err(reply) => return *reply,
                 };
                 s.list_all_downloads()
                     .ok()
@@ -791,7 +791,7 @@ pub async fn handle_message_with_options(
             {
                 let s = match lock_store(store) {
                     Ok(guard) => guard,
-                    Err(reply) => return reply,
+                    Err(reply) => return *reply,
                 };
                 let _ = s.delete_download(id);
             }

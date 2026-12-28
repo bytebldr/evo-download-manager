@@ -185,9 +185,7 @@ pub(super) fn execute_download_internal(
         filename.as_deref(),
         pack_target.suggested_filename.as_deref(),
         save_dir.as_ref(),
-        pack_target.is_p2p,
-        pack_target.is_stream,
-        is_resuming,
+        (pack_target.is_p2p, pack_target.is_stream, is_resuming),
     )?;
 
     let ext = final_clean_name
@@ -249,7 +247,8 @@ pub(super) fn execute_download_internal(
 
     // Atomically check active slot cap and reserve handle under a single mutex lock
     // so concurrent starts cannot exceed max_active_downloads.
-    let reserved_slot: Option<(Arc<AtomicBool>, Arc<Mutex<Option<edm_core::AdaptiveTelemetry>>>)> = {
+    type ReservedSlot = (Arc<AtomicBool>, Arc<Mutex<Option<edm_core::AdaptiveTelemetry>>>);
+    let reserved_slot: Option<ReservedSlot> = {
         let mut tasks = crate::lock_unpoisoned(&state.tasks);
         let active_count = tasks
             .values()
@@ -327,12 +326,14 @@ pub(super) fn execute_download_internal(
         telemetry::spawn_ws_register(
             &state.rt_handle,
             state.ws_manager.clone(),
-            id_str.clone(),
-            final_clean_name,
-            save_path,
-            effective_size,
-            "queued",
-            true,
+            telemetry::WsRegisterArgs {
+                id: id_str.clone(),
+                filename: final_clean_name,
+                save_dir: save_path,
+                size_total: effective_size,
+                status: "queued",
+                broadcast_snapshot: true,
+            },
         );
         telemetry::emit_downloads_changed(&state.app_handle, &id_str, "queued");
         return Ok((id, false));
@@ -403,12 +404,14 @@ pub(super) fn execute_download_internal(
     telemetry::spawn_ws_register(
         &state.rt_handle,
         state.ws_manager.clone(),
-        id_str.clone(),
-        final_clean_name.clone(),
-        save_path.clone(),
-        effective_size,
-        "downloading",
-        false,
+        telemetry::WsRegisterArgs {
+            id: id_str.clone(),
+            filename: final_clean_name.clone(),
+            save_dir: save_path.clone(),
+            size_total: effective_size,
+            status: "downloading",
+            broadcast_snapshot: false,
+        },
     );
 
     let client = match exec_cfg.build_http_client() {

@@ -172,7 +172,7 @@ impl DashLiveRecorder {
         // If master playlist, select highest-bandwidth variant
         if current_body.contains("#EXT-X-STREAM-INF:") {
             let mut variants = M3u8Pack::parse_master_playlist(&current_body, &playlist_url)?;
-            variants.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+            variants.sort_by_key(|v| std::cmp::Reverse(v.bandwidth));
             let best = variants
                 .into_iter()
                 .next()
@@ -390,7 +390,7 @@ impl DashLiveRecorder {
             return Err(format!("HTTP {} fetching {}", resp.status(), safe_url));
         }
         if let Ok(base) = url::Url::parse(url) {
-            let _ = crate::security::validate_redirect_target(&base, resp.url(), false)?;
+            crate::security::validate_redirect_target(&base, resp.url(), false)?;
         }
         crate::packs::executor::read_text_bounded(resp, MAX_MANIFEST_BYTES).await
     }
@@ -412,7 +412,7 @@ impl DashLiveRecorder {
             ));
         }
         if let Ok(base) = url::Url::parse(url) {
-            let _ = crate::security::validate_redirect_target(&base, resp.url(), false)?;
+            crate::security::validate_redirect_target(&base, resp.url(), false)?;
         }
         crate::packs::executor::read_bytes_bounded(resp, MAX_SEGMENT_BYTES, "DASH/HLS segment")
             .await

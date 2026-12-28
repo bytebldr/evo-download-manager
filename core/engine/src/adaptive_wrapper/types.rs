@@ -36,7 +36,7 @@ pub struct DualStreamBundle {
 #[derive(Clone)]
 pub enum PreFlightExecution {
     SingleStream(AdaptiveDownloadTask),
-    DualParallelStream(DualStreamBundle),
+    DualParallelStream(Box<DualStreamBundle>),
     DirectProtocol {
         task: AdaptiveDownloadTask,
         custom_metadata: HashMap<String, String>,

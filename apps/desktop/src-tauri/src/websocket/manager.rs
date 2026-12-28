@@ -109,7 +109,7 @@ impl WsManager {
             let map = self.tasks.read().await;
             map.values().cloned().collect()
         };
-        tasks.sort_by(|a, b| b.created_at.unwrap_or(0).cmp(&a.created_at.unwrap_or(0)));
+        tasks.sort_by_key(|t| std::cmp::Reverse(t.created_at.unwrap_or(0)));
         let theme = self.theme.read().await.clone();
         let palette = self.palette.read().await.clone();
         let font_family = self.font_family.read().await.clone();

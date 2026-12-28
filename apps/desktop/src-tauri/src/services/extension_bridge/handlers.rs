@@ -357,7 +357,7 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
 
         ExtensionMessage::ResumeDownload { id } => {
             let records = state.store.list_all_downloads().unwrap_or_default();
-            if let Some(_) = records.into_iter().find(|d| d.id == id) {
+            if records.into_iter().find(|d| d.id == id).is_some() {
                 let _ = state
                     .store
                     .update_download_state(id, DownloadState::Queued, None);

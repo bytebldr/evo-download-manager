@@ -226,7 +226,9 @@ impl Default for AdaptiveConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum WorkerStatus {
+    #[default]
     Connecting,
     Downloading,
     Stalled,
@@ -262,11 +264,6 @@ pub struct WorkerTelemetry {
     pub bytes_last_250ms: u64,
 }
 
-impl Default for WorkerStatus {
-    fn default() -> Self {
-        Self::Connecting
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdaptiveTelemetry {

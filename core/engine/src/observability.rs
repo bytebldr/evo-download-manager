@@ -109,7 +109,7 @@ fn redact_token_prefix(input: &str, prefix: &str) -> String {
         let val_slice = &input[val_start..];
         let val_end = if prefix.ends_with(':') || prefix.ends_with(' ') {
             val_slice
-                .find(|c: char| c == '\n' || c == '\r' || c == '"' || c == '\'')
+                .find(['\n', '\r', '"', '\''])
                 .unwrap_or(val_slice.len())
         } else {
             val_slice

@@ -39,8 +39,7 @@ async fn main() -> io::Result<()> {
             let stdout = io::stdout();
             let mut writer = stdout.lock();
             let _ = nmh::write_reply(&mut writer, &reply);
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
+            return Err(io::Error::other(
                 "Database initialization failed",
             ));
         }

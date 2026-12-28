@@ -179,8 +179,8 @@ pub fn parse_mpd(xml: &str, manifest_url: &str) -> Result<DashManifest, String> 
         }
     }
 
-    video_tracks.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
-    audio_tracks.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+    video_tracks.sort_by_key(|t| std::cmp::Reverse(t.bandwidth));
+    audio_tracks.sort_by_key(|t| std::cmp::Reverse(t.bandwidth));
 
     Ok(DashManifest {
         is_live,

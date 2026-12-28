@@ -79,7 +79,7 @@ fn current_process_rss_mb() -> f64 {
 
 async fn bench_standard(url: &str, n: u32, size: u64) -> (u128, f64) {
     let tmp = TempDir::new().unwrap();
-    let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
+    let store = Store::open(tmp.path().join("db.sqlite")).unwrap();
     let engine = Engine::new(store);
     let task = DownloadTask {
         id: Uuid::new_v4(),
@@ -141,7 +141,7 @@ async fn test_ci_performance_regression_guard() {
     let (addr_cap, srv_cap) = start_test_server(cfg_cap10.clone()).await;
     let url_cap = format!("http://{}/file.bin", addr_cap);
     let tmp = TempDir::new().unwrap();
-    let store = Store::open(&tmp.path().join("db.sqlite")).unwrap();
+    let store = Store::open(tmp.path().join("db.sqlite")).unwrap();
     let adp = AdaptiveEngine::new(store).with_allow_loopback(true);
     let samples: Arc<Mutex<Vec<AdaptiveTelemetry>>> = Arc::new(Mutex::new(Vec::new()));
     let scb = samples.clone();

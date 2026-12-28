@@ -50,7 +50,7 @@ pub fn parse_metalink(xml: &str) -> Result<Vec<MetalinkFile>, String> {
 
         let hashes = parse_hashes(&inner);
         let mut urls = parse_urls(&inner);
-        urls.sort_by(|a, b| b.priority.cmp(&a.priority));
+        urls.sort_by_key(|u| std::cmp::Reverse(u.priority));
 
         files.push(MetalinkFile {
             filename,

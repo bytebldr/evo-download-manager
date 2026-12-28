@@ -190,7 +190,7 @@ impl FileWriter {
                 .filter(|c| *c != '\r' && *c != '\n')
                 .collect();
             let zone_stream_path = format!("{}:Zone.Identifier", self.final_path.to_string_lossy());
-            if let Ok(mut zone_file) = File::create(&zone_path_str(&zone_stream_path)) {
+            if let Ok(mut zone_file) = File::create(zone_path_str(&zone_stream_path)) {
                 let _ = writeln!(
                     zone_file,
                     "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}",

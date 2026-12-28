@@ -245,7 +245,7 @@ async fn probe_with_ytdlp(url: &str) -> Result<MediaProbeInfo, String> {
             .cmp(&a.height.unwrap_or(0))
             .then_with(|| b.bandwidth.unwrap_or(0).cmp(&a.bandwidth.unwrap_or(0)))
     });
-    audio_formats.sort_by(|a, b| b.bandwidth.unwrap_or(0).cmp(&a.bandwidth.unwrap_or(0)));
+    audio_formats.sort_by_key(|a| std::cmp::Reverse(a.bandwidth.unwrap_or(0)));
 
     let mut subtitles = Vec::new();
     let mut seen_langs = HashSet::new();

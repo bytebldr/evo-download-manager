@@ -190,10 +190,9 @@ pub(crate) fn resolve_destination(
     filename: Option<&str>,
     suggested_filename: Option<&str>,
     save_dir: Option<&PathBuf>,
-    is_p2p: bool,
-    is_stream: bool,
-    is_resuming: bool,
+    flags: (bool, bool, bool),
 ) -> Result<(String, PathBuf, &'static str), String> {
+    let (is_p2p, is_stream, is_resuming) = flags;
     let raw_name = match filename {
         Some(f) if !f.trim().is_empty() && f != "download" && f != "download.bin" => f.to_string(),
         _ => {

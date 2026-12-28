@@ -392,7 +392,7 @@ fn main() {
                 "resume" => {
                     if let Ok(id_uuid) = Uuid::parse_str(&cmd.id) {
                         let records = action_state.store.list_all_downloads().unwrap_or_default();
-                        if let Some(_) = records.into_iter().find(|d| d.id == id_uuid) {
+                        if records.into_iter().find(|d| d.id == id_uuid).is_some() {
                             let _ = action_state.store.update_download_state(
                                 id_uuid,
                                 DownloadState::Queued,
@@ -558,7 +558,7 @@ fn main() {
             let is_torrent = lower.split('?').next().unwrap_or("").ends_with(".torrent")
                 || std::path::Path::new(trimmed)
                     .extension()
-                    .map_or(false, |e| e.eq_ignore_ascii_case("torrent"));
+                    .is_some_and(|e| e.eq_ignore_ascii_case("torrent"));
             let is_url = lower.starts_with("http://") || lower.starts_with("https://");
 
             if is_magnet || is_torrent || is_url {
@@ -652,7 +652,7 @@ fn main() {
                     let _ = window.set_resizable(false);
                     let _ = window.center();
                     let _ = window.show();
-                    let _ = window.eval(&format!("window.location.hash = '{}'", hash));
+                    let _ = window.eval(format!("window.location.hash = '{}'", hash));
                     tracing::info!("EDM launched in {:?} mode ({})", runtime_mode, hash);
                 } else if (is_autostart_boot || is_background_boot) && !show_window {
                     tracing::info!(

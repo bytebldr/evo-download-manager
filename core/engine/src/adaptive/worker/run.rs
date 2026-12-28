@@ -22,6 +22,12 @@ use crate::limiter::TokenBucketLimiter;
 use reqwest::Client;
 use tokio::sync::mpsc;
 
+pub struct WorkerLimits {
+    pub stall_timeout: Duration,
+    pub request_timeout: Duration,
+    pub max_retries: u32,
+}
+
 impl AdaptiveWorker {
     pub async fn run(
         &self,
@@ -29,21 +35,23 @@ impl AdaptiveWorker {
         writer: PipelinedWriterTx,
         limiter: Option<TokenBucketLimiter>,
         event_tx: mpsc::Sender<AdaptiveWorkerEvent>,
-        stall_timeout: Duration,
-        request_timeout: Duration,
-        max_retries: u32,
+        limits: WorkerLimits,
     ) {
+        let WorkerLimits {
+            stall_timeout,
+            request_timeout,
+            max_retries,
+        } = limits;
         let mut retries = 0u32;
         let mut expected_etag = self.etag.clone();
         let mut expected_last_modified = self.last_modified.clone();
         let mut reported_protocol = false;
         let mut received_200_full_stream = false;
 
-        if !self.spawn_delay.is_zero() {
-            if sleep_or_cancel(&self.cancelled, &self.cancel_notify, self.spawn_delay).await {
+        if !self.spawn_delay.is_zero()
+            && sleep_or_cancel(&self.cancelled, &self.cancel_notify, self.spawn_delay).await {
                 return;
             }
-        }
 
         while retries < max_retries && !self.cancelled.load(Ordering::Relaxed) {
             // Respect host-wide rate-limit pause window before acquiring semaphore or connecting

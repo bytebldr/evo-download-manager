@@ -1571,17 +1571,15 @@ impl AdaptiveEngine {
                                             event_tx.clone(),
                                         )
                                         .is_some()
-                                    {
-                                        refilled += 1;
-                                    } else if scheduler
-                                        .try_tail_snipe(
-                                            worker_client.clone(),
-                                            writer_tx.clone(),
-                                            task.limiter.clone(),
-                                            event_tx.clone(),
-                                            TAIL_THRESHOLD_BYTES,
-                                        )
-                                        .is_some()
+                                        || scheduler
+                                            .try_tail_snipe(
+                                                worker_client.clone(),
+                                                writer_tx.clone(),
+                                                task.limiter.clone(),
+                                                event_tx.clone(),
+                                                TAIL_THRESHOLD_BYTES,
+                                            )
+                                            .is_some()
                                     {
                                         refilled += 1;
                                     } else {

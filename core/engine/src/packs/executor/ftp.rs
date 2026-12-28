@@ -74,7 +74,7 @@ impl PackExecutor {
                     {
                         let code = [raw[0], raw[1], raw[2]];
                         if raw[3] == b' '
-                            && expected_code.map_or(true, |ec| ec == code)
+                            && expected_code.is_none_or(|ec| ec == code)
                         {
                             break;
                         } else if raw[3] == b'-' && expected_code.is_none() {
@@ -84,7 +84,7 @@ impl PackExecutor {
                         && raw[0].is_ascii_digit()
                         && raw[1].is_ascii_digit()
                         && raw[2].is_ascii_digit()
-                        && expected_code.map_or(true, |ec| ec == [raw[0], raw[1], raw[2]])
+                        && expected_code.is_none_or(|ec| ec == [raw[0], raw[1], raw[2]])
                     {
                         break;
                     }

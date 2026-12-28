@@ -84,9 +84,7 @@
             Some("pkg.7z"),
             None,
             None,
-            false,
-            false,
-            false,
+            (false, false, false),
         )
         .unwrap();
         assert_eq!(name_arch, "pkg.7z");
@@ -99,9 +97,7 @@
             Some("app.bin"),
             None,
             None,
-            false,
-            false,
-            false,
+            (false, false, false),
         )
         .unwrap();
         assert_eq!(cat_prog, "Programs");

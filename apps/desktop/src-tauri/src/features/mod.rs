@@ -219,7 +219,7 @@ pub fn execute_system_power_action(action: &str) -> Result<(), String> {
     }
 }
 
-/// Validates a new URL and performs the 1 MiB overlap verification before resuming an expired link
+// Validates a new URL and performs the 1 MiB overlap verification before resuming an expired link
 
 #[cfg(test)]
 mod tests;

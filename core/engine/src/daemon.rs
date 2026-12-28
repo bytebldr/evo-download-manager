@@ -92,13 +92,14 @@ fn is_allowed_origin(origin: &str) -> bool {
     let Ok(parsed) = url::Url::parse(origin.trim()) else {
         return false;
     };
-    match (parsed.scheme(), parsed.host_str()) {
-        ("http", Some("127.0.0.1")) | ("http", Some("localhost")) | ("http", Some("[::1]")) => {
-            true
-        }
-        ("tauri", Some("localhost")) | ("https", Some("tauri.localhost")) => true,
-        _ => false,
-    }
+    matches!(
+        (parsed.scheme(), parsed.host_str()),
+        ("http", Some("127.0.0.1"))
+            | ("http", Some("localhost"))
+            | ("http", Some("[::1]"))
+            | ("tauri", Some("localhost"))
+            | ("https", Some("tauri.localhost"))
+    )
 }
 
 fn ct_eq(a: &str, b: &str) -> bool {
@@ -270,7 +271,7 @@ mod tests {
     #[tokio::test]
     async fn test_daemon_auth_cross_origin_and_reattach() {
         let tmp = TempDir::new().unwrap();
-        let store = Store::open(&tmp.path().join("daemon.sqlite")).unwrap();
+        let store = Store::open(tmp.path().join("daemon.sqlite")).unwrap();
         let mut daemon = HeadlessDaemon::start(store).await.unwrap();
         let url = format!("http://{}", daemon.addr);
         let client = reqwest::Client::new();

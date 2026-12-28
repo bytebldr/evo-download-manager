@@ -60,7 +60,7 @@ impl Sanitizer {
             Some(idx) => &cleaned[..idx],
             None => &cleaned,
         }
-        .trim_end_matches(|c| c == '.' || c == ' ');
+        .trim_end_matches(['.', ' ']);
 
         if Self::RESERVED_NAMES
             .iter()
@@ -150,7 +150,7 @@ mod tests {
         );
 
         // Malicious corpus: bidi override (RTLO), traversal, reserved names, over-long
-        let rtlo = format!("invoice\u{202E}gpj.exe");
+        let rtlo = "invoice\u{202E}gpj.exe".to_string();
         let sanitized_rtlo = Sanitizer::sanitize_filename(&rtlo);
         assert!(!sanitized_rtlo.contains('\u{202E}'));
         assert_eq!(sanitized_rtlo, "invoicegpj.exe");

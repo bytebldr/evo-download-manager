@@ -480,11 +480,7 @@ pub fn is_debugger_present() -> bool {
 
         let mut is_remote: i32 = 0;
         let proc = GetCurrentProcess();
-        if CheckRemoteDebuggerPresent(proc, &mut is_remote) != 0 && is_remote != 0 {
-            return true;
-        }
-
-        false
+        CheckRemoteDebuggerPresent(proc, &mut is_remote) != 0 && is_remote != 0
     }
 
     #[cfg(not(windows))]

@@ -7,26 +7,26 @@ use std::path::{Path, PathBuf};
 use windows_registry::CURRENT_USER;
 
 #[repr(C)]
-struct GUID {
+struct Guid {
     data1: u32,
     data2: u16,
     data3: u16,
     data4: [u8; 8],
 }
 
-const CLSID_ShellLink: GUID = GUID {
+const CLSID_ShellLink: Guid = Guid {
     data1: 0x00021401,
     data2: 0x0000,
     data3: 0x0000,
     data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 };
-const IID_IShellLinkW: GUID = GUID {
+const IID_IShellLinkW: Guid = Guid {
     data1: 0x000214F9,
     data2: 0x0000,
     data3: 0x0000,
     data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 };
-const IID_IPersistFile: GUID = GUID {
+const IID_IPersistFile: Guid = Guid {
     data1: 0x0000010b,
     data2: 0x0000,
     data3: 0x0000,
@@ -40,7 +40,7 @@ const COINIT_APARTMENTTHREADED: u32 = 0x2;
 struct IUnknownVtbl {
     QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
-        riid: *const GUID,
+        riid: *const Guid,
         ppv: *mut *mut c_void,
     ) -> i32,
     AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
@@ -91,7 +91,7 @@ struct IShellLinkWVtbl {
 #[repr(C)]
 struct IPersistFileVtbl {
     parent: IUnknownVtbl,
-    GetClassID: unsafe extern "system" fn(this: *mut c_void, pClassID: *mut GUID) -> i32,
+    GetClassID: unsafe extern "system" fn(this: *mut c_void, pClassID: *mut Guid) -> i32,
     IsDirty: unsafe extern "system" fn(this: *mut c_void) -> i32,
     Load: unsafe extern "system" fn(this: *mut c_void, pszFileName: *const u16, dwMode: u32) -> i32,
     Save: unsafe extern "system" fn(
@@ -107,10 +107,10 @@ extern "system" {
     fn CoInitializeEx(pvReserved: *mut c_void, dwCoInit: u32) -> i32;
     fn CoUninitialize();
     fn CoCreateInstance(
-        rclsid: *const GUID,
+        rclsid: *const Guid,
         pUnkOuter: *mut c_void,
         dwClsContext: u32,
-        riid: *const GUID,
+        riid: *const Guid,
         ppv: *mut *mut c_void,
     ) -> i32;
 
@@ -339,18 +339,18 @@ pub fn register_uninstall_entry(target_dir: &Path, edm_exe: &Path) -> Result<(),
     let _ = key.set_string("InstallDate", &now_date);
     let _ = key.set_string(
         "UninstallString",
-        &format!("\"{}\" --uninstall", edm_exe_str),
+        format!("\"{}\" --uninstall", edm_exe_str),
     );
     let _ = key.set_string(
         "QuietUninstallString",
-        &format!("\"{}\" --clean-uninstall", edm_exe_str),
+        format!("\"{}\" --clean-uninstall", edm_exe_str),
     );
-    let _ = key.set_string("InstallLocation", &target_dir.to_string_lossy());
+    let _ = key.set_string("InstallLocation", target_dir.to_string_lossy());
     let _ = key.set_u32("NoModify", 1);
     let _ = key.set_u32("NoRepair", 1);
 
     if let Ok(k) = CURRENT_USER.create(r"Software\EDM") {
-        let _ = k.set_string("InstallDir", &target_dir.to_string_lossy());
+        let _ = k.set_string("InstallDir", target_dir.to_string_lossy());
         let _ = k.set_string("AppPath", &edm_exe_str);
     }
 
@@ -387,7 +387,7 @@ pub fn register_protocol_handlers(edm_exe: &Path) -> Result<(), String> {
             let _ = cmd_key.set_string("", &cmd_str);
         }
         if let Ok(ico_key) = CURRENT_USER.create(r"Software\Classes\EDM.TorrentFile\DefaultIcon") {
-            let _ = ico_key.set_string("", &format!("\"{}\",0", edm_exe_str));
+            let _ = ico_key.set_string("", format!("\"{}\",0", edm_exe_str));
         }
     }
 

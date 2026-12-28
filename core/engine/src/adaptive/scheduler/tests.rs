@@ -177,7 +177,7 @@
         assert!(deadzone_sched
             .find_best_steal_candidate(
                 MIN_TAIL_CHUNK_BYTES * 2,
-                (5 * 1024 * 1024).max(2 * 4 * 1024 * 1024),
+                2 * 4 * 1024 * 1024,
                 Some(STEAL_MIN_VICTIM_ETA_SECS),
             )
             .is_some());

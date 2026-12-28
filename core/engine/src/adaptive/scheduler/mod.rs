@@ -339,9 +339,11 @@ impl WorkScheduler {
                     writer,
                     limiter,
                     event_tx,
-                    stall,
-                    req_timeout,
-                    retries,
+                    crate::adaptive::worker::WorkerLimits {
+                        stall_timeout: stall,
+                        request_timeout: req_timeout,
+                        max_retries: retries,
+                    },
                 )
                 .await;
         });

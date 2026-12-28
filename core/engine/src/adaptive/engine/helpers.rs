@@ -355,11 +355,7 @@ pub(crate) fn should_invalidate_resume(
         .as_deref()
         .is_some_and(|l| !l.trim().is_empty())
         && probe_last_modified.is_some_and(|l| !l.trim().is_empty());
-    if !has_etag_pair && !has_lm_pair {
-        return true;
-    }
-
-    false
+    !has_etag_pair && !has_lm_pair
 }
 
 #[cfg(test)]

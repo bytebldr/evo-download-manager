@@ -27,35 +27,41 @@ pub async fn inspect_torrent_files(
     edm_core::packs::bittorrent::BitTorrentPack::inspect_torrent(trimmed, &dir).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDownloadRequest {
+    pub url: String,
+    pub filename: Option<String>,
+    pub save_dir: Option<String>,
+    pub max_connections: Option<u32>,
+    pub selected_files: Option<Vec<usize>>,
+    pub queue_only: Option<bool>,
+    pub cookies: Option<String>,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
 #[command]
 pub async fn start_download(
     state: State<'_, AppState>,
-    url: String,
-    filename: Option<String>,
-    save_dir: Option<String>,
-    max_connections: Option<u32>,
-    selected_files: Option<Vec<usize>>,
-    queue_only: Option<bool>,
-    cookies: Option<String>,
-    referer: Option<String>,
-    user_agent: Option<String>,
+    req: StartDownloadRequest,
 ) -> Result<serde_json::Value, String> {
     let id = Uuid::new_v4();
-    let save_path = save_dir.map(PathBuf::from);
+    let save_path = req.save_dir.map(PathBuf::from);
     let (download_id, is_started) =
         crate::services::download_manager::execute_download_with_options(
             &state,
             id,
-            url,
-            filename,
+            req.url,
+            req.filename,
             save_path,
-            max_connections,
+            req.max_connections,
             None,
-            cookies,
-            referer,
-            user_agent,
-            selected_files,
-            queue_only.unwrap_or(false),
+            req.cookies,
+            req.referer,
+            req.user_agent,
+            req.selected_files,
+            req.queue_only.unwrap_or(false),
         )?;
 
     Ok(serde_json::json!({
@@ -119,7 +125,7 @@ pub async fn resume_download(
 ) -> Result<serde_json::Value, String> {
     if let Ok(uuid) = Uuid::parse_str(&id) {
         let records = state.store.list_all_downloads().unwrap_or_default();
-        if let Some(_) = records.into_iter().find(|d| d.id == uuid) {
+        if records.into_iter().find(|d| d.id == uuid).is_some() {
             let _ = state
                 .store
                 .update_download_state(uuid, DownloadState::Queued, None);

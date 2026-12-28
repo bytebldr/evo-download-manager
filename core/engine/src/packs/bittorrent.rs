@@ -211,10 +211,12 @@ impl BitTorrentPack {
 
         let add_torrent = load_add_torrent(url, None, None, None).await?;
 
-        let mut listener_opts = ListenerOptions::default();
-        listener_opts.listen_addr = "0.0.0.0:0"
-            .parse()
-            .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0)));
+        let listener_opts = ListenerOptions {
+            listen_addr: "0.0.0.0:0"
+                .parse()
+                .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0))),
+            ..Default::default()
+        };
 
         let session_opts = SessionOptions {
             peer_limit: Some(32),
@@ -312,11 +314,13 @@ impl BitTorrentPack {
         .await?;
 
         let peer_limit = task.config.max_connections.clamp(4, 128) as usize;
-        let mut listener_opts = ListenerOptions::default();
-        listener_opts.enable_upnp_port_forwarding = true;
-        listener_opts.listen_addr = "0.0.0.0:0"
-            .parse()
-            .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0)));
+        let listener_opts = ListenerOptions {
+            enable_upnp_port_forwarding: true,
+            listen_addr: "0.0.0.0:0"
+                .parse()
+                .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0))),
+            ..Default::default()
+        };
 
         let mut session_opts = SessionOptions {
             peer_limit: Some(peer_limit),

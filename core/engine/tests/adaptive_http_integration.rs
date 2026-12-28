@@ -123,7 +123,7 @@ fn sha256_hex(data: &[u8]) -> String {
 #[tokio::test]
 async fn test_http_integration_linear_ramp_and_hash_verified() {
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test.db")).unwrap();
+    let store = Store::open(dir.path().join("test.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(4 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
@@ -181,7 +181,7 @@ async fn test_http_integration_linear_ramp_and_hash_verified() {
 #[tokio::test]
 async fn test_http_integration_rejects_mismatched_mirror_and_uses_valid_mirror() {
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test_mirrors.db")).unwrap();
+    let store = Store::open(dir.path().join("test_mirrors.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(2 * 1024 * 1024)).map(|i| (i % 199) as u8).collect();
@@ -246,7 +246,7 @@ async fn test_http_integration_rejects_mismatched_mirror_and_uses_valid_mirror()
 #[tokio::test]
 async fn test_http_integration_server_ignored_range_fallback() {
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test_norange.db")).unwrap();
+    let store = Store::open(dir.path().join("test_norange.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(512 * 1024)).map(|i| (i % 173) as u8).collect();
@@ -282,7 +282,7 @@ async fn test_http_integration_server_ignored_range_fallback() {
 #[tokio::test]
 async fn test_http_integration_cancel_and_resume() {
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test_resume.db")).unwrap();
+    let store = Store::open(dir.path().join("test_resume.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let payload: Vec<u8> = (0..(3 * 1024 * 1024)).map(|i| (i % 131) as u8).collect();
@@ -304,8 +304,10 @@ async fn test_http_integration_cancel_and_resume() {
     let hit_count = Arc::new(AtomicUsize::new(0));
     let hits = hit_count.clone();
 
-    let mut cfg = AdaptiveConfig::default();
-    cfg.sample_interval = Duration::from_millis(10);
+    let cfg = AdaptiveConfig {
+        sample_interval: Duration::from_millis(10),
+        ..Default::default()
+    };
 
     let task1 = AdaptiveDownloadTask {
         id,
@@ -320,7 +322,7 @@ async fn test_http_integration_cancel_and_resume() {
     let res1 = engine
         .download(
             task1,
-            Some(Arc::new(move |t| {
+            Some(Arc::new(move |_t| {
                 if hits.fetch_add(1, Ordering::Relaxed) == 0 {
                     cancel_trigger.store(true, Ordering::SeqCst);
                 }
@@ -349,7 +351,7 @@ async fn test_http_integration_cancel_and_resume() {
 #[tokio::test]
 async fn test_even_mode_vs_off_and_sha256_on_10mbps_10conns() {
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test_even.db")).unwrap();
+    let store = Store::open(dir.path().join("test_even.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let size_bytes = 20 * 1024 * 1024; // 20 MiB
@@ -366,12 +368,14 @@ async fn test_even_mode_vs_off_and_sha256_on_10mbps_10conns() {
     };
     let addr = spawn_server(state).await;
 
-    let mut cfg_off = AdaptiveConfig::default();
-    cfg_off.auto_scale = false;
-    cfg_off.initial_connections = 10;
-    cfg_off.min_connections = 10;
-    cfg_off.max_connections = 10;
-    cfg_off.even_mode = false;
+    let cfg_off = AdaptiveConfig {
+        auto_scale: false,
+        initial_connections: 10,
+        min_connections: 10,
+        max_connections: 10,
+        even_mode: false,
+        ..Default::default()
+    };
 
     let limiter_off = Some(edm_core::TokenBucketLimiter::new(10 * 1024 * 1024));
     let t0 = std::time::Instant::now();
@@ -434,7 +438,7 @@ async fn test_even_mode_vs_off_and_sha256_on_10mbps_10conns() {
 async fn test_stalled_connection_replaced_within_5s() {
     use axum::response::IntoResponse;
     let dir = tempdir().unwrap();
-    let store = Store::open(&dir.path().join("test_stall.db")).unwrap();
+    let store = Store::open(dir.path().join("test_stall.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
 
     let size_bytes = 4 * 1024 * 1024;
@@ -509,11 +513,13 @@ async fn test_stalled_connection_replaced_within_5s() {
         let _ = axum::serve(listener, app).await;
     });
 
-    let mut cfg = AdaptiveConfig::default();
-    cfg.auto_scale = false;
-    cfg.initial_connections = 4;
-    cfg.min_connections = 4;
-    cfg.max_connections = 4;
+    let cfg = AdaptiveConfig {
+        auto_scale: false,
+        initial_connections: 4,
+        min_connections: 4,
+        max_connections: 4,
+        ..Default::default()
+    };
 
     let t0 = std::time::Instant::now();
     let out = engine

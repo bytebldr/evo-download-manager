@@ -29,29 +29,33 @@ pub(super) fn emit_downloads_changed(
     }
 }
 
+pub(super) struct WsRegisterArgs {
+    pub id: String,
+    pub filename: String,
+    pub save_dir: PathBuf,
+    pub size_total: Option<u64>,
+    pub status: &'static str,
+    pub broadcast_snapshot: bool,
+}
+
 /// Register a task in `WsManager` (either `"queued"` or `"downloading"`), optionally broadcasting a snapshot.
 pub(super) fn spawn_ws_register(
     rt_handle: &tokio::runtime::Handle,
     ws_manager: Arc<WsManager>,
-    id: String,
-    filename: String,
-    save_dir: PathBuf,
-    size_total: Option<u64>,
-    status: &'static str,
-    broadcast_snapshot: bool,
+    args: WsRegisterArgs,
 ) {
     rt_handle.spawn(async move {
         ws_manager
             .register_task(
-                id,
-                filename,
-                save_dir,
-                size_total,
-                status.into(),
+                args.id,
+                args.filename,
+                args.save_dir,
+                args.size_total,
+                args.status.into(),
                 Some(Utc::now().timestamp_millis() as u64),
             )
             .await;
-        if broadcast_snapshot {
+        if args.broadcast_snapshot {
             ws_manager.broadcast_snapshot().await;
         }
     });
@@ -297,7 +301,7 @@ pub(super) async fn handle_download_completion(
     ws_id: &str,
     url: &str,
     filename: &str,
-    save_path: &PathBuf,
+    save_path: &std::path::Path,
     actual_final_path: Option<PathBuf>,
     referer: Option<&str>,
     effective_size: Option<u64>,

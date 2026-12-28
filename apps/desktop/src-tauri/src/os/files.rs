@@ -29,7 +29,7 @@ pub fn validate_url_security(raw_url: &str) -> Result<url::Url, String> {
         if lp.is_absolute()
             && lp
                 .extension()
-                .map_or(false, |e| e.eq_ignore_ascii_case("torrent"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("torrent"))
             && lp.exists()
         {
             return url::Url::from_file_path(lp)

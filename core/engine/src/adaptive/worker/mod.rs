@@ -12,6 +12,7 @@ mod io;
 mod run;
 
 pub use helpers::{parse_content_range, parse_retry_after};
+pub use run::WorkerLimits;
 pub(crate) use helpers::{epoch_ms_now, normalize_etag, origin_key, protocol_from_version};
 
 pub(super) const WRITE_STAGING_THRESHOLD: usize = 256 * 1024; // 256 KiB coalescing buffer

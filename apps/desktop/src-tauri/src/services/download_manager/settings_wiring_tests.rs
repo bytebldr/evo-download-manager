@@ -93,9 +93,7 @@ fn settings_wiring_folder_mode_none_preserves_explicit_save_dir() {
         Some("setup.exe"),
         None,
         Some(&explicit),
-        false,
-        false,
-        false,
+        (false, false, false),
     )
     .expect("resolve_destination");
     assert_eq!(save_path, explicit);
@@ -202,7 +200,7 @@ async fn settings_wiring_task_request_override_applies_valid_and_rejects_ssrf() 
 #[test]
 fn db_wal_concurrent_writes_and_reads_do_not_busy_fail() {
     let tmp = TempDirGuard::new("edm_wal_stress");
-    let store = Store::open(&tmp.path().join("wal_stress.db")).unwrap();
+    let store = Store::open(tmp.path().join("wal_stress.db")).unwrap();
     let ids: Vec<Uuid> = (0..8)
         .map(|i| {
             let id = Uuid::new_v4();

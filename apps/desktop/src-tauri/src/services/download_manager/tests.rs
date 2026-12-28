@@ -224,7 +224,7 @@
             let failed: Vec<_> = records
                 .iter()
                 .filter(|r| matches!(r.state, DownloadState::Failed | DownloadState::LinkExpired))
-                .map(|r| (r.filename.clone(), r.state.clone(), r.error_msg.clone()))
+                .map(|r| (r.filename.clone(), r.state, r.error_msg.clone()))
                 .collect();
             if !failed.is_empty() {
                 panic!("Queued download failed: {:?}", failed);
@@ -237,7 +237,7 @@
                     "Timed out waiting for queued downloads. States: {:?}",
                     records
                         .iter()
-                        .map(|r| (r.filename.clone(), r.state.clone(), r.error_msg.clone()))
+                        .map(|r| (r.filename.clone(), r.state, r.error_msg.clone()))
                         .collect::<Vec<_>>()
                 );
             }
@@ -328,15 +328,15 @@
             let s1 = records
                 .iter()
                 .find(|r| r.id == id1)
-                .map(|r| r.state.clone());
+                .map(|r| r.state);
             let s2 = records
                 .iter()
                 .find(|r| r.id == id2)
-                .map(|r| r.state.clone());
+                .map(|r| r.state);
             let s3 = records
                 .iter()
                 .find(|r| r.id == id3)
-                .map(|r| r.state.clone());
+                .map(|r| r.state);
             if s1 == Some(DownloadState::Completed)
                 && s2 == Some(DownloadState::LinkExpired)
                 && s3 == Some(DownloadState::Completed)
@@ -365,7 +365,7 @@
             let s2 = records
                 .iter()
                 .find(|r| r.id == id2)
-                .map(|r| r.state.clone());
+                .map(|r| r.state);
             if s2 == Some(DownloadState::Completed) {
                 break;
             }
@@ -465,7 +465,7 @@
             let failed: Vec<_> = records
                 .iter()
                 .filter(|r| matches!(r.state, DownloadState::Failed | DownloadState::LinkExpired))
-                .map(|r| (r.filename.clone(), r.state.clone(), r.error_msg.clone()))
+                .map(|r| (r.filename.clone(), r.state, r.error_msg.clone()))
                 .collect();
             if !failed.is_empty() {
                 panic!("Restarted queued download failed: {:?}", failed);

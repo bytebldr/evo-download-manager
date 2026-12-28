@@ -267,12 +267,16 @@
 
     #[test]
     fn test_controller_profile_scaling() {
-        let mut cfg_cons = AdaptiveConfig::default();
-        cfg_cons.profile = AccelerationProfile::Conservative;
+        let cfg_cons = AdaptiveConfig {
+            profile: AccelerationProfile::Conservative,
+            ..Default::default()
+        };
         let cons = AdaptiveController::new(cfg_cons, true);
 
-        let mut cfg_agg = AdaptiveConfig::default();
-        cfg_agg.profile = AccelerationProfile::Aggressive;
+        let cfg_agg = AdaptiveConfig {
+            profile: AccelerationProfile::Aggressive,
+            ..Default::default()
+        };
         let agg = AdaptiveController::new(cfg_agg, true);
 
         assert!(cons.effective_gain_threshold() >= 0.12);
@@ -345,8 +349,10 @@
         assert!(matches!(d3, AdaptiveDecision::ScaleUp { from: 4, to: 5, .. }));
 
         // Conservative profile stays strictly +1 even on huge gain
-        let mut cfg_cons = AdaptiveConfig::default();
-        cfg_cons.profile = AccelerationProfile::Conservative;
+        let cfg_cons = AdaptiveConfig {
+            profile: AccelerationProfile::Conservative,
+            ..Default::default()
+        };
         let mut cons = AdaptiveController::new(cfg_cons, true);
         let mut t = Instant::now();
         let _ = cons.evaluate_sample_window_at(

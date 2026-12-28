@@ -102,7 +102,7 @@ async fn spawn_server(st: FaultState) -> String {
 #[tokio::test]
 async fn fault_transient_503_recovers_with_exact_sha256() {
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::open(&tmp.path().join("edm.db")).unwrap();
+    let store = Store::open(tmp.path().join("edm.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let data = Arc::new(make_payload(256 * 1024));
     let url = spawn_server(FaultState {
@@ -145,7 +145,7 @@ async fn fault_transient_503_recovers_with_exact_sha256() {
 #[tokio::test]
 async fn fault_slow_requests_jitter_completes_without_corruption() {
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::open(&tmp.path().join("edm.db")).unwrap();
+    let store = Store::open(tmp.path().join("edm.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let data = Arc::new(make_payload(512 * 1024));
     let url = spawn_server(FaultState {
@@ -266,7 +266,7 @@ async fn fault_wrong_content_range_does_not_corrupt() {
     });
 
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::open(&tmp.path().join("edm.db")).unwrap();
+    let store = Store::open(tmp.path().join("edm.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let target = tmp.path().join("bad_range.bin");
 
@@ -384,7 +384,7 @@ async fn fault_mid_stream_drop_recovers_with_exact_sha256() {
     });
 
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::open(&tmp.path().join("edm.db")).unwrap();
+    let store = Store::open(tmp.path().join("edm.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let out = engine
         .download(
@@ -415,7 +415,7 @@ async fn fault_locked_target_file_returns_error() {
     use std::os::windows::fs::OpenOptionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::open(&tmp.path().join("edm.db")).unwrap();
+    let store = Store::open(tmp.path().join("edm.db")).unwrap();
     let engine = AdaptiveEngine::new(store).with_allow_loopback(true);
     let data = Arc::new(make_payload(64 * 1024));
     let url = spawn_server(FaultState {

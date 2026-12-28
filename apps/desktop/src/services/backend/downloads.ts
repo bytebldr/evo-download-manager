@@ -153,20 +153,17 @@ export async function tauriStartDownload(params: {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<{ status: string; id: string }>("start_download", {
-      url: params.url,
-      filename: params.filename,
-      saveDir: params.saveDir,
-      save_dir: params.saveDir,
-      maxConnections: params.maxConnections,
-      max_connections: params.maxConnections,
-      selectedFiles: params.selectedFiles,
-      selected_files: params.selectedFiles,
-      queueOnly: params.queueOnly,
-      queue_only: params.queueOnly,
-      cookies: params.cookies,
-      referer: params.referer,
-      userAgent: params.userAgent,
-      user_agent: params.userAgent,
+      req: {
+        url: params.url,
+        filename: params.filename,
+        saveDir: params.saveDir,
+        maxConnections: params.maxConnections,
+        selectedFiles: params.selectedFiles,
+        queueOnly: params.queueOnly,
+        cookies: params.cookies,
+        referer: params.referer,
+        userAgent: params.userAgent,
+      },
     });
   }
 

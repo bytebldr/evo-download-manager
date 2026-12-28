@@ -307,7 +307,7 @@ pub(super) fn build_execution_config(
     }
 }
 
-/// Classify a download into a canonical category name from its filename and target flags.
+// Classify a download into a canonical category name from its filename and target flags.
 
 #[cfg(test)]
 mod tests;
