@@ -128,7 +128,15 @@ export function DownloadTableView({
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            onChange={() => {}}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => {
+                              const next = isSelected
+                                ? selectedIds.filter((sid) => sid !== item.id)
+                                : [...selectedIds, item.id];
+                              setSelectedIds(next);
+                              setSelectedDownload(next.length > 0 ? item : null);
+                            }}
+                            aria-label={`Select ${item.name}`}
                             className="edm-checkbox transition-transform active:scale-90"
                           />
                         </td>
@@ -342,7 +350,7 @@ export function DownloadTableView({
                   })}
                   {filteredDownloads.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-24 text-center">
+                      <td colSpan={6} className="py-24 text-center">
                         <div className="flex flex-col items-center justify-center gap-3">
                           <div className="w-11 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
                             <Download className="w-5 h-5 stroke-[1.75]" />

@@ -267,17 +267,6 @@ pub fn get_download_telemetry(
 }
 
 #[command]
-pub fn get_stats(state: State<'_, AppState>) -> serde_json::Value {
-    let tasks = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
-    let active_count = tasks.len();
-    serde_json::json!({
-        "status": "ready",
-        "active_downloads": active_count,
-        "engine": "adaptive_v1",
-    })
-}
-
-#[command]
 pub fn get_feature_packs() -> serde_json::Value {
     let packs = edm_core::FeaturePackManager::list_all_packs();
     serde_json::to_value(packs).unwrap_or_else(|_| serde_json::json!([]))
@@ -303,5 +292,6 @@ pub fn set_speed_limit(
     }
     settings_json["downloads"]["globalSpeedLimitBytesPerSecond"] = serde_json::json!(limit);
     let _ = state.store.set_setting("app_settings", &settings_json.to_string());
+    state.ws_manager.bump_rev();
     Ok(())
 }

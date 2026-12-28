@@ -12,7 +12,6 @@ pub mod routing;
 pub mod scheduler;
 pub mod settings;
 pub mod system;
-pub mod torrent_power;
 pub mod window;
 
 pub use automation::*;
@@ -29,5 +28,4 @@ pub use routing::*;
 pub use scheduler::*;
 pub use settings::*;
 pub use system::*;
-pub use torrent_power::*;
 pub use window::*;

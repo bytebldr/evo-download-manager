@@ -1,26 +1,8 @@
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use tauri::{command, State};
 
-use crate::lifecycle::LifecycleStatus;
 use crate::os::*;
 use crate::state::AppState;
-
-#[command]
-pub async fn get_lifecycle_status(state: State<'_, AppState>) -> Result<LifecycleStatus, String> {
-    let active_count = {
-        let mut count = 0;
-        if let Ok(tasks) = state.tasks.lock() {
-            for handle in tasks.values() {
-                if !handle.cancelled.load(Ordering::Relaxed) {
-                    count += 1;
-                }
-            }
-        }
-        count
-    };
-    Ok(state.lifecycle.get_status(active_count).await)
-}
 
 #[command]
 pub async fn wake_engine(

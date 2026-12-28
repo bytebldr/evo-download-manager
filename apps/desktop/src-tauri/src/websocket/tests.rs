@@ -494,3 +494,89 @@ async fn test_hello_without_extension_id_rejected() {
         ),
     }
 }
+
+#[tokio::test]
+async fn test_batch_add_reports_task_errors_accurately() {
+    let token = "test_token_valid_1234567890abcdef123456";
+    let (addr, _mgr, mut create_rx, _act_rx) = setup_test_server(token).await;
+
+    let request = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{}", addr))
+        .header("Origin", format!("chrome-extension://{}", EXTENSION_ID))
+        .header("Host", addr.to_string())
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .header("Sec-WebSocket-Version", "13")
+        .body(())
+        .unwrap();
+
+    let (mut ws_stream, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let hello = serde_json::to_string(&InboundWsMessage::hello(token)).unwrap();
+    ws_stream.send(Message::Text(hello.into())).await.unwrap();
+    let _ready = ws_stream.next().await.unwrap().unwrap();
+
+    tokio::spawn(async move {
+        let mut idx = 0;
+        while let Some(cmd) = create_rx.recv().await {
+            if idx == 0 {
+                let _ = cmd.resp_tx.send(Ok("task-1".into()));
+            } else {
+                let _ = cmd.resp_tx.send(Err("blocked".into()));
+            }
+            idx += 1;
+        }
+    });
+
+    let batch = serde_json::to_string(&InboundWsMessage::BatchAdd {
+        req_id: "batch-1".into(),
+        items: vec![
+            BatchAddItem {
+                url: "https://example.com/a.bin".into(),
+                filename: None,
+                referrer: None,
+            },
+            BatchAddItem {
+                url: "file:///C:/secret.torrent".into(),
+                filename: None,
+                referrer: None,
+            },
+        ],
+    })
+    .unwrap();
+    ws_stream.send(Message::Text(batch.into())).await.unwrap();
+
+    let reply = ws_stream.next().await.unwrap().unwrap();
+    let parsed: OutboundWsMessage = serde_json::from_str(reply.to_text().unwrap()).unwrap();
+    match parsed {
+        OutboundWsMessage::Ack {
+            req_id,
+            ok,
+            id,
+            error,
+        } => {
+            assert_eq!(req_id, "batch-1");
+            assert!(!ok);
+            assert_eq!(id.as_deref(), Some("Added 1 task(s)"));
+            assert!(error.unwrap_or_default().contains("1 task(s) failed"));
+        }
+        other => panic!("Expected BatchAdd Ack, got {:?}", other),
+    }
+
+    ws_stream
+        .send(Message::Text(
+            r#"{"type":"unknown_msg","req_id":"bad-1"}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let bad_reply = ws_stream.next().await.unwrap().unwrap();
+    let bad_parsed: OutboundWsMessage =
+        serde_json::from_str(bad_reply.to_text().unwrap()).unwrap();
+    match bad_parsed {
+        OutboundWsMessage::Ack { req_id, ok, .. } => {
+            assert_eq!(req_id, "bad-1");
+            assert!(!ok);
+        }
+        other => panic!("Expected error Ack for malformed JSON, got {:?}", other),
+    }
+}

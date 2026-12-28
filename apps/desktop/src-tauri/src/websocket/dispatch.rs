@@ -170,10 +170,18 @@ pub async fn handle_ws_connection(
     }
 
     let mut rx_broadcast = manager.tx_broadcast.subscribe();
+    let (tx_reply, mut rx_reply) = tokio::sync::mpsc::channel::<String>(16);
     let mut is_subscribed = false;
 
     loop {
         tokio::select! {
+            // Asynchronous task replies (e.g., concurrent BatchAdd acks)
+            Some(reply_json) = rx_reply.recv() => {
+                if ws_tx.send(Message::Text(reply_json.into())).await.is_err() {
+                    break;
+                }
+            }
+
             // Outbound broadcast
             msg_res = rx_broadcast.recv(), if is_subscribed => {
                 match msg_res {
@@ -403,10 +411,10 @@ pub async fn handle_ws_connection(
                                 }
                             }
                             Ok(InboundWsMessage::BatchAdd { req_id, items }) => {
-                                let mut added = 0usize;
-                                let mut failed = 0usize;
+                                let mut pending_rxs = Vec::with_capacity(items.len());
+                                let mut enqueue_failed = 0usize;
                                 for (idx, item) in items.into_iter().enumerate() {
-                                    let (resp_tx, _resp_rx) = tokio::sync::oneshot::channel();
+                                    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
                                     let cmd = CreateTaskCommand {
                                         req_id: format!("{}_{}", req_id, idx),
                                         url: item.url,
@@ -417,26 +425,62 @@ pub async fn handle_ws_connection(
                                         resp_tx,
                                     };
                                     if manager.tx_create_task.send(cmd).await.is_ok() {
-                                        added += 1;
+                                        pending_rxs.push(resp_rx);
                                     } else {
-                                        failed += 1;
+                                        enqueue_failed += 1;
                                     }
                                 }
-                                let ack = OutboundWsMessage::Ack {
-                                    req_id,
-                                    ok: failed == 0,
-                                    id: Some(format!("Added {} tasks", added)),
-                                    error: (failed > 0).then(|| format!("{} task(s) failed to enqueue", failed)),
-                                };
-                                if let Ok(json) = serde_json::to_string(&ack) {
-                                    let _ = ws_tx.send(Message::Text(json.into())).await;
-                                }
+                                let reply_tx = tx_reply.clone();
+                                tokio::spawn(async move {
+                                    let outcomes = futures_util::future::join_all(
+                                        pending_rxs.into_iter().map(|rx| {
+                                            tokio::time::timeout(Duration::from_secs(4), rx)
+                                        }),
+                                    )
+                                    .await;
+                                    let mut added = 0usize;
+                                    let mut failed = enqueue_failed;
+                                    for outcome in outcomes {
+                                        if matches!(outcome, Ok(Ok(Ok(_)))) {
+                                            added += 1;
+                                        } else {
+                                            failed += 1;
+                                        }
+                                    }
+                                    let ack = OutboundWsMessage::Ack {
+                                        req_id,
+                                        ok: failed == 0,
+                                        id: Some(format!("Added {} task(s)", added)),
+                                        error: (failed > 0)
+                                            .then(|| format!("{} task(s) failed to create", failed)),
+                                    };
+                                    if let Ok(json) = serde_json::to_string(&ack) {
+                                        let _ = reply_tx.send(json).await;
+                                    }
+                                });
                             }
                             Ok(InboundWsMessage::Hello { .. }) => {
                                 // Redundant hello ignored
                             }
                             Err(e) => {
                                 warn!("Malformed JSON from extension {}: {}", peer_addr, e);
+                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                                    if let Some(req_id) = val
+                                        .get("req_id")
+                                        .and_then(|v| v.as_str())
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        let ack = OutboundWsMessage::Ack {
+                                            req_id: req_id.to_string(),
+                                            ok: false,
+                                            id: None,
+                                            error: Some("Malformed JSON message".into()),
+                                        };
+                                        if let Ok(json) = serde_json::to_string(&ack) {
+                                            let _ = ws_tx.send(Message::Text(json.into())).await;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
