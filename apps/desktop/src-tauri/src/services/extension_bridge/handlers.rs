@@ -268,6 +268,20 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
             user_agent,
             ..
         } => {
+            let lower_url = url.trim().to_ascii_lowercase();
+            if lower_url.starts_with("file:")
+                || !(lower_url.starts_with("http://")
+                    || lower_url.starts_with("https://")
+                    || lower_url.starts_with("ftp://")
+                    || lower_url.starts_with("ftps://")
+                    || lower_url.starts_with("sftp://")
+                    || lower_url.starts_with("magnet:")
+                    || lower_url.starts_with("ed2k://"))
+            {
+                return AppReply::Error {
+                    message: "Security violation: local paths and unsupported schemes are rejected from browser clients".into(),
+                };
+            }
             if let Err(err) = crate::os::validate_url_security(&url) {
                 return AppReply::Error { message: err };
             }

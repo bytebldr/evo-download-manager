@@ -298,6 +298,21 @@ fn main() {
     let create_state = app_state.clone();
     rt_handle.spawn(async move {
         while let Some(cmd) = create_task_rx.recv().await {
+            let trimmed_url = cmd.url.trim().to_ascii_lowercase();
+            if trimmed_url.starts_with("file:")
+                || !(trimmed_url.starts_with("http://")
+                    || trimmed_url.starts_with("https://")
+                    || trimmed_url.starts_with("ftp://")
+                    || trimmed_url.starts_with("ftps://")
+                    || trimmed_url.starts_with("sftp://")
+                    || trimmed_url.starts_with("magnet:")
+                    || trimmed_url.starts_with("ed2k://"))
+            {
+                let _ = cmd.resp_tx.send(Err(
+                    "Security violation: local paths and unsupported schemes are rejected from browser clients".to_string(),
+                ));
+                continue;
+            }
             let cookie_header = if !cmd.cookies.is_empty() {
                 Some(
                     cmd.cookies

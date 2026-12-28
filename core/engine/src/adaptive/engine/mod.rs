@@ -359,9 +359,13 @@ impl AdaptiveEngine {
 
             if resp.status().is_redirection() {
                 if let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
-                    let next_url = current_url
-                        .join(loc)
-                        .map_err(|e| format!("Invalid redirect Location '{}': {}", loc, e))?;
+                    let next_url = current_url.join(loc).map_err(|e| {
+                        format!(
+                            "Invalid redirect Location '{}': {}",
+                            crate::observability::redact_secrets(loc),
+                            e
+                        )
+                    })?;
                     if next_url.scheme() != "http" && next_url.scheme() != "https" {
                         return Err(format!(
                             "Blocked redirect to non-HTTP(S) scheme '{}'",

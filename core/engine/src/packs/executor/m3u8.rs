@@ -1,5 +1,8 @@
 use super::super::m3u8::M3u8Pack;
-use super::{apply_task_headers_for_url, read_text_bounded, validate_nested_http_url, PackExecutor};
+use super::{
+    apply_task_headers_for_url, read_bytes_bounded, read_text_bounded, validate_nested_http_url,
+    PackExecutor,
+};
 use crate::adaptive::{
     AccelerationMode, AdaptiveDownloadTask, AdaptiveTelemetry, TelemetryCallback,
 };
@@ -23,7 +26,8 @@ impl PackExecutor {
             .to_ascii_lowercase()
             .ends_with(".mpd")
         {
-            let target_file = task.save_dir.join(&task.filename);
+            let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
+            let target_file = task.save_dir.join(&safe_name);
             let recorder = crate::packs::dash::DashLiveRecorder::with_client(
                 crate::packs::dash::LiveRecordConfig::new(task.url.clone(), target_file.clone()),
                 client,
@@ -80,9 +84,20 @@ impl PackExecutor {
             M3u8Pack::parse_media_playlist(&manifest_text, &task.url)?
         };
 
+        const MAX_SEGMENTS: usize = 25_000;
+        const MAX_INIT_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_MEDIA_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+        const MAX_AES_KEY_BYTES: usize = 64;
+
         let total_segments = playlist.segments.len();
         if total_segments == 0 {
             return Err("M3U8 playlist contains 0 media segments".to_string());
+        }
+        if total_segments > MAX_SEGMENTS {
+            return Err(format!(
+                "M3U8 playlist exceeded {} segment limit (got {})",
+                MAX_SEGMENTS, total_segments
+            ));
         }
 
         let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
@@ -117,11 +132,17 @@ impl PackExecutor {
                 let _ = tokio::fs::remove_dir_all(&temp_dir).await;
                 return Err(format!("M3U8 init segment returned HTTP {}", code));
             }
-            let init_bytes = match init_resp.bytes().await {
+            let init_bytes = match read_bytes_bounded(
+                init_resp,
+                MAX_INIT_SEGMENT_BYTES,
+                "M3U8 init segment",
+            )
+            .await
+            {
                 Ok(b) => b,
                 Err(e) => {
                     let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                    return Err(format!("Init segment read error: {}", e));
+                    return Err(e);
                 }
             };
             let init_path = temp_dir.join("init.mp4");
@@ -167,10 +188,19 @@ impl PackExecutor {
 
                             match req.send().await {
                                 Ok(resp) if resp.status().is_success() => {
-                                    match resp.bytes().await {
+                                    match read_bytes_bounded(
+                                        resp,
+                                        MAX_MEDIA_SEGMENT_BYTES,
+                                        "M3U8 media segment",
+                                    )
+                                    .await
+                                    {
                                         Ok(b) => {
                                             raw_bytes_opt = Some(b);
                                             break;
+                                        }
+                                        Err(e) if e.contains("exceeded") => {
+                                            return Err(format!("Segment #{}: {}", i + 1, e));
                                         }
                                         Err(e) => {
                                             last_err =
@@ -211,6 +241,7 @@ impl PackExecutor {
                                 cached
                             } else {
                                 validate_nested_http_url(&task.url, key_url)?;
+                                let safe_key_url = crate::observability::redact_secrets(key_url);
                                 let k_resp = apply_task_headers_for_url(
                                     client.get(key_url),
                                     &task,
@@ -218,28 +249,30 @@ impl PackExecutor {
                                 )
                                 .send()
                                 .await
-                                    .map_err(|e| {
-                                        format!(
-                                            "Failed to fetch HLS key from {}: {}",
-                                            key_url, e
-                                        )
-                                    })?;
+                                .map_err(|e| {
+                                    format!(
+                                        "Failed to fetch HLS key from {}: {}",
+                                        safe_key_url, e
+                                    )
+                                })?;
                                 if !k_resp.status().is_success() {
                                     return Err(format!(
                                         "HLS key {} returned HTTP {}",
-                                        key_url,
+                                        safe_key_url,
                                         k_resp.status().as_u16()
                                     ));
                                 }
-                                let k_data = k_resp
-                                    .bytes()
-                                    .await
-                                    .map_err(|e| format!("Failed to read HLS key: {}", e))?;
+                                let k_data = read_bytes_bounded(
+                                    k_resp,
+                                    MAX_AES_KEY_BYTES,
+                                    "HLS AES-128 key",
+                                )
+                                .await?;
                                 if k_data.len() != 16 {
                                     return Err(format!(
                                         "Invalid AES-128 key length {} from {}",
                                         k_data.len(),
-                                        key_url
+                                        safe_key_url
                                     ));
                                 }
                                 let mut arr = [0u8; 16];

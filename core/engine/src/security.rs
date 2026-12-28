@@ -433,7 +433,8 @@ pub fn validate_redirect_target(
     if current_url.scheme() == "https" && next_url.scheme() == "http" {
         return Err(format!(
             "Blocked HTTPS-to-HTTP downgrade redirect ({} -> {})",
-            current_url, next_url
+            crate::observability::redact_secrets(current_url.as_str()),
+            crate::observability::redact_secrets(next_url.as_str())
         ));
     }
     if !allow_private_redirects {
@@ -448,7 +449,7 @@ pub fn validate_redirect_target(
         if !cur_private && next_private {
             return Err(format!(
                 "Blocked SSRF redirect from public host to private/loopback target '{}'",
-                next_url
+                crate::observability::redact_secrets(next_url.as_str())
             ));
         }
     }

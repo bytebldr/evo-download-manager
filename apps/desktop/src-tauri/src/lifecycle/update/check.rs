@@ -133,7 +133,7 @@ pub(super) async fn verify_release_sha256(
 ) -> Result<(), String> {
     let (base_url, asset_name) = match download_url.rsplit_once('/') {
         Some((b, a)) if !a.is_empty() => (b, a),
-        _ => return Ok(()),
+        _ => return Err("Invalid update download URL: missing asset filename".into()),
     };
 
     let candidate_urls = [
@@ -149,12 +149,26 @@ pub(super) async fn verify_release_sha256(
         if !resp.status().is_success() {
             continue;
         }
-        let body = resp.text().await.map_err(|e| {
-            format!(
-                "Failed to read release checksums from {}: {}",
-                checksum_url, e
-            )
-        })?;
+        use futures_util::StreamExt;
+        const MAX_CHECKSUM_BYTES: usize = 1024 * 1024;
+        let mut buf = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| {
+                format!(
+                    "Failed to read release checksums from {}: {}",
+                    checksum_url, e
+                )
+            })?;
+            if buf.len().saturating_add(chunk.len()) > MAX_CHECKSUM_BYTES {
+                return Err(format!(
+                    "Release checksum file {} exceeded {} byte limit",
+                    checksum_url, MAX_CHECKSUM_BYTES
+                ));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&buf).into_owned();
 
         let expected = parse_sha256_for_asset(&body, asset_name).ok_or_else(|| {
             format!(

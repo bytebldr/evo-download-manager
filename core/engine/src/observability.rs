@@ -44,19 +44,34 @@ pub fn redact_secrets(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
 
-    // 1. Strip query strings on http(s) URLs that look like signed tokens or credentials
-    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
+    // 1. Strip userinfo (user:pass@) and query strings on http(s)/ftp/sftp URLs
+    const SCHEMES: &[&str] = &["http://", "https://", "ftp://", "sftp://"];
+    while let Some((pos, scheme_len)) = SCHEMES
+        .iter()
+        .filter_map(|s| rest.find(s).map(|p| (p, s.len())))
+        .min_by_key(|&(p, _)| p)
+    {
         out.push_str(&rest[..pos]);
         let after_scheme = &rest[pos..];
         let end = after_scheme
             .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '>' || c == ')')
             .unwrap_or(after_scheme.len());
         let url_slice = &after_scheme[..end];
-        if let Some(q_idx) = url_slice.find('?') {
-            out.push_str(&url_slice[..q_idx]);
-            out.push_str("?[REDACTED_QUERY]");
+        let (path_and_auth, has_query) = match url_slice.find('?') {
+            Some(q_idx) => (&url_slice[..q_idx], true),
+            None => (url_slice, false),
+        };
+        let authority_part = &path_and_auth[scheme_len..];
+        let authority_end = authority_part.find('/').unwrap_or(authority_part.len());
+        if let Some(at_idx) = authority_part[..authority_end].rfind('@') {
+            out.push_str(&path_and_auth[..scheme_len]);
+            out.push_str("[REDACTED]@");
+            out.push_str(&path_and_auth[scheme_len + at_idx + 1..]);
         } else {
-            out.push_str(url_slice);
+            out.push_str(path_and_auth);
+        }
+        if has_query {
+            out.push_str("?[REDACTED_QUERY]");
         }
         rest = &after_scheme[end..];
     }
@@ -318,5 +333,21 @@ mod tests {
         assert!(!zip_text.contains("hf_secret_token_999"));
         assert!(!zip_text.contains("ghp_secret_token_888"));
         assert!(!zip_text.contains("secret_bearer_777"));
+    }
+
+    #[test]
+    fn test_redaction_handles_url_order_userinfo_and_ftp_sftp() {
+        let raw = "first=https://secret.example.com/a?sig=first_sig \
+                   second=http://user:hunter2@plain.example.com/b?tok=second_sig \
+                   third=ftp://alice:ftppass@ftp.example.com/c?k=ftp_sig \
+                   fourth=sftp://bob:sftppass@sftp.example.com/d";
+        let redacted = redact_secrets(raw);
+        for leak in ["first_sig", "hunter2", "second_sig", "ftppass", "ftp_sig", "sftppass"] {
+            assert!(!redacted.contains(leak), "leaked '{leak}' in: {redacted}");
+        }
+        assert!(redacted.contains("https://secret.example.com/a?[REDACTED_QUERY]"));
+        assert!(redacted.contains("http://[REDACTED]@plain.example.com/b?[REDACTED_QUERY]"));
+        assert!(redacted.contains("ftp://[REDACTED]@ftp.example.com/c?[REDACTED_QUERY]"));
+        assert!(redacted.contains("sftp://[REDACTED]@sftp.example.com/d"));
     }
 }

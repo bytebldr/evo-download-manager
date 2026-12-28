@@ -15,12 +15,17 @@ impl PackExecutor {
     ) -> Result<PathBuf, String> {
         let lower_url = task.url.trim().to_ascii_lowercase();
         if lower_url.starts_with("ftps://") || lower_url.starts_with("sftp://") {
+            if task.cancelled.load(Ordering::Relaxed) {
+                return Err("Download cancelled by user".to_string());
+            }
             let spec = crate::packs::sftp_ftps::parse_sftp_or_ftps_url(&task.url)?;
             tokio::fs::create_dir_all(&task.save_dir)
                 .await
                 .map_err(|e| format!("Failed to create save directory: {}", e))?;
-            let target_file = task.save_dir.join(&task.filename);
+            let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
+            let target_file = task.save_dir.join(&safe_name);
             crate::packs::sftp_ftps::execute_remote_transfer(&spec, &target_file).await?;
+            let _ = crate::security::apply_mark_of_the_web(&target_file, Some(&task.url));
             return Ok(target_file);
         }
 

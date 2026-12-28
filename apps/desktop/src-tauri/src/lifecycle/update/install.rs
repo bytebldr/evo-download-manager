@@ -14,7 +14,13 @@ pub async fn install_update(
     download_url: String,
 ) -> Result<(), String> {
     let trimmed = download_url.trim();
-    if !trimmed.starts_with("https://github.com/bytebldr/evo-download-manager/releases/download/") {
+    let parsed_update_url = url::Url::parse(trimmed)
+        .map_err(|e| format!("Security violation: invalid update download URL: {}", e))?;
+    if !trimmed.starts_with("https://github.com/bytebldr/evo-download-manager/releases/download/")
+        || parsed_update_url.query().is_some()
+        || parsed_update_url.fragment().is_some()
+        || parsed_update_url.path().contains("..")
+    {
         return Err("Security violation: Update download URL must originate from official bytebldr/evo-download-manager GitHub releases".into());
     }
 

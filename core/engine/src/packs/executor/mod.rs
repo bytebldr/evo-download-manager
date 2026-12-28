@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 pub struct PackExecutor;
 
-pub(super) fn is_same_origin(base_url: &str, target_url: &str) -> bool {
+pub(crate) fn is_same_origin(base_url: &str, target_url: &str) -> bool {
     match (url::Url::parse(base_url), url::Url::parse(target_url)) {
         (Ok(a), Ok(b)) => {
             a.scheme().eq_ignore_ascii_case(b.scheme())
@@ -24,9 +24,10 @@ pub(super) fn is_same_origin(base_url: &str, target_url: &str) -> bool {
     }
 }
 
-pub(super) fn validate_nested_http_url(base_url: &str, target_url: &str) -> Result<(), String> {
+pub(crate) fn validate_nested_http_url(base_url: &str, target_url: &str) -> Result<(), String> {
+    let safe_target = crate::observability::redact_secrets(target_url);
     let target = url::Url::parse(target_url)
-        .map_err(|e| format!("Invalid nested URL '{}': {}", target_url, e))?;
+        .map_err(|e| format!("Invalid nested URL '{}': {}", safe_target, e))?;
     if target.scheme() != "http" && target.scheme() != "https" {
         return Err(format!("Blocked non-HTTP nested URL scheme '{}'", target.scheme()));
     }
@@ -55,17 +56,34 @@ pub(super) fn apply_task_headers_for_url(
     req
 }
 
-pub(super) async fn read_text_bounded(resp: reqwest::Response, max_bytes: usize) -> Result<String, String> {
+pub(crate) async fn read_bytes_bounded(
+    resp: reqwest::Response,
+    max_bytes: usize,
+    label: &str,
+) -> Result<Vec<u8>, String> {
     use futures_util::StreamExt;
+    if let Some(cl) = resp.content_length() {
+        if cl > max_bytes as u64 {
+            return Err(format!("{} exceeded {} byte limit", label, max_bytes));
+        }
+    }
     let mut buf = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| format!("Failed reading manifest body: {}", e))?;
+        let bytes = chunk.map_err(|e| format!("Failed reading {} body: {}", label, e))?;
         if buf.len().saturating_add(bytes.len()) > max_bytes {
-            return Err(format!("Manifest exceeded {} byte limit", max_bytes));
+            return Err(format!("{} exceeded {} byte limit", label, max_bytes));
         }
         buf.extend_from_slice(&bytes);
     }
+    Ok(buf)
+}
+
+pub(crate) async fn read_text_bounded(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let buf = read_bytes_bounded(resp, max_bytes, "Manifest").await?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -102,7 +120,10 @@ impl PackExecutor {
         _telemetry_cb: Option<TelemetryCallback>,
     ) -> Result<PathBuf, String> {
         let _ed2k = Ed2kPack::parse_link(&task.url)?;
-        Err("eD2k/Kad P2P protocol transfer is not supported in EDM v0.2.3. Please use HTTP/HTTPS, FTP, HLS/DASH, or BitTorrent/Magnet.".into())
+        Err(format!(
+            "eD2k/Kad P2P protocol transfer is not supported in EDM v{}. Please use HTTP/HTTPS, FTP, HLS/DASH, or BitTorrent/Magnet.",
+            env!("CARGO_PKG_VERSION")
+        ))
     }
 }
 

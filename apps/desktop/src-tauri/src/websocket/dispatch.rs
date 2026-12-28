@@ -8,9 +8,19 @@ use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, warn};
 use uuid::Uuid;
+
+fn build_forbidden_response(msg: &str) -> ErrorResponse {
+    tokio_tungstenite::tungstenite::http::Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .body(Some(msg.to_string()))
+        .unwrap_or_else(|_| {
+            tokio_tungstenite::tungstenite::http::Response::new(Some(msg.to_string()))
+        })
+}
 
 pub async fn handle_ws_connection(
     stream: TcpStream,
@@ -20,7 +30,6 @@ pub async fn handle_ws_connection(
     debug!("Incoming WebSocket connection from {}", peer_addr);
 
     let mut origin_valid = false;
-    let _expected_origin = format!("chrome-extension://{}", manager.allowed_extension_id);
     let port = stream.local_addr().map(|a| a.port()).unwrap_or(14370);
 
     #[allow(clippy::result_large_err)]
@@ -28,11 +37,7 @@ pub async fn handle_ws_connection(
         // Guard 1: Host header validation
         let host_val = req.headers().get("Host").and_then(|h| h.to_str().ok());
         if !is_valid_loopback_host(host_val, port) {
-            let err_resp = tokio_tungstenite::tungstenite::http::Response::builder()
-                .status(StatusCode::FORBIDDEN)
-                .body(Some("Invalid Host Header".to_string()))
-                .unwrap();
-            return Err(err_resp);
+            return Err(build_forbidden_response("Invalid Host Header"));
         }
 
         // Guard 2: Origin header validation
@@ -44,16 +49,16 @@ pub async fn handle_ws_connection(
                 }
             }
         }
-        let err_resp = tokio_tungstenite::tungstenite::http::Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .body(Some("Forbidden Origin".to_string()))
-            .unwrap();
-        Err(err_resp)
+        Err(build_forbidden_response("Forbidden Origin"))
     };
+
+    let ws_config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_WS_MESSAGE_SIZE))
+        .max_frame_size(Some(MAX_WS_MESSAGE_SIZE));
 
     let ws_stream = match tokio::time::timeout(
         Duration::from_secs(5),
-        tokio_tungstenite::accept_hdr_async(stream, callback),
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_config)),
     )
     .await
     {
@@ -153,10 +158,12 @@ pub async fn handle_ws_connection(
         .insert(client_id.clone(), client_info);
 
     // Reply with ready containing current app/extension version
-    let ready_json = serde_json::to_string(&OutboundWsMessage::Ready {
+    let Ok(ready_json) = serde_json::to_string(&OutboundWsMessage::Ready {
         extension_version: None,
-    })
-    .unwrap();
+    }) else {
+        manager.connected_clients.write().await.remove(&client_id);
+        return;
+    };
     if ws_tx.send(Message::Text(ready_json.into())).await.is_err() {
         manager.connected_clients.write().await.remove(&client_id);
         return;
@@ -200,9 +207,10 @@ pub async fn handle_ws_connection(
                         }
                         match serde_json::from_str::<InboundWsMessage>(&text) {
                             Ok(InboundWsMessage::Ping) => {
-                                let pong = serde_json::to_string(&OutboundWsMessage::Pong).unwrap();
-                                if ws_tx.send(Message::Text(pong.into())).await.is_err() {
-                                    break;
+                                if let Ok(pong) = serde_json::to_string(&OutboundWsMessage::Pong) {
+                                    if ws_tx.send(Message::Text(pong.into())).await.is_err() {
+                                        break;
+                                    }
                                 }
                             }
                             Ok(InboundWsMessage::Subscribe) => {

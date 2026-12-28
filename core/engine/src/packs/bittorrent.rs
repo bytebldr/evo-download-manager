@@ -70,44 +70,84 @@ async fn load_add_torrent(
     }
 
     if url.starts_with("http://") || url.starts_with("https://") {
-        use futures_util::StreamExt;
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(std::sync::Arc::new(crate::security::SafeDnsResolver {
                 allow_loopback: false,
             }))
             .build()
             .map_err(|e| format!("Failed to build HTTP client for .torrent fetch: {}", e))?;
-        let mut req = client.get(url);
-        if let Some(c) = cookies {
-            req = req.header("Cookie", c);
-        }
-        if let Some(r) = referer {
-            req = req.header("Referer", r);
-        }
-        if let Some(ua) = user_agent {
-            req = req.header("User-Agent", ua);
-        }
 
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("Failed to download remote .torrent file: {}", e))?;
+        let initial_url = url::Url::parse(url)
+            .map_err(|e| format!("Invalid .torrent URL: {}", e))?;
+        let mut current_url = initial_url.clone();
+        const MAX_TORRENT_REDIRECTS: usize = 10;
+
+        let resp = {
+            let mut final_resp = None;
+            for _ in 0..=MAX_TORRENT_REDIRECTS {
+                let mut req = client.get(current_url.as_str());
+                let same_origin = crate::packs::executor::is_same_origin(
+                    initial_url.as_str(),
+                    current_url.as_str(),
+                );
+                if same_origin {
+                    if let Some(c) = cookies {
+                        req = req.header("Cookie", c);
+                    }
+                    if let Some(r) = referer {
+                        req = req.header("Referer", r);
+                    }
+                }
+                if let Some(ua) = user_agent {
+                    req = req.header("User-Agent", ua);
+                }
+
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| format!("Failed to download remote .torrent file: {}", e))?;
+
+                if resp.status().is_redirection() {
+                    let loc = resp
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .ok_or_else(|| "Redirect response missing Location header".to_string())?;
+                    let next_url = current_url.join(loc).map_err(|e| {
+                        format!(
+                            "Invalid redirect Location '{}': {}",
+                            crate::observability::redact_secrets(loc),
+                            e
+                        )
+                    })?;
+                    if next_url.scheme() != "http" && next_url.scheme() != "https" {
+                        return Err(format!(
+                            "Blocked .torrent redirect to non-HTTP(S) scheme '{}'",
+                            next_url.scheme()
+                        ));
+                    }
+                    crate::security::validate_redirect_target(&current_url, &next_url, false)?;
+                    current_url = next_url;
+                    continue;
+                }
+                final_resp = Some(resp);
+                break;
+            }
+            final_resp.ok_or_else(|| "Too many redirects fetching .torrent file".to_string())?
+        };
 
         if !resp.status().is_success() {
             return Err(format!("Failed to fetch .torrent: HTTP {}", resp.status()));
         }
 
-        let mut stream = resp.bytes_stream();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk
-                .map_err(|e| format!("Failed to read .torrent response bytes: {}", e))?;
-            if bytes.len().saturating_add(chunk.len()) > MAX_TORRENT_BYTES {
-                return Err("Remote .torrent file exceeds 10 MiB limit".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = crate::packs::executor::read_bytes_bounded(
+            resp,
+            MAX_TORRENT_BYTES,
+            "Remote .torrent file",
+        )
+        .await?;
 
         validate_torrent_bytes(
             &bytes,

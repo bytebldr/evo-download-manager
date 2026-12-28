@@ -28,7 +28,7 @@ impl LiveRecordConfig {
             manifest_url: manifest_url.into(),
             output_path: output_path.into(),
             max_duration_secs: None,
-            max_segments: None,
+            max_segments: Some(25_000),
             poll_interval_ms: 2000,
             remux_with_ffmpeg: true,
         }
@@ -177,6 +177,7 @@ impl DashLiveRecorder {
                 .into_iter()
                 .next()
                 .ok_or_else(|| "HLS master playlist contained no variants".to_string())?;
+            crate::packs::executor::validate_nested_http_url(&playlist_url, &best.url)?;
             playlist_url = best.url;
             current_body = self.fetch_text(&playlist_url).await?;
         }
@@ -195,6 +196,7 @@ impl DashLiveRecorder {
 
             if !init_written {
                 if let Some(ref init_url) = playlist.init_segment_url {
+                    crate::packs::executor::validate_nested_http_url(&playlist_url, init_url)?;
                     let bytes = self.fetch_bytes(init_url).await?;
                     out_file
                         .write_all(&bytes)
@@ -212,6 +214,7 @@ impl DashLiveRecorder {
                 if !seen_urls.insert(seg.url.clone()) {
                     continue;
                 }
+                crate::packs::executor::validate_nested_http_url(&playlist_url, &seg.url)?;
                 let bytes = self.fetch_bytes(&seg.url).await?;
                 out_file
                     .write_all(&bytes)
@@ -276,6 +279,7 @@ impl DashLiveRecorder {
                 None,
             );
             let init_url = resolve_url(base, &resolved);
+            crate::packs::executor::validate_nested_http_url(&self.config.manifest_url, &init_url)?;
             let bytes = self.fetch_bytes(&init_url).await?;
             out_file
                 .write_all(&bytes)
@@ -307,6 +311,7 @@ impl DashLiveRecorder {
                 None,
             );
             let seg_url = resolve_url(base, &resolved);
+            crate::packs::executor::validate_nested_http_url(&self.config.manifest_url, &seg_url)?;
 
             match self.fetch_bytes(&seg_url).await {
                 Ok(bytes) => {
@@ -373,33 +378,43 @@ impl DashLiveRecorder {
     }
 
     async fn fetch_text(&self, url: &str) -> Result<String, String> {
+        const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+        let safe_url = crate::observability::redact_secrets(url);
         let resp = self
             .client
             .get(url)
             .send()
             .await
-            .map_err(|e| format!("Failed to fetch {}: {}", url, e))?;
+            .map_err(|e| format!("Failed to fetch {}: {}", safe_url, e))?;
         if !resp.status().is_success() {
-            return Err(format!("HTTP {} fetching {}", resp.status(), url));
+            return Err(format!("HTTP {} fetching {}", resp.status(), safe_url));
         }
-        resp.text()
-            .await
-            .map_err(|e| format!("Failed to read response from {}: {}", url, e))
+        if let Ok(base) = url::Url::parse(url) {
+            let _ = crate::security::validate_redirect_target(&base, resp.url(), false)?;
+        }
+        crate::packs::executor::read_text_bounded(resp, MAX_MANIFEST_BYTES).await
     }
 
     async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        const MAX_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+        let safe_url = crate::observability::redact_secrets(url);
         let resp = self
             .client
             .get(url)
             .send()
             .await
-            .map_err(|e| format!("Failed to fetch segment {}: {}", url, e))?;
+            .map_err(|e| format!("Failed to fetch segment {}: {}", safe_url, e))?;
         if !resp.status().is_success() {
-            return Err(format!("HTTP {} fetching segment {}", resp.status(), url));
+            return Err(format!(
+                "HTTP {} fetching segment {}",
+                resp.status(),
+                safe_url
+            ));
         }
-        resp.bytes()
+        if let Ok(base) = url::Url::parse(url) {
+            let _ = crate::security::validate_redirect_target(&base, resp.url(), false)?;
+        }
+        crate::packs::executor::read_bytes_bounded(resp, MAX_SEGMENT_BYTES, "DASH/HLS segment")
             .await
-            .map(|b| b.to_vec())
-            .map_err(|e| format!("Failed to read segment bytes from {}: {}", url, e))
     }
 }
