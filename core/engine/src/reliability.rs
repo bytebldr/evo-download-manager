@@ -133,6 +133,8 @@ pub fn run_preflight_checks(
     if let Some(needed) = expected_size {
         crate::security::check_disk_space(save_dir, needed)
             .map_err(|e| format!("Preflight failed: {}", e))?;
+        crate::security::check_fat32_file_size_limit(save_dir, needed)
+            .map_err(|e| format!("Preflight failed: {}", e))?;
     }
 
     Ok(PreflightReport {

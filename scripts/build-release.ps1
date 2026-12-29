@@ -1,5 +1,8 @@
 # EDM Production Release Build Script
 # This is the single canonical release build command for EDM.
+param(
+    [switch]$NoInstall
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -36,11 +39,13 @@ cargo build --release -p edm-nmh
 if ($LASTEXITCODE -ne 0) { throw "edm-nmh build failed" }
 
 $nmhBuilt = "$RootDir/target/release/edm-nmh.exe"
-if (Test-Path $nmhBuilt) {
+if (-not $NoInstall -and (Test-Path $nmhBuilt)) {
     if (Test-Path "$env:LOCALAPPDATA/EDM") {
         Copy-Item -Path $nmhBuilt -Destination "$env:LOCALAPPDATA/EDM/edm-nmh.exe" -Force
         Write-Host "Provisioned updated edm-nmh.exe to $env:LOCALAPPDATA/EDM/" -ForegroundColor Green
     }
+} elseif ($NoInstall) {
+    Write-Host "Skipping edm-nmh.exe LocalAppData install (-NoInstall)." -ForegroundColor Yellow
 }
 
 # 4. Ensure WebView2Loader.dll is in target/release
@@ -89,7 +94,7 @@ if ($LASTEXITCODE -ne 0) { throw "Tauri application build failed" }
 # Provision updated EDM.exe and WebView2Loader.dll to LocalAppData if existing installation is present
 $desktopBuilt = "$RootDir/target/release/edm-desktop-app.exe"
 $wv2Built = "$RootDir/target/release/WebView2Loader.dll"
-if (Test-Path "$env:LOCALAPPDATA/EDM") {
+if (-not $NoInstall -and (Test-Path "$env:LOCALAPPDATA/EDM")) {
     Get-Process -Name EDM -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
     if (Test-Path $desktopBuilt) {
@@ -101,6 +106,8 @@ if (Test-Path "$env:LOCALAPPDATA/EDM") {
         Copy-Item -Path $wv2Built -Destination "$env:LOCALAPPDATA/EDM/WebView2Loader.dll" -Force
         Write-Host "Provisioned updated WebView2Loader.dll to $env:LOCALAPPDATA/EDM/" -ForegroundColor Green
     }
+} elseif ($NoInstall) {
+    Write-Host "Skipping LocalAppData EDM install (-NoInstall)." -ForegroundColor Yellow
 }
 
 # 6. CI Safety Check: Fail if release installer or packaged assets contain localhost:1420

@@ -130,3 +130,85 @@ pub fn launch_main_app() -> Result<(), String> {
 
     std::process::exit(0);
 }
+
+fn current_peak_rss_bytes() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct ProcessMemoryCounters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+        }
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn K32GetProcessMemoryInfo(
+                process: *mut std::ffi::c_void,
+                ppsmem_counters: *mut ProcessMemoryCounters,
+                cb: u32,
+            ) -> i32;
+        }
+
+        let mut counters: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        (ok != 0).then_some(counters.peak_working_set_size as u64)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Exports a redacted diagnostic ZIP bundle under `%LOCALAPPDATA%\EDM\diagnostics\`.
+#[command]
+pub fn export_diagnostic_bundle(state: State<'_, AppState>) -> Result<String, String> {
+    let diag_dir = match std::env::var("LOCALAPPDATA") {
+        Ok(dir) => PathBuf::from(dir).join("EDM").join("diagnostics"),
+        Err(_) => std::env::temp_dir().join("EDM").join("diagnostics"),
+    };
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let out_path = diag_dir.join(format!("edm-diagnostics-{}.zip", ts));
+
+    let telemetry_history = state
+        .tasks
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .values()
+        .filter_map(|h| h.telemetry.lock().unwrap_or_else(|p| p.into_inner()).clone())
+        .collect();
+
+    let settings_summary = state
+        .store
+        .get_setting("app_settings")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+
+    let peak_rss = current_peak_rss_bytes();
+    let input = edm_core::observability::DiagnosticBundleInput {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        engine_version: env!("CARGO_PKG_VERSION").to_string(),
+        os_info: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        telemetry_history,
+        probe_summary: serde_json::json!({
+            "peak_rss_bytes": peak_rss,
+        }),
+        settings_summary,
+        extra_logs: vec![format!("peak_rss_bytes={:?}", peak_rss)],
+    };
+
+    edm_core::observability::export_diagnostic_bundle(&out_path, &input)
+        .map_err(|e| format!("Failed to export diagnostic bundle: {}", e))?;
+    Ok(out_path.to_string_lossy().into_owned())
+}

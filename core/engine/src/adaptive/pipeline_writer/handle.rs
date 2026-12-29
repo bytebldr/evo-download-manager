@@ -1,4 +1,5 @@
-use super::writer_loop::{join_writer_thread, set_windows_sparse, writer_loop};
+use super::writer_loop::{join_writer_thread, writer_loop};
+use crate::security::set_windows_sparse;
 use super::{
     PipelinedWriterTx, StoredIoError, WriteChunk, WriterCommand, DEFAULT_MAX_BUFFERED_BYTES,
 };

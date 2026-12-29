@@ -51,41 +51,8 @@ impl FileWriter {
         // Pre-allocate if size is known using NTFS sparse allocation when on Windows
         if let Some(size) = total_size {
             #[cfg(windows)]
-            unsafe {
-                use std::os::windows::io::AsRawHandle;
-                const FSCTL_SET_SPARSE: u32 = 0x000900C4;
-                extern "system" {
-                    fn DeviceIoControl(
-                        hDevice: isize,
-                        dwIoControlCode: u32,
-                        lpInBuffer: *const std::ffi::c_void,
-                        nInBufferSize: u32,
-                        lpOutBuffer: *mut std::ffi::c_void,
-                        nOutBufferSize: u32,
-                        lpBytesReturned: *mut u32,
-                        lpOverlapped: *mut std::ffi::c_void,
-                    ) -> i32;
-                }
-
-                let handle = file.as_raw_handle();
-                let mut bytes_returned = 0u32;
-                let ok = DeviceIoControl(
-                    handle as isize,
-                    FSCTL_SET_SPARSE,
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null_mut(),
-                    0,
-                    &mut bytes_returned,
-                    std::ptr::null_mut(),
-                );
-                if ok == 0 {
-                    tracing::warn!(
-                        "FSCTL_SET_SPARSE failed on {:?} ({}); continuing with standard set_len",
-                        part_path,
-                        io::Error::last_os_error()
-                    );
-                }
+            {
+                let _ = crate::security::set_windows_sparse(&file, &part_path);
             }
             file.set_len(size)?;
         }

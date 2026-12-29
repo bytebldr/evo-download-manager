@@ -164,6 +164,134 @@ pub fn check_double_extension(filename: &str) -> Option<String> {
     None
 }
 
+/// Marks a Windows file handle sparse (`FSCTL_SET_SPARSE`) to avoid synchronous NTFS zero-fills.
+#[cfg(windows)]
+pub(crate) fn set_windows_sparse(file: &std::fs::File, part_path: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    const FSCTL_SET_SPARSE: u32 = 0x000900C4;
+    extern "system" {
+        fn DeviceIoControl(
+            hDevice: isize,
+            dwIoControlCode: u32,
+            lpInBuffer: *const std::ffi::c_void,
+            nInBufferSize: u32,
+            lpOutBuffer: *mut std::ffi::c_void,
+            nOutBufferSize: u32,
+            lpBytesReturned: *mut u32,
+            lpOverlapped: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+
+    let handle = file.as_raw_handle();
+    let mut bytes_returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle as isize,
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        warn!(
+            "FSCTL_SET_SPARSE failed on {:?} ({}); continuing with standard set_len",
+            part_path,
+            std::io::Error::last_os_error()
+        );
+        return false;
+    }
+    true
+}
+
+pub(crate) fn is_fat32_limit_exceeded(fs_name: &str, expected_size: u64) -> bool {
+    fs_name.eq_ignore_ascii_case("FAT32") && expected_size > u32::MAX as u64
+}
+
+/// Rejects files >= 4 GiB only on FAT32 volumes (exFAT and NTFS allow larger files).
+pub(crate) fn check_fat32_file_size_limit(
+    target_dir: &Path,
+    expected_size: u64,
+) -> Result<(), String> {
+    if expected_size <= u32::MAX as u64 {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::path::Component;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetVolumeInformationW(
+                lpRootPathName: *const u16,
+                lpVolumeNameBuffer: *mut u16,
+                nVolumeNameSize: u32,
+                lpVolumeSerialNumber: *mut u32,
+                lpMaximumComponentLength: *mut u32,
+                lpFileSystemFlags: *mut u32,
+                lpFileSystemNameBuffer: *mut u16,
+                nFileSystemNameSize: u32,
+            ) -> i32;
+        }
+
+        let probe_path = std::fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
+        let mut root = std::path::PathBuf::new();
+        for comp in probe_path.components() {
+            match comp {
+                Component::Prefix(p) => root.push(p.as_os_str()),
+                Component::RootDir => {
+                    root.push(comp.as_os_str());
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if root.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let mut root_str = root.to_string_lossy().into_owned();
+        if !root_str.ends_with('\\') {
+            root_str.push('\\');
+        }
+        let root_wide: Vec<u16> = std::ffi::OsStr::new(&root_str)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut fs_buf = [0u16; 64];
+        let ok = unsafe {
+            GetVolumeInformationW(
+                root_wide.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs_buf.as_mut_ptr(),
+                fs_buf.len() as u32,
+            )
+        };
+        if ok != 0 {
+            let len = fs_buf.iter().position(|&c| c == 0).unwrap_or(fs_buf.len());
+            let fs_name = String::from_utf16_lossy(&fs_buf[..len]);
+            if is_fat32_limit_exceeded(&fs_name, expected_size) {
+                return Err(format!(
+                    "Destination volume {} uses FAT32, which cannot store files larger than 4 GiB - 1 bytes (requested {} bytes)",
+                    root_str, expected_size
+                ));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target_dir;
+    }
+    Ok(())
+}
+
 /// Checks available free disk space on the drive housing `target_dir` before downloading.
 pub fn check_disk_space(target_dir: &Path, needed_bytes: u64) -> Result<(), String> {
     #[cfg(windows)]
@@ -584,5 +712,14 @@ mod tests {
 
         let valid_https = url::Url::parse("https://mirror.example.org/file.bin").unwrap();
         assert!(validate_redirect_target(&pub_https, &valid_https, false).is_ok());
+    }
+
+    #[test]
+    fn test_fat32_limit_only_blocks_fat32_over_u32_max() {
+        assert!(!is_fat32_limit_exceeded("FAT32", u32::MAX as u64));
+        assert!(is_fat32_limit_exceeded("FAT32", u32::MAX as u64 + 1));
+        assert!(is_fat32_limit_exceeded("fat32", u32::MAX as u64 + 1024));
+        assert!(!is_fat32_limit_exceeded("exFAT", u32::MAX as u64 + 1));
+        assert!(!is_fat32_limit_exceeded("NTFS", u32::MAX as u64 + 1));
     }
 }

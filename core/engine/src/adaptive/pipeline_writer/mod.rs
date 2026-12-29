@@ -37,6 +37,21 @@ impl StoredIoError {
 
     pub(super) fn to_io_error(&self) -> io::Error {
         if let Some(code) = self.raw_os_error {
+            #[cfg(windows)]
+            let is_too_large = code == 223; // ERROR_FILE_TOO_LARGE
+            #[cfg(unix)]
+            let is_too_large = code == 27; // EFBIG
+            #[cfg(not(any(windows, unix)))]
+            let is_too_large = false;
+            if is_too_large {
+                return io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    format!(
+                        "File exceeds filesystem maximum size limit (e.g., 4 GiB on FAT32) [os error {}]",
+                        code
+                    ),
+                );
+            }
             io::Error::from_raw_os_error(code)
         } else {
             io::Error::new(self.kind, self.message.clone())

@@ -118,88 +118,117 @@ pub fn schedule_working_set_trim(delay_ms: u64) {
     });
 }
 
+#[cfg(windows)]
+#[repr(C)]
+struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    th32_process_id: u32,
+    th32_default_heap_id: usize,
+    th32_module_id: u32,
+    cnt_threads: u32,
+    th32_parent_process_id: u32,
+    pc_pri_class_base: i32,
+    dw_flags: u32,
+    sz_exe_file: [u16; 260],
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcess() -> *mut std::ffi::c_void;
+    fn GetCurrentProcessId() -> u32;
+    fn SetProcessWorkingSetSize(
+        h_process: *mut std::ffi::c_void,
+        dw_minimum_working_set_size: usize,
+        dw_maximum_working_set_size: usize,
+    ) -> i32;
+    fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut std::ffi::c_void;
+    fn Process32FirstW(h_snapshot: *mut std::ffi::c_void, lppe: *mut ProcessEntry32W) -> i32;
+    fn Process32NextW(h_snapshot: *mut std::ffi::c_void, lppe: *mut ProcessEntry32W) -> i32;
+    fn OpenProcess(
+        dw_desired_access: u32,
+        b_inherit_handle: i32,
+        dw_process_id: u32,
+    ) -> *mut std::ffi::c_void;
+    fn TerminateProcess(h_process: *mut std::ffi::c_void, u_exit_code: u32) -> i32;
+    fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+}
+
+/// Iterates running Windows processes via one shared `CreateToolhelp32Snapshot` helper.
+#[cfg(windows)]
+fn for_each_process(mut f: impl FnMut(u32, u32, &str)) -> Result<(), String> {
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap.is_null() || snap as isize == -1 {
+        return Err("Failed to create process snapshot".to_string());
+    }
+    let mut pe: ProcessEntry32W = unsafe { std::mem::zeroed() };
+    pe.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+    if unsafe { Process32FirstW(snap, &mut pe) } != 0 {
+        loop {
+            let len = pe
+                .sz_exe_file
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(pe.sz_exe_file.len());
+            let name = String::from_utf16_lossy(&pe.sz_exe_file[..len]);
+            f(pe.th32_process_id, pe.th32_parent_process_id, &name);
+            if unsafe { Process32NextW(snap, &mut pe) } == 0 {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    Ok(())
+}
+
+/// Terminates non-self Windows processes matching any exact lowercase executable name.
+#[cfg(windows)]
+pub(crate) fn terminate_processes_by_name(target_names: &[&str]) -> Result<Vec<(String, u32)>, String> {
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    let current_pid = unsafe { GetCurrentProcessId() };
+    let mut terminated = Vec::new();
+    for_each_process(|pid, _ppid, raw_name| {
+        if pid == 0 || pid == current_pid {
+            return;
+        }
+        let name = raw_name.to_lowercase();
+        if target_names.iter().any(|&t| t == name) {
+            let proc_handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+            if !proc_handle.is_null() {
+                let _ = unsafe { TerminateProcess(proc_handle, 0) };
+                let _ = unsafe { CloseHandle(proc_handle) };
+                terminated.push((name, pid));
+            }
+        }
+    })?;
+    Ok(terminated)
+}
+
 /// Asks the Windows memory manager to trim unused working-set pages from the
 /// current process AND its child WebView2 processes, reclaiming memory after
 /// windows are destroyed, minimized, or transitioning into idle/background states.
 pub fn trim_process_working_set() -> bool {
     #[cfg(windows)]
     {
-        #[repr(C)]
-        struct ProcessEntry32W {
-            dw_size: u32,
-            cnt_usage: u32,
-            th32_process_id: u32,
-            th32_default_heap_id: usize,
-            th32_module_id: u32,
-            cnt_threads: u32,
-            th32_parent_process_id: u32,
-            pc_pri_class_base: i32,
-            dw_flags: u32,
-            sz_exe_file: [u16; 260],
-        }
-
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GetCurrentProcess() -> *mut std::ffi::c_void;
-            fn GetCurrentProcessId() -> u32;
-            fn SetProcessWorkingSetSize(
-                h_process: *mut std::ffi::c_void,
-                dw_minimum_working_set_size: usize,
-                dw_maximum_working_set_size: usize,
-            ) -> i32;
-            fn CreateToolhelp32Snapshot(
-                dw_flags: u32,
-                th32_process_id: u32,
-            ) -> *mut std::ffi::c_void;
-            fn Process32FirstW(
-                h_snapshot: *mut std::ffi::c_void,
-                lppe: *mut ProcessEntry32W,
-            ) -> i32;
-            fn Process32NextW(h_snapshot: *mut std::ffi::c_void, lppe: *mut ProcessEntry32W)
-                -> i32;
-            fn OpenProcess(
-                dw_desired_access: u32,
-                b_inherit_handle: i32,
-                dw_process_id: u32,
-            ) -> *mut std::ffi::c_void;
-            fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
-        }
-
-        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
         const PROCESS_SET_QUOTA: u32 = 0x0100;
         const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
 
-        unsafe {
-            let self_ok =
-                SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0;
-
-            let my_pid = GetCurrentProcessId();
-            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if !snap.is_null() && snap as isize != -1 {
-                let mut pe: ProcessEntry32W = std::mem::zeroed();
-                pe.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
-                if Process32FirstW(snap, &mut pe) != 0 {
-                    loop {
-                        if pe.th32_parent_process_id == my_pid {
-                            let h_child = OpenProcess(
-                                PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION,
-                                0,
-                                pe.th32_process_id,
-                            );
-                            if !h_child.is_null() {
-                                let _ = SetProcessWorkingSetSize(h_child, usize::MAX, usize::MAX);
-                                let _ = CloseHandle(h_child);
-                            }
-                        }
-                        if Process32NextW(snap, &mut pe) == 0 {
-                            break;
-                        }
-                    }
+        let self_ok =
+            unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) } != 0;
+        let my_pid = unsafe { GetCurrentProcessId() };
+        let _ = for_each_process(|pid, ppid, _name| {
+            if ppid == my_pid {
+                let h_child =
+                    unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, 0, pid) };
+                if !h_child.is_null() {
+                    let _ = unsafe { SetProcessWorkingSetSize(h_child, usize::MAX, usize::MAX) };
+                    let _ = unsafe { CloseHandle(h_child) };
                 }
-                let _ = CloseHandle(snap);
             }
-            self_ok
-        }
+        });
+        self_ok
     }
     #[cfg(not(windows))]
     {

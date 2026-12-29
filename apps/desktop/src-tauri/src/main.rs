@@ -1005,7 +1005,8 @@ fn main() {
             save_automation_config,
             test_automation_webhook,
             trim_idle_webview_memory,
-            take_pending_add_download
+            take_pending_add_download,
+            export_diagnostic_bundle
         ])
         .build(tauri::generate_context!())
         .expect("error while building EDM desktop application")

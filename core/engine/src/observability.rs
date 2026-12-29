@@ -77,34 +77,71 @@ pub fn redact_secrets(input: &str) -> String {
     }
     out.push_str(rest);
 
-    // 2. Redact known token prefixes and header patterns
+    // 2. Redact known token prefixes and header patterns (ASCII case-insensitive)
     let mut cleaned = out;
     for prefix in [
         "Bearer ",
-        "bearer ",
         "ghp_",
         "github_pat_",
         "hf_",
         "Cookie:",
-        "cookie:",
         "Set-Cookie:",
-        "set-cookie:",
         "Authorization:",
-        "authorization:",
+        "Proxy-Authorization:",
+        "X-Api-Key:",
+        "X-Auth-Token:",
+        "x-edm-token:",
+        "x-edm-token=",
         "--rpc-secret=",
     ] {
         cleaned = redact_token_prefix(&cleaned, prefix);
     }
-    cleaned
+    redact_user_paths(&cleaned)
+}
+
+fn redact_user_paths(input: &str) -> String {
+    let mut out = input.to_string();
+    for (marker, seps) in [
+        ("\\Users\\", ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
+        ("\\\\Users\\\\", ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
+        ("/Users/", ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
+        ("/home/", ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
+    ] {
+        let lower_marker = marker.to_ascii_lowercase();
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut cursor = 0;
+        let lower = out.to_ascii_lowercase();
+        while let Some(rel) = lower[cursor..].find(&lower_marker) {
+            let idx = cursor + rel;
+            rebuilt.push_str(&out[cursor..idx]);
+            rebuilt.push_str(&out[idx..idx + marker.len()]);
+            let name_start = idx + marker.len();
+            let name_end = out[name_start..]
+                .find(|c: char| seps.contains(&c))
+                .map(|r| name_start + r)
+                .unwrap_or(out.len());
+            if name_end > name_start {
+                rebuilt.push_str("[USER]");
+                cursor = name_end;
+            } else {
+                cursor = name_start;
+            }
+        }
+        rebuilt.push_str(&out[cursor..]);
+        out = rebuilt;
+    }
+    out
 }
 
 fn redact_token_prefix(input: &str, prefix: &str) -> String {
+    let lower_input = input.to_ascii_lowercase();
+    let lower_prefix = prefix.to_ascii_lowercase();
     let mut result = String::with_capacity(input.len());
     let mut cursor = 0;
-    while let Some(rel) = input[cursor..].find(prefix) {
+    while let Some(rel) = lower_input[cursor..].find(&lower_prefix) {
         let idx = cursor + rel;
         result.push_str(&input[cursor..idx]);
-        result.push_str(prefix);
+        result.push_str(&input[idx..idx + prefix.len()]);
         let val_start = idx + prefix.len();
         let val_slice = &input[val_start..];
         let val_end = if prefix.ends_with(':') || prefix.ends_with(' ') {
@@ -356,5 +393,33 @@ mod tests {
         assert!(redacted.contains("http://[REDACTED]@plain.example.com/b?[REDACTED_QUERY]"));
         assert!(redacted.contains("ftp://[REDACTED]@ftp.example.com/c?[REDACTED_QUERY]"));
         assert!(redacted.contains("sftp://[REDACTED]@sftp.example.com/d"));
+    }
+
+    #[test]
+    fn test_redaction_case_insensitive_headers_and_user_paths() {
+        let raw = "BEARER top_secret_b\n\
+                   PROXY-AUTHORIZATION: Basic dXNlcjpwYXNz\n\
+                   X-API-KEY: api_secret_123\n\
+                   X-Auth-Token: auth_secret_456\n\
+                   x-edm-token: edm_tok_789\n\
+                   path=C:\\Users\\Alice\\Downloads\\file.zip\n\
+                   json=\"C:\\\\Users\\\\Bob\\\\doc.pdf\"\n\
+                   nix=/home/charlie/a.bin";
+        let redacted = redact_secrets(raw);
+        for leak in [
+            "top_secret_b",
+            "dXNlcjpwYXNz",
+            "api_secret_123",
+            "auth_secret_456",
+            "edm_tok_789",
+            "Alice",
+            "Bob",
+            "charlie",
+        ] {
+            assert!(!redacted.contains(leak), "leaked '{leak}' in: {redacted}");
+        }
+        assert!(redacted.contains("\\Users\\[USER]\\Downloads\\file.zip"));
+        assert!(redacted.contains("\\\\Users\\\\[USER]\\\\doc.pdf"));
+        assert!(redacted.contains("/home/[USER]/a.bin"));
     }
 }

@@ -38,97 +38,19 @@ pub fn get_update_dir() -> PathBuf {
     }
 }
 
-#[cfg(windows)]
-extern "system" {
-    fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> *mut std::ffi::c_void;
-    fn Process32FirstW(hSnapshot: *mut std::ffi::c_void, lppe: *mut PROCESSENTRY32W) -> i32;
-    fn Process32NextW(hSnapshot: *mut std::ffi::c_void, lppe: *mut PROCESSENTRY32W) -> i32;
-    fn OpenProcess(
-        dwDesiredAccess: u32,
-        bInheritHandle: i32,
-        dwProcessId: u32,
-    ) -> *mut std::ffi::c_void;
-    fn TerminateProcess(hProcess: *mut std::ffi::c_void, uExitCode: u32) -> i32;
-    fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
-}
-
-#[cfg(windows)]
-const TH32CS_SNAPPROCESS: u32 = 0x00000002;
-#[cfg(windows)]
-const PROCESS_TERMINATE: u32 = 0x0001;
-#[cfg(windows)]
-const INVALID_HANDLE_VALUE: *mut std::ffi::c_void = -1isize as *mut std::ffi::c_void;
-
-#[cfg(windows)]
-#[repr(C)]
-#[allow(non_snake_case)]
-struct PROCESSENTRY32W {
-    dwSize: u32,
-    cntUsage: u32,
-    th32ProcessID: u32,
-    th32DefaultHeapID: usize,
-    th32ModuleID: u32,
-    cntThreads: u32,
-    th32ParentProcessID: u32,
-    pcPriClassBase: i32,
-    dwFlags: u32,
-    szExeFile: [u16; 260],
-}
-
 pub fn kill_zombie_update_processes() {
     append_update_log("Sweeping and terminating zombie update processes...");
 
     #[cfg(windows)]
     {
-        unsafe {
-            let current_pid = std::process::id();
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot != INVALID_HANDLE_VALUE {
-                let mut entry = PROCESSENTRY32W {
-                    dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-                    cntUsage: 0,
-                    th32ProcessID: 0,
-                    th32DefaultHeapID: 0,
-                    th32ModuleID: 0,
-                    cntThreads: 0,
-                    th32ParentProcessID: 0,
-                    pcPriClassBase: 0,
-                    dwFlags: 0,
-                    szExeFile: [0; 260],
-                };
-
-                let target_names = ["edm_update_installer.exe", "edm_setup.exe"];
-
-                if Process32FirstW(snapshot, &mut entry) != 0 {
-                    loop {
-                        let pid = entry.th32ProcessID;
-                        if pid != current_pid && pid != 0 {
-                            let len = entry
-                                .szExeFile
-                                .iter()
-                                .position(|&c| c == 0)
-                                .unwrap_or(entry.szExeFile.len());
-                            let name =
-                                String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
-                            // Match exact known updater executable names only (avoid killing unrelated edm_setup*/edm_update* processes).
-                            if target_names.iter().any(|&t| t == name) {
-                                let proc_handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                                if !proc_handle.is_null() {
-                                    let _ = TerminateProcess(proc_handle, 0);
-                                    CloseHandle(proc_handle);
-                                    append_update_log(&format!(
-                                        "Terminated zombie update process: {} (PID: {})",
-                                        name, pid
-                                    ));
-                                }
-                            }
-                        }
-                        if Process32NextW(snapshot, &mut entry) == 0 {
-                            break;
-                        }
-                    }
-                }
-                CloseHandle(snapshot);
+        if let Ok(terminated) =
+            crate::os::terminate_processes_by_name(&["edm_update_installer.exe", "edm_setup.exe"])
+        {
+            for (name, pid) in terminated {
+                append_update_log(&format!(
+                    "Terminated zombie update process: {} (PID: {})",
+                    name, pid
+                ));
             }
         }
 

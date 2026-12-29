@@ -113,32 +113,6 @@ extern "system" {
         riid: *const Guid,
         ppv: *mut *mut c_void,
     ) -> i32;
-
-    fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> *mut c_void;
-    fn Process32FirstW(hSnapshot: *mut c_void, lppe: *mut PROCESSENTRY32W) -> i32;
-    fn Process32NextW(hSnapshot: *mut c_void, lppe: *mut PROCESSENTRY32W) -> i32;
-    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut c_void;
-    fn TerminateProcess(hProcess: *mut c_void, uExitCode: u32) -> i32;
-    fn CloseHandle(hObject: *mut c_void) -> i32;
-    fn GetCurrentProcessId() -> u32;
-}
-
-const TH32CS_SNAPPROCESS: u32 = 0x00000002;
-const PROCESS_TERMINATE: u32 = 0x0001;
-const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
-
-#[repr(C)]
-struct PROCESSENTRY32W {
-    dwSize: u32,
-    cntUsage: u32,
-    th32ProcessID: u32,
-    th32DefaultHeapID: usize,
-    th32ModuleID: u32,
-    cntThreads: u32,
-    th32ParentProcessID: u32,
-    pcPriClassBase: i32,
-    dwFlags: u32,
-    szExeFile: [u16; 260],
 }
 
 fn to_wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -238,56 +212,13 @@ pub fn create_com_shortcut(
 
 /// Terminate sibling EDM and NMH processes via Win32 Toolhelp snapshot without child process flashing.
 pub fn terminate_sibling_instances() -> Result<(), String> {
-    unsafe {
-        let current_pid = GetCurrentProcessId();
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return Err("Failed to create process snapshot".to_string());
-        }
-
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            cntUsage: 0,
-            th32ProcessID: 0,
-            th32DefaultHeapID: 0,
-            th32ModuleID: 0,
-            cntThreads: 0,
-            th32ParentProcessID: 0,
-            pcPriClassBase: 0,
-            dwFlags: 0,
-            szExeFile: [0; 260],
-        };
-
-        let target_names = ["edm.exe", "edm-desktop-app.exe", "edm-nmh.exe"];
-
-        if Process32FirstW(snapshot, &mut entry) != 0 {
-            loop {
-                let pid = entry.th32ProcessID;
-                if pid != current_pid && pid != 0 {
-                    let len = entry
-                        .szExeFile
-                        .iter()
-                        .position(|&c| c == 0)
-                        .unwrap_or(entry.szExeFile.len());
-                    let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
-                    if target_names.iter().any(|&t| t == name) {
-                        let proc_handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                        if !proc_handle.is_null() {
-                            let _ = TerminateProcess(proc_handle, 0);
-                            CloseHandle(proc_handle);
-                        }
-                    }
-                }
-                if Process32NextW(snapshot, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-
-        CloseHandle(snapshot);
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        Ok(())
-    }
+    let _ = crate::os::terminate_processes_by_name(&[
+        "edm.exe",
+        "edm-desktop-app.exe",
+        "edm-nmh.exe",
+    ])?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Ok(())
 }
 
 /// Check if any file in the given paths is currently locked by a running process.

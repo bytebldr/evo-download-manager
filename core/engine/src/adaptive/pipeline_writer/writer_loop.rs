@@ -3,7 +3,6 @@ use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 
@@ -26,48 +25,6 @@ pub(super) fn join_writer_thread(
             )))
         }
     }
-}
-
-#[cfg(windows)]
-pub(super) fn set_windows_sparse(file: &File, part_path: &Path) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    const FSCTL_SET_SPARSE: u32 = 0x000900C4;
-    extern "system" {
-        fn DeviceIoControl(
-            hDevice: isize,
-            dwIoControlCode: u32,
-            lpInBuffer: *const std::ffi::c_void,
-            nInBufferSize: u32,
-            lpOutBuffer: *mut std::ffi::c_void,
-            nOutBufferSize: u32,
-            lpBytesReturned: *mut u32,
-            lpOverlapped: *mut std::ffi::c_void,
-        ) -> i32;
-    }
-
-    let handle = file.as_raw_handle();
-    let mut bytes_returned = 0u32;
-    let ok = unsafe {
-        DeviceIoControl(
-            handle as isize,
-            FSCTL_SET_SPARSE,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        tracing::warn!(
-            "FSCTL_SET_SPARSE failed on {:?} ({}); continuing with standard set_len",
-            part_path,
-            io::Error::last_os_error()
-        );
-        return false;
-    }
-    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -349,6 +306,9 @@ fn flush_staging(
                 if using_scratch {
                     write_all_at_offset(file, run_start, scratch)?;
                     scratch.clear();
+                    if scratch.capacity() > 4 * 1024 * 1024 {
+                        scratch.shrink_to(2 * 1024 * 1024);
+                    }
                     using_scratch = false;
                 } else if let Some(first) = single_chunk.take() {
                     write_all_at_offset(file, run_start, &first)?;
@@ -364,6 +324,9 @@ fn flush_staging(
         if using_scratch {
             write_all_at_offset(file, run_start, scratch)?;
             scratch.clear();
+            if scratch.capacity() > 4 * 1024 * 1024 {
+                scratch.shrink_to(2 * 1024 * 1024);
+            }
             coalesced_ops.fetch_add(1, Ordering::Relaxed);
         } else if let Some(first) = single_chunk.take() {
             write_all_at_offset(file, run_start, &first)?;

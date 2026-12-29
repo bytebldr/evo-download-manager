@@ -71,3 +71,19 @@ async fn test_duplicate_offset_keeps_longer_slice_without_early_flush() {
     let content = std::fs::read(&final_path).unwrap();
     assert_eq!(&content, b"LONGER_SLICE_123");
 }
+
+#[test]
+fn test_stored_io_error_maps_file_too_large() {
+    #[cfg(windows)]
+    let raw_code = 223;
+    #[cfg(unix)]
+    let raw_code = 27;
+    let err = StoredIoError {
+        raw_os_error: Some(raw_code),
+        kind: io::ErrorKind::Other,
+        message: "too large".into(),
+    }
+    .to_io_error();
+    assert_eq!(err.kind(), io::ErrorKind::FileTooLarge);
+    assert!(err.to_string().contains("FAT32"));
+}
