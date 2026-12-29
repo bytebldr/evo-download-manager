@@ -107,7 +107,9 @@ pub(super) fn build_update_client(
             return attempt.error("Blocked non-HTTPS update redirect");
         }
         if let Some(prev) = attempt.previous().last() {
-            if let Err(err) = edm_core::security::validate_redirect_target(prev, attempt.url(), false) {
+            if let Err(err) =
+                edm_core::security::validate_redirect_target(prev, attempt.url(), false)
+            {
                 return attempt.error(err);
             }
         }
@@ -125,9 +127,8 @@ pub(super) fn build_update_client(
 }
 
 pub(super) fn extract_version_from_release_url(url: &str) -> Option<String> {
-    let rest = url.strip_prefix(
-        "https://github.com/bytebldr/evo-download-manager/releases/download/",
-    )?;
+    let rest =
+        url.strip_prefix("https://github.com/bytebldr/evo-download-manager/releases/download/")?;
     let (tag, asset) = rest.split_once('/')?;
     if tag.is_empty() || asset.is_empty() {
         return None;
@@ -205,10 +206,11 @@ fn cmp_prerelease(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
 
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
     match (parse_version(latest), parse_version(current)) {
-        (Some(l), Some(c)) => l
-            .cmp(&c)
-            .then_with(|| cmp_prerelease(parse_prerelease(latest), parse_prerelease(current)))
-            == std::cmp::Ordering::Greater,
+        (Some(l), Some(c)) => {
+            l.cmp(&c)
+                .then_with(|| cmp_prerelease(parse_prerelease(latest), parse_prerelease(current)))
+                == std::cmp::Ordering::Greater
+        }
         _ => false,
     }
 }

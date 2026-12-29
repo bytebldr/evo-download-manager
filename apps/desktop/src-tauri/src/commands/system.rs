@@ -160,7 +160,8 @@ fn current_peak_rss_bytes() -> Option<u64> {
 
         let mut counters: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
         counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
-        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
         (ok != 0).then_some(counters.peak_working_set_size as u64)
     }
     #[cfg(not(windows))]
@@ -184,7 +185,12 @@ pub fn export_diagnostic_bundle(state: State<'_, AppState>) -> Result<String, St
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .values()
-        .filter_map(|h| h.telemetry.lock().unwrap_or_else(|p| p.into_inner()).clone())
+        .filter_map(|h| {
+            h.telemetry
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        })
         .collect();
 
     let settings_summary = state

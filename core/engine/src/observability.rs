@@ -102,10 +102,22 @@ pub fn redact_secrets(input: &str) -> String {
 fn redact_user_paths(input: &str) -> String {
     let mut out = input.to_string();
     for (marker, seps) in [
-        ("\\Users\\", ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
-        ("\\\\Users\\\\", ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
-        ("/Users/", ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
-        ("/home/", ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')']),
+        (
+            "\\Users\\",
+            ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')'],
+        ),
+        (
+            "\\\\Users\\\\",
+            ['\\', '/', '"', '\'', ' ', '\r', '\n', ',', ';', ')'],
+        ),
+        (
+            "/Users/",
+            ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')'],
+        ),
+        (
+            "/home/",
+            ['/', '\\', '"', '\'', ' ', '\r', '\n', ',', ';', ')'],
+        ),
     ] {
         let lower_marker = marker.to_ascii_lowercase();
         let mut rebuilt = String::with_capacity(out.len());

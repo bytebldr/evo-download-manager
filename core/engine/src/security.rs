@@ -238,7 +238,8 @@ pub(crate) fn check_fat32_file_size_limit(
             ) -> i32;
         }
 
-        let probe_path = std::fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
+        let probe_path =
+            std::fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
         let mut root = std::path::PathBuf::new();
         for comp in probe_path.components() {
             match comp {
@@ -400,8 +401,8 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
         let ads_path_str = format!("{}:Zone.Identifier", file_path.to_string_lossy());
         let mut content = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
         if let Some(url) = source_url {
-            let redacted = crate::observability::redact_secrets(url)
-                .replace(['\r', '\n', '\0'], "");
+            let redacted =
+                crate::observability::redact_secrets(url).replace(['\r', '\n', '\0'], "");
             content.push_str(&format!("HostUrl={}\r\n", redacted));
         }
 

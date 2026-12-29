@@ -89,8 +89,10 @@ fn test_open_sets_user_version_and_backs_up_unversioned_db() {
     let db_path = dir.join("store.db");
     {
         let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch("CREATE TABLE legacy_note (k TEXT PRIMARY KEY); INSERT INTO legacy_note VALUES ('ok');")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE legacy_note (k TEXT PRIMARY KEY); INSERT INTO legacy_note VALUES ('ok');",
+        )
+        .unwrap();
     }
 
     let store = Store::open(&db_path).expect("migrate legacy db");
@@ -101,7 +103,11 @@ fn test_open_sets_user_version_and_backs_up_unversioned_db() {
         .unwrap();
     assert_eq!(ver, SCHEMA_VERSION);
     let backup = db_path.with_extension(format!("pre-v{}.bak", SCHEMA_VERSION));
-    assert!(backup.exists(), "expected pre-migration backup {:?}", backup);
+    assert!(
+        backup.exists(),
+        "expected pre-migration backup {:?}",
+        backup
+    );
 
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);

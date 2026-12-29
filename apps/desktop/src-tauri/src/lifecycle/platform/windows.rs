@@ -212,11 +212,8 @@ pub fn create_com_shortcut(
 
 /// Terminate sibling EDM and NMH processes via Win32 Toolhelp snapshot without child process flashing.
 pub fn terminate_sibling_instances() -> Result<(), String> {
-    let _ = crate::os::terminate_processes_by_name(&[
-        "edm.exe",
-        "edm-desktop-app.exe",
-        "edm-nmh.exe",
-    ])?;
+    let _ =
+        crate::os::terminate_processes_by_name(&["edm.exe", "edm-desktop-app.exe", "edm-nmh.exe"])?;
     std::thread::sleep(std::time::Duration::from_millis(300));
     Ok(())
 }

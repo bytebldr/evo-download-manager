@@ -185,7 +185,9 @@ fn for_each_process(mut f: impl FnMut(u32, u32, &str)) -> Result<(), String> {
 
 /// Terminates non-self Windows processes matching any exact lowercase executable name.
 #[cfg(windows)]
-pub(crate) fn terminate_processes_by_name(target_names: &[&str]) -> Result<Vec<(String, u32)>, String> {
+pub(crate) fn terminate_processes_by_name(
+    target_names: &[&str],
+) -> Result<Vec<(String, u32)>, String> {
     const PROCESS_TERMINATE: u32 = 0x0001;
     let current_pid = unsafe { GetCurrentProcessId() };
     let mut terminated = Vec::new();

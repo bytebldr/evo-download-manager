@@ -1,8 +1,8 @@
 use super::writer_loop::{join_writer_thread, writer_loop};
-use crate::security::set_windows_sparse;
 use super::{
     PipelinedWriterTx, StoredIoError, WriteChunk, WriterCommand, DEFAULT_MAX_BUFFERED_BYTES,
 };
+use crate::security::set_windows_sparse;
 use bytes::Bytes;
 use std::fs::OpenOptions;
 use std::io;

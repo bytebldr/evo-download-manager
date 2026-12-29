@@ -183,7 +183,11 @@ pub(super) async fn verify_release_sha256(
     ))
 }
 
-fn parse_sha256_for_asset(content: &str, asset_name: &str, allow_bare_hash: bool) -> Option<String> {
+fn parse_sha256_for_asset(
+    content: &str,
+    asset_name: &str,
+    allow_bare_hash: bool,
+) -> Option<String> {
     let is_hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     for line in content.lines() {
         let trimmed = line.trim();
@@ -230,9 +234,6 @@ mod tests {
             parse_sha256_for_asset(&manifest, "EDM_0.2.6_x64-setup.exe", false),
             Some(hash)
         );
-        assert_eq!(
-            parse_sha256_for_asset(&manifest, "other.exe", false),
-            None
-        );
+        assert_eq!(parse_sha256_for_asset(&manifest, "other.exe", false), None);
     }
 }
