@@ -9,6 +9,9 @@ pub async fn probe_media(url: &str) -> Result<MediaProbeResult, String> {
 
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
+        .dns_resolver(std::sync::Arc::new(edm_core::security::SafeDnsResolver {
+            allow_loopback: false,
+        }))
         .redirect(crate::os::safe_redirect_policy())
         .build()
         .map_err(|e| e.to_string())?;

@@ -242,13 +242,24 @@ impl PipelinedWriterHandle {
         }
 
         if let Some((algo, expected_hex)) = expected_hash {
-            let checksums = crate::verify::MultiHasher::compute_file(&self.part_path)?;
             let actual_hex = match algo.to_ascii_lowercase().as_str() {
-                "sha256" | "sha-256" => Some(checksums.sha256),
-                "sha1" | "sha-1" => Some(checksums.sha1),
-                "md5" => Some(checksums.md5),
-                "crc32" => Some(checksums.crc32),
-                _ => None,
+                "sha512" | "sha-512" => Some(crate::verify::compute_sha512_file(&self.part_path)?),
+                "sha256" | "sha-256" => {
+                    Some(crate::verify::MultiHasher::compute_file(&self.part_path)?.sha256)
+                }
+                "sha1" | "sha-1" => {
+                    Some(crate::verify::MultiHasher::compute_file(&self.part_path)?.sha1)
+                }
+                "md5" => Some(crate::verify::MultiHasher::compute_file(&self.part_path)?.md5),
+                "crc32" => Some(crate::verify::MultiHasher::compute_file(&self.part_path)?.crc32),
+                other => {
+                    tracing::warn!(
+                        "Unsupported checksum algorithm '{}' on {:?}; skipping pre-rename verification",
+                        other,
+                        self.part_path
+                    );
+                    None
+                }
             };
             if let Some(actual) = actual_hex {
                 if !actual.eq_ignore_ascii_case(expected_hex.trim()) {
@@ -287,20 +298,8 @@ impl PipelinedWriterHandle {
             let _ = std::fs::remove_file(&bak);
         }
 
-        // Attach Mark-of-the-Web (ZoneId=3) on Windows without leaking signed query tokens.
-        #[cfg(windows)]
-        if let Some(source_url) = referer_or_url {
-            use std::io::Write;
-            let redacted_source = source_url.split('?').next().unwrap_or(source_url);
-            let zone_path = format!("{}:Zone.Identifier", self.final_path.display());
-            if let Ok(mut zone_file) = std::fs::File::create(&zone_path) {
-                let _ = writeln!(
-                    zone_file,
-                    "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}",
-                    redacted_source
-                );
-            }
-        }
+        // Attach Mark-of-the-Web (ZoneId=3) via shared redacting/CRLF-safe helper.
+        let _ = crate::security::apply_mark_of_the_web(&self.final_path, referer_or_url);
 
         Ok(self.final_path.clone())
     }

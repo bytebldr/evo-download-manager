@@ -1,7 +1,7 @@
 use md5::Md5;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
@@ -27,7 +27,7 @@ pub fn parse_digest_header(header_val: &str) -> Option<(String, String)> {
         let trimmed = part.trim();
         if let Some((alg, val)) = trimmed.split_once('=') {
             let norm_alg = alg.trim().to_ascii_lowercase().replace('-', "");
-            if matches!(norm_alg.as_str(), "sha256" | "sha1" | "md5") {
+            if matches!(norm_alg.as_str(), "sha256" | "sha512" | "sha1" | "md5") {
                 return Some((norm_alg, val.trim().trim_matches(':').to_string()));
             }
         }
@@ -347,6 +347,21 @@ impl MultiHasher {
     }
 }
 
+/// Computes a lowercase hex SHA-512 digest without altering `FileChecksums`.
+pub fn compute_sha512_file(path: &Path) -> io::Result<String> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut hasher = Sha512::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
 fn update_crc32(mut crc: u32, bytes: &[u8]) -> u32 {
     const TABLE: [u32; 256] = generate_crc32_table();
     for &b in bytes {
@@ -394,5 +409,16 @@ mod tests {
             "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225"
         );
         assert_eq!(sums.file_size, 9);
+    }
+
+    #[test]
+    fn test_compute_sha512_file_standard_vector() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("vec.bin");
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(
+            compute_sha512_file(&p).unwrap(),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
     }
 }

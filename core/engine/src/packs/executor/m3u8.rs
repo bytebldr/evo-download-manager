@@ -56,6 +56,9 @@ impl PackExecutor {
                 resp.status().as_u16()
             ));
         }
+        if let Ok(base) = url::Url::parse(&task.url) {
+            crate::security::validate_redirect_target(&base, resp.url(), false)?;
+        }
 
         let manifest_text = read_text_bounded(resp, MAX_MANIFEST_BYTES).await?;
 
@@ -77,6 +80,9 @@ impl PackExecutor {
                     "M3U8 variant playlist returned HTTP {}",
                     sub_resp.status().as_u16()
                 ));
+            }
+            if let Ok(base) = url::Url::parse(&best_variant.url) {
+                crate::security::validate_redirect_target(&base, sub_resp.url(), false)?;
             }
             let sub_text = read_text_bounded(sub_resp, MAX_MANIFEST_BYTES).await?;
             M3u8Pack::parse_media_playlist(&sub_text, &best_variant.url)?

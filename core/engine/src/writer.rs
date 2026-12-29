@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
@@ -128,7 +128,7 @@ impl FileWriter {
 
         #[cfg(not(any(windows, unix)))]
         {
-            use std::io::{Seek, SeekFrom};
+            use std::io::{Seek, SeekFrom, Write};
             let mut file_ref = &*file;
             (&file_ref).seek(SeekFrom::Start(offset))?;
             (&file_ref).write_all(data)?;
@@ -179,33 +179,11 @@ impl FileWriter {
 
         std::fs::rename(&self.part_path, &self.final_path)?;
 
-        // Attach Windows Mark-of-the-Web (Zone.Identifier) without signed query tokens or CRLF.
-        #[cfg(windows)]
-        if let Some(source_url) = referer_or_url {
-            let safe_source: String = source_url
-                .split('?')
-                .next()
-                .unwrap_or(source_url)
-                .chars()
-                .filter(|c| *c != '\r' && *c != '\n')
-                .collect();
-            let zone_stream_path = format!("{}:Zone.Identifier", self.final_path.to_string_lossy());
-            if let Ok(mut zone_file) = File::create(zone_path_str(&zone_stream_path)) {
-                let _ = writeln!(
-                    zone_file,
-                    "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}",
-                    safe_source
-                );
-            }
-        }
+        // Attach Windows Mark-of-the-Web (Zone.Identifier) via shared redacting/CRLF-safe helper.
+        let _ = crate::security::apply_mark_of_the_web(&self.final_path, referer_or_url);
 
         Ok(self.final_path.clone())
     }
-}
-
-#[cfg(windows)]
-fn zone_path_str(s: &str) -> &str {
-    s
 }
 
 #[cfg(test)]

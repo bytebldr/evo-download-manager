@@ -92,9 +92,15 @@ pub struct Store {
     conn: Arc<Mutex<Connection>>,
 }
 
+const SCHEMA_VERSION: i64 = 1;
+
 impl Store {
     pub fn open<P: AsRef<Path>>(path: P) -> std::result::Result<Self, StoreError> {
-        let conn = Connection::open(path)?;
+        let db_path = path.as_ref();
+        let existed_non_empty = std::fs::metadata(db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        let conn = Connection::open(db_path)?;
         conn.execute_batch(
             r#"
             PRAGMA journal_mode = WAL;
@@ -103,6 +109,19 @@ impl Store {
             PRAGMA foreign_keys = ON;
             "#,
         )?;
+
+        let current_ver: i64 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if existed_non_empty && current_ver < SCHEMA_VERSION {
+            let backup_path = db_path.with_extension(format!("pre-v{}.bak", SCHEMA_VERSION));
+            if !backup_path.exists() {
+                if let Err(e) = std::fs::copy(db_path, &backup_path) {
+                    eprintln!(
+                        "[edm-store] Failed to snapshot database {:?} before migration: {}",
+                        db_path, e
+                    );
+                }
+            }
+        }
 
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -244,6 +263,7 @@ impl Store {
                 Err(e) => return Err(e.into()),
             }
         }
+        conn.execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION))?;
         Ok(())
     }
 

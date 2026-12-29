@@ -80,6 +80,32 @@ fn get_db_path() -> PathBuf {
     }
 }
 
+fn show_fatal_db_error(msg: &str) {
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut std::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                utype: u32,
+            ) -> i32;
+        }
+        let text: Vec<u16> = std::ffi::OsStr::new(msg)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let caption: Vec<u16> = std::ffi::OsStr::new("EDM Database Error")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10);
+    }
+    eprintln!("{}", msg);
+}
+
 fn open_persistent_store() -> Store {
     let path = get_db_path();
     match Store::open(&path) {
@@ -91,14 +117,22 @@ fn open_persistent_store() -> Store {
                 first_err
             );
             std::thread::sleep(std::time::Duration::from_millis(250));
-            Store::open(&path).unwrap_or_else(|e| {
-                tracing::error!(
-                    "Failed to open persistent store at {:?}: {}; falling back to in-memory store",
-                    path,
-                    e
-                );
-                Store::open_in_memory().expect("Failed to open fallback in-memory store")
-            })
+            match Store::open(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::error!(
+                        "Failed to open persistent store at {:?}: {}; refusing silent in-memory fallback to protect user data",
+                        path,
+                        e
+                    );
+                    show_fatal_db_error(&format!(
+                        "EDM could not open its database at:\n{}\n\nYour existing file was left untouched.\nError: {}",
+                        path.display(),
+                        e
+                    ));
+                    std::process::exit(1);
+                }
+            }
         }
     }
 }

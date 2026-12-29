@@ -83,6 +83,31 @@ fn test_store_creation_and_migration() {
 }
 
 #[test]
+fn test_open_sets_user_version_and_backs_up_unversioned_db() {
+    let dir = std::env::temp_dir().join(format!("edm_store_mig_{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("store.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE legacy_note (k TEXT PRIMARY KEY); INSERT INTO legacy_note VALUES ('ok');")
+            .unwrap();
+    }
+
+    let store = Store::open(&db_path).expect("migrate legacy db");
+    let ver: i64 = store
+        .lock_conn()
+        .unwrap()
+        .query_row("PRAGMA user_version;", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, SCHEMA_VERSION);
+    let backup = db_path.with_extension(format!("pre-v{}.bak", SCHEMA_VERSION));
+    assert!(backup.exists(), "expected pre-migration backup {:?}", backup);
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn test_list_history_escapes_like_wildcards() {
     let store = Store::open_in_memory().expect("failed to open in memory store");
     let make_rec = |name: &str| DownloadRecord {

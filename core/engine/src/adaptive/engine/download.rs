@@ -469,7 +469,8 @@ impl AdaptiveEngine {
                         };
                         let digest_ok = match (&probe.repr_digest, &mp.repr_digest) {
                             (Some(a), Some(b)) => a == b,
-                            _ => true,
+                            (Some(_), None) | (None, Some(_)) => false,
+                            (None, None) => true,
                         };
                         if size_ok && digest_ok {
                             let id = mirrors.len();

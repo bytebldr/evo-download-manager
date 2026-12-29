@@ -31,9 +31,19 @@ impl ExecutionConfig {
             .redirect(crate::os::safe_redirect_policy())
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0");
         if self.no_proxy {
-            builder = builder.no_proxy();
+            builder = builder
+                .no_proxy()
+                .dns_resolver(std::sync::Arc::new(edm_core::security::SafeDnsResolver {
+                    allow_loopback: false,
+                }));
         } else if let Some(ref p) = self.proxy {
             builder = builder.proxy(p.clone());
+        } else {
+            builder = builder.dns_resolver(std::sync::Arc::new(
+                edm_core::security::SafeDnsResolver {
+                    allow_loopback: false,
+                },
+            ));
         }
         builder
             .build()

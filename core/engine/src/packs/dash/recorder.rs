@@ -69,6 +69,9 @@ impl DashLiveRecorder {
     pub fn new(config: LiveRecordConfig) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
+            .dns_resolver(Arc::new(crate::security::SafeDnsResolver {
+                allow_loopback: false,
+            }))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 10 {
                     return attempt.error("Too many DASH redirects");
@@ -85,7 +88,12 @@ impl DashLiveRecorder {
                 attempt.follow()
             }))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|_| {
+                reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .expect("failed to construct fallback no-redirect HTTP client")
+            });
 
         Self::with_client(config, client)
     }

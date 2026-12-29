@@ -272,10 +272,7 @@ pub fn apply_mark_of_the_web(file_path: &Path, source_url: Option<&str>) -> Resu
         let ads_path_str = format!("{}:Zone.Identifier", file_path.to_string_lossy());
         let mut content = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
         if let Some(url) = source_url {
-            let redacted = url
-                .split('?')
-                .next()
-                .unwrap_or(url)
+            let redacted = crate::observability::redact_secrets(url)
                 .replace(['\r', '\n', '\0'], "");
             content.push_str(&format!("HostUrl={}\r\n", redacted));
         }
