@@ -3,12 +3,15 @@ use super::super::types::OtaProgress;
 use super::check::verify_release_sha256;
 use super::launch::launch_installer_windows;
 use super::{
-    append_update_log, get_update_dir, kill_zombie_update_processes, set_latest_installer_path,
+    append_update_log, build_update_client, extract_version_from_release_url, get_update_dir,
+    is_newer_version, kill_zombie_update_processes, set_latest_installer_path,
 };
 use crate::AppState;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, State};
 use tracing::info;
+
+const MAX_INSTALLER_BYTES: u64 = 250 * 1024 * 1024;
 
 pub async fn install_update(
     app: AppHandle,
@@ -24,6 +27,17 @@ pub async fn install_update(
         || parsed_update_url.path().contains("..")
     {
         return Err("Security violation: Update download URL must originate from official bytebldr/evo-download-manager GitHub releases".into());
+    }
+
+    let target_version = extract_version_from_release_url(trimmed).ok_or_else(|| {
+        "Security violation: could not parse release version from update download URL".to_string()
+    })?;
+    let current_ver = env!("CARGO_PKG_VERSION").to_string();
+    if !is_newer_version(&target_version, &current_ver) {
+        return Err(format!(
+            "Refusing update to v{}: not newer than installed v{}",
+            target_version, current_ver
+        ));
     }
 
     // Sweep and terminate any lingering zombie update processes before downloading
@@ -43,11 +57,7 @@ pub async fn install_update(
         installer_path.display()
     ));
 
-    let client = reqwest::Client::builder()
-        .user_agent("EDM-OTA-Updater")
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let client = build_update_client("EDM-OTA-Updater", std::time::Duration::from_secs(300))?;
 
     let res = client
         .get(trimmed)
@@ -60,8 +70,11 @@ pub async fn install_update(
     }
 
     let total_bytes = res.content_length().unwrap_or(0);
-    if total_bytes < 1_000_000 {
-        return Err("Invalid installer package size received from release server".into());
+    if !(1_000_000..=MAX_INSTALLER_BYTES).contains(&total_bytes) {
+        return Err(format!(
+            "Invalid installer package size ({} bytes) received from release server",
+            total_bytes
+        ));
     }
 
     use futures_util::StreamExt;
@@ -77,11 +90,19 @@ pub async fn install_update(
 
     while let Some(chunk_result) = stream.next().await {
         let chunk = chunk_result.map_err(|e| format!("Download stream error: {}", e))?;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > MAX_INSTALLER_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&installer_path).await;
+            return Err(format!(
+                "Update installer exceeded {} byte safety cap; aborting download",
+                MAX_INSTALLER_BYTES
+            ));
+        }
         hasher.update(&chunk);
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("File write error: {}", e))?;
-        downloaded += chunk.len() as u64;
 
         let percent = (downloaded as f64 / total_bytes as f64) * 100.0;
 
@@ -116,18 +137,19 @@ pub async fn install_update(
         return Err(e);
     }
 
-    let current_ver = env!("CARGO_PKG_VERSION").to_string();
     info!(
-        "OTA update package downloaded ({} bytes). Current version: v{}, installer: {}",
+        "OTA update package downloaded ({} bytes). Current version: v{}, target: v{}, installer: {}",
         downloaded,
         current_ver,
+        target_version,
         installer_path.display()
     );
 
     append_update_log(&format!(
-        "OTA package download verified. Bytes: {}, Current version: v{}, Path: {}",
+        "OTA package download verified. Bytes: {}, Current version: v{}, Target: v{}, Path: {}",
         downloaded,
         current_ver,
+        target_version,
         installer_path.display()
     ));
 
@@ -141,10 +163,10 @@ pub async fn install_update(
         },
     );
 
-    // Save target pending update flag in store for post-update verification
+    // Save target pending update version in store for post-update verification on next boot
     let _ = state
         .store
-        .set_setting("pending_update_version", &installer_path.to_string_lossy());
+        .set_setting("pending_update_version", &target_version);
     let _ = state.store.checkpoint();
 
     // Verify installer file on disk
@@ -191,10 +213,21 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
 
     let meta = std::fs::metadata(installer_path)
         .map_err(|e| format!("Installer metadata error: {}", e))?;
-    if !meta.is_file() || meta.len() < 1_000_000 {
+    if !meta.is_file() || !(1_000_000..=MAX_INSTALLER_BYTES).contains(&meta.len()) {
         return Err(format!("Invalid installer file size: {} bytes", meta.len()));
     }
 
+    // Hold FILE_SHARE_READ during header and WinVerifyTrust checks to block concurrent writes/renames.
+    #[cfg(windows)]
+    let mut f = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(installer_path)
+            .map_err(|e| format!("Failed to open installer for integrity check: {}", e))?
+    };
+    #[cfg(not(windows))]
     let mut f = std::fs::File::open(installer_path)
         .map_err(|e| format!("Failed to open installer for integrity check: {}", e))?;
     let mut magic = [0u8; 2];
@@ -251,7 +284,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
         }
 
         const WTD_UI_NONE: u32 = 2;
-        const WTD_REVOKE_NONE: u32 = 0;
+        const WTD_REVOKE_WHOLECHAIN: u32 = 1;
         const WTD_CHOICE_FILE: u32 = 1;
         const WTD_STATEACTION_VERIFY: u32 = 1;
         const WTD_STATEACTION_CLOSE: u32 = 2;
@@ -282,7 +315,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
             p_policy_callback_data: std::ptr::null_mut(),
             p_sip_client_data: std::ptr::null_mut(),
             dw_ui_choice: WTD_UI_NONE,
-            fdw_revocation_checks: WTD_REVOKE_NONE,
+            fdw_revocation_checks: WTD_REVOKE_WHOLECHAIN,
             dw_union_choice: WTD_CHOICE_FILE,
             p_file: &mut file_info,
             dw_state_action: WTD_STATEACTION_VERIFY,

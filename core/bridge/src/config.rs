@@ -90,10 +90,7 @@ pub fn is_allowed_http_origin(origin: &str) -> bool {
 }
 
 pub fn is_loopback_host(host: &str) -> bool {
-    matches!(
-        host.trim(),
-        "127.0.0.1:8998" | "localhost:8998" | "127.0.0.1" | "localhost"
-    )
+    matches!(host.trim(), "127.0.0.1:8998" | "localhost:8998")
 }
 
 #[cfg(test)]
@@ -104,6 +101,8 @@ mod tests {
     fn validates_loopback_hosts_and_origins() {
         assert!(is_loopback_host("127.0.0.1:8998"));
         assert!(is_loopback_host("localhost:8998"));
+        assert!(!is_loopback_host("127.0.0.1"));
+        assert!(!is_loopback_host("localhost"));
         assert!(!is_loopback_host("evil.example.com:8998"));
         assert!(!is_loopback_host("127.0.0.1.evil.com:8998"));
 

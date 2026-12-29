@@ -129,12 +129,8 @@ function isSemverNewer(latest: string, current: string): boolean {
 
 export async function tauriCheckForUpdates(): Promise<UpdateCheckResult> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<UpdateCheckResult>("check_for_updates");
-    } catch (err) {
-      console.warn("Tauri check_for_updates failed, using fallback:", err);
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<UpdateCheckResult>("check_for_updates");
   }
 
   const currentVersion = APP_VERSION;

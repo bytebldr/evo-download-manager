@@ -173,6 +173,47 @@ pub(super) fn append_update_log(message: &str) {
     }
 }
 
+pub(super) fn build_update_client(
+    user_agent: &str,
+    timeout: std::time::Duration,
+) -> Result<reqwest::Client, String> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("Too many redirects");
+        }
+        if attempt.url().scheme() != "https" {
+            return attempt.error("Blocked non-HTTPS update redirect");
+        }
+        if let Some(prev) = attempt.previous().last() {
+            if let Err(err) = edm_core::security::validate_redirect_target(prev, attempt.url(), false) {
+                return attempt.error(err);
+            }
+        }
+        attempt.follow()
+    });
+    reqwest::Client::builder()
+        .user_agent(user_agent)
+        .timeout(timeout)
+        .redirect(redirect_policy)
+        .dns_resolver(std::sync::Arc::new(edm_core::security::SafeDnsResolver {
+            allow_loopback: false,
+        }))
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))
+}
+
+pub(super) fn extract_version_from_release_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix(
+        "https://github.com/bytebldr/evo-download-manager/releases/download/",
+    )?;
+    let (tag, asset) = rest.split_once('/')?;
+    if tag.is_empty() || asset.is_empty() {
+        return None;
+    }
+    let clean = tag.trim_start_matches('v').trim_start_matches('V');
+    parse_version(clean).map(|_| clean.to_string())
+}
+
 pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
     let mut parts = clean.split('.');
@@ -182,9 +223,70 @@ pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+fn parse_prerelease(v: &str) -> Option<&str> {
+    let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
+    let no_build = clean.split('+').next()?;
+    let (_, pre) = no_build.split_once('-')?;
+    if pre.is_empty() {
+        None
+    } else {
+        Some(pre)
+    }
+}
+
+fn split_ident_alpha_num(s: &str) -> (&str, Option<u64>) {
+    let digit_idx = s
+        .bytes()
+        .rposition(|b| !b.is_ascii_digit())
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let (alpha, digits) = s.split_at(digit_idx);
+    if digits.is_empty() {
+        (alpha, None)
+    } else {
+        (alpha, digits.parse::<u64>().ok())
+    }
+}
+
+fn cmp_prerelease(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(pa), Some(pb)) => {
+            let mut ia = pa.split('.');
+            let mut ib = pb.split('.');
+            loop {
+                match (ia.next(), ib.next()) {
+                    (None, None) => return Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (Some(sa), Some(sb)) => {
+                        let (aa, na) = split_ident_alpha_num(sa);
+                        let (ab, nb) = split_ident_alpha_num(sb);
+                        let ord = aa.cmp(ab).then_with(|| match (na, nb) {
+                            (Some(x), Some(y)) => x.cmp(&y),
+                            (Some(_), None) => Ordering::Less,
+                            (None, Some(_)) => Ordering::Greater,
+                            (None, None) => Ordering::Equal,
+                        });
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
     match (parse_version(latest), parse_version(current)) {
-        (Some(l), Some(c)) => l > c,
+        (Some(l), Some(c)) => l
+            .cmp(&c)
+            .then_with(|| cmp_prerelease(parse_prerelease(latest), parse_prerelease(current)))
+            == std::cmp::Ordering::Greater,
         _ => false,
     }
 }

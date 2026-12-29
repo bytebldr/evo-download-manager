@@ -631,7 +631,7 @@ pub async fn handle_message_with_options(
                 filename: clean_name,
                 save_dir,
                 category: category.into(),
-                state: DownloadState::Downloading,
+                state: DownloadState::Queued,
                 size_total: size,
                 size_done: 0,
                 resumable: true,
@@ -640,7 +640,7 @@ pub async fn handle_message_with_options(
                 content_type: None,
                 referer: referrer,
                 user_agent,
-                connections: 8,
+                connections: 0,
                 created_at: Utc::now(),
                 error_msg: None,
             };
@@ -671,7 +671,7 @@ pub async fn handle_message_with_options(
                 Ok(guard) => guard,
                 Err(reply) => return *reply,
             };
-            let _ = s.update_download_state(id, DownloadState::Downloading, None);
+            let _ = s.update_download_state(id, DownloadState::Queued, None);
             AppReply::Success {
                 action: "resume".into(),
                 id: Some(id),

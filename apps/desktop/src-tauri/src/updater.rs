@@ -41,5 +41,10 @@ mod tests {
         assert!(is_newer_version("0.0.4", "0.0.3"));
         assert!(is_newer_version("0.1.0", "0.0.3"));
         assert!(is_newer_version("1.0.0", "0.0.3"));
+        assert!(is_newer_version("1.0.0", "1.0.0-rc1"));
+        assert!(!is_newer_version("1.0.0-rc1", "1.0.0"));
+        assert!(is_newer_version("1.0.0-rc2", "1.0.0-rc1"));
+        assert!(is_newer_version("1.0.0-rc10", "1.0.0-rc2"));
+        assert!(!is_newer_version("1.0.0+build1", "1.0.0"));
     }
 }

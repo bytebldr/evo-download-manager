@@ -112,11 +112,10 @@ pub fn spawn_extension_bridge(state: AppState, rt_handle: tokio::runtime::Handle
                                     edm_ipc::extensions::CHROMIUM_ALLOWED_IDS.contains(&ext_id)
                                 })
                                 .unwrap_or(false);
-                            let is_firefox = trimmed.starts_with("moz-extension://");
                             let is_tauri = trimmed == "tauri://localhost"
                                 || trimmed == "http://tauri.localhost"
                                 || trimmed == "https://tauri.localhost";
-                            is_chrome || is_firefox || is_tauri
+                            is_chrome || is_tauri
                         } else {
                             false
                         }
@@ -131,8 +130,18 @@ pub fn spawn_extension_bridge(state: AppState, rt_handle: tokio::runtime::Handle
             )
             .with_state(state);
 
-        if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8998").await {
-            let _ = axum::serve(listener, app).await;
+        match tokio::net::TcpListener::bind("127.0.0.1:8998").await {
+            Ok(listener) => {
+                if let Err(e) = axum::serve(listener, app).await {
+                    tracing::warn!("Extension HTTP bridge on 127.0.0.1:8998 stopped: {}", e);
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Extension HTTP bridge failed to bind 127.0.0.1:8998 ({}); continuing with WebSocket only",
+                    e
+                );
+            }
         }
     });
 }

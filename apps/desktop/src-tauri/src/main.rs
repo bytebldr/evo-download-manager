@@ -655,15 +655,26 @@ fn main() {
             *lock_unpoisoned(&app_state_ref.app_handle) = Some(app.handle().clone());
             app_state_ref.app_ready.notify_waiters();
 
-            // Post-update verification: check if previous OTA update applied cleanly
+            // Post-update verification: check if previous OTA update actually reached target version
             if let Ok(Some(pending)) = app_state_ref.store.get_setting("pending_update_version") {
                 if !pending.is_empty() {
                     let _ = app_state_ref.store.set_setting("pending_update_version", "");
-                    tracing::info!(
-                        "Post-update verification: actively running build v{}, previous target '{}'",
-                        env!("CARGO_PKG_VERSION"),
-                        pending
-                    );
+                    let current = env!("CARGO_PKG_VERSION");
+                    if updater::parse_version(&pending).is_some()
+                        && updater::is_newer_version(&pending, current)
+                    {
+                        tracing::warn!(
+                            "Post-update verification WARNING: running v{} is still older than target v{}",
+                            current,
+                            pending
+                        );
+                    } else {
+                        tracing::info!(
+                            "Post-update verification: running v{}, previous target '{}'",
+                            current,
+                            pending
+                        );
+                    }
                 }
             }
 

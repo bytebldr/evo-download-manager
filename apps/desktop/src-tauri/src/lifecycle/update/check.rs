@@ -1,5 +1,5 @@
 use super::super::types::UpdateCheckResult;
-use super::{append_update_log, is_newer_version};
+use super::{append_update_log, build_update_client, is_newer_version};
 
 #[derive(serde::Deserialize, Debug)]
 struct GhAsset {
@@ -22,23 +22,19 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
     let current_version = env!("CARGO_PKG_VERSION");
     let api_url = "https://api.github.com/repos/bytebldr/evo-download-manager/releases/latest";
 
-    let client = reqwest::Client::builder()
-        .user_agent(format!("EDM/{} (Windows; x86_64)", current_version))
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+    let ua = format!("EDM/{} (Windows; x86_64)", current_version);
+    let client = build_update_client(&ua, std::time::Duration::from_secs(12))?;
 
     // Attempt 1: Official GitHub Releases API
-    let api_res = client
+    let api_failure: String = match client
         .get(api_url)
         .header("Accept", "application/vnd.github.v3+json")
         .send()
-        .await;
-
-    if let Ok(res) = api_res {
-        if res.status().is_success() {
-            if let Ok(body) = res.text().await {
-                if let Ok(release) = serde_json::from_str::<GhRelease>(&body) {
+        .await
+    {
+        Ok(res) if res.status().is_success() => match res.text().await {
+            Ok(body) => match serde_json::from_str::<GhRelease>(&body) {
+                Ok(release) => {
                     let raw_tag = release.tag_name.trim();
                     let latest_version = raw_tag.trim_start_matches('v').trim_start_matches('V');
                     let update_available = is_newer_version(latest_version, current_version);
@@ -68,23 +64,20 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
                         html_url: release.html_url,
                     });
                 }
-            }
-        }
-    }
+                Err(e) => format!("invalid release JSON: {}", e),
+            },
+            Err(e) => format!("failed reading release response: {}", e),
+        },
+        Ok(res) => format!("GitHub API returned HTTP {}", res.status()),
+        Err(e) => format!("GitHub API request failed: {}", e),
+    };
 
     // Attempt 2: Resilient zero-rate-limit redirect fallback
-    let redirect_client = reqwest::Client::builder()
-        .user_agent(format!("EDM/{} (Windows; x86_64)", current_version))
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("Failed to create fallback client: {}", e))?;
-
-    let redirect_res = redirect_client
+    let redirect_res = client
         .get("https://github.com/bytebldr/evo-download-manager/releases/latest")
         .send()
         .await
-        .map_err(|e| format!("Failed to reach update server: {}", e))?;
+        .map_err(|e| format!("Failed to reach update server ({}): {}", api_failure, e))?;
 
     let final_url = redirect_res.url().to_string();
     if let Some(pos) = final_url.rfind("/tag/") {
@@ -111,19 +104,10 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
         });
     }
 
-    // Attempt 3: Up-to-date fallback
-    Ok(UpdateCheckResult {
-        current_version: current_version.to_string(),
-        latest_version: current_version.to_string(),
-        update_available: false,
-        release_name: format!("EDM v{} Production", current_version),
-        release_notes: "You are running the latest version.".to_string(),
-        published_at: String::new(),
-        download_url: None,
-        asset_name: None,
-        asset_size: 0,
-        html_url: "https://github.com/bytebldr/evo-download-manager/releases".to_string(),
-    })
+    Err(format!(
+        "Unable to determine latest release ({}; fallback landed on {})",
+        api_failure, final_url
+    ))
 }
 
 pub(super) async fn verify_release_sha256(
@@ -170,12 +154,14 @@ pub(super) async fn verify_release_sha256(
         }
         let body = String::from_utf8_lossy(&buf).into_owned();
 
-        let expected = parse_sha256_for_asset(&body, asset_name).ok_or_else(|| {
-            format!(
-                "Release checksum file {} does not contain a valid SHA-256 entry for {}",
+        let allow_bare = checksum_url.ends_with(".sha256");
+        let Some(expected) = parse_sha256_for_asset(&body, asset_name, allow_bare) else {
+            append_update_log(&format!(
+                "Checksum file {} did not contain an entry for {}; checking next candidate",
                 checksum_url, asset_name
-            )
-        })?;
+            ));
+            continue;
+        };
 
         if !expected.eq_ignore_ascii_case(actual_sha256) {
             return Err(format!(
@@ -197,7 +183,7 @@ pub(super) async fn verify_release_sha256(
     ))
 }
 
-fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {
+fn parse_sha256_for_asset(content: &str, asset_name: &str, allow_bare_hash: bool) -> Option<String> {
     let is_hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     for line in content.lines() {
         let trimmed = line.trim();
@@ -210,7 +196,8 @@ fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {
             continue;
         }
         match parts.next() {
-            None => return Some(first.to_ascii_lowercase()),
+            None if allow_bare_hash => return Some(first.to_ascii_lowercase()),
+            None => continue,
             Some(file_part) => {
                 let clean_name = file_part.trim_start_matches('*');
                 if clean_name == asset_name || clean_name.rsplit('/').next() == Some(asset_name) {
@@ -220,4 +207,32 @@ fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_sha256_for_asset;
+
+    #[test]
+    fn parse_sha256_requires_filename_in_multi_asset_manifest() {
+        let hash = "a".repeat(64);
+        let bare = format!("{}\n", hash);
+        assert_eq!(
+            parse_sha256_for_asset(&bare, "EDM_0.2.6_x64-setup.exe", true),
+            Some(hash.clone())
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&bare, "EDM_0.2.6_x64-setup.exe", false),
+            None
+        );
+        let manifest = format!("{} *dist/EDM_0.2.6_x64-setup.exe\n", hash);
+        assert_eq!(
+            parse_sha256_for_asset(&manifest, "EDM_0.2.6_x64-setup.exe", false),
+            Some(hash)
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&manifest, "other.exe", false),
+            None
+        );
+    }
 }

@@ -363,10 +363,7 @@ pub fn is_valid_loopback_host(host_header: Option<&str>, port: u16) -> bool {
         let host_trimmed = host.trim();
         let expected_ip = format!("127.0.0.1:{}", port);
         let expected_lh = format!("localhost:{}", port);
-        host_trimmed == expected_ip
-            || host_trimmed == expected_lh
-            || host_trimmed == "127.0.0.1"
-            || host_trimmed == "localhost"
+        host_trimmed == expected_ip || host_trimmed == expected_lh
     } else {
         false
     }
