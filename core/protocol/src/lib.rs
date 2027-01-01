@@ -2,8 +2,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod common;
 pub mod extensions;
 pub mod version;
+pub use common::{
+    category_for_extension, is_private_or_loopback_host, is_safe_to_open_directly,
+    sanitize_filename,
+};
 pub use version::{compare_versions, compare_versions_num, parse_semver};
 
 pub const PROTOCOL_VERSION: u32 = 1;

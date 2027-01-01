@@ -406,3 +406,49 @@ fn test_completed_at_and_telemetry_snapshot_persist_across_reopen() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_get_download_and_requeue_download() {
+    let store = Store::open_in_memory().expect("failed to open in memory store");
+    let id = Uuid::new_v4();
+    let missing_id = Uuid::new_v4();
+    assert!(store.get_download(missing_id).unwrap().is_none());
+
+    let record = DownloadRecord {
+        id,
+        url: "https://example.com/pkg.tar.gz".into(),
+        final_url: Some("https://cdn.example.com/pkg.tar.gz".into()),
+        filename: "pkg.tar.gz".into(),
+        save_dir: "C:\\Downloads".into(),
+        category: "Compressed".into(),
+        state: DownloadState::Failed,
+        size_total: Some(4096),
+        size_done: 512,
+        resumable: true,
+        etag: Some("\"etag-v1\"".into()),
+        last_modified: None,
+        content_type: Some("application/gzip".into()),
+        referer: Some("https://example.com/".into()),
+        user_agent: Some("EDM".into()),
+        connections: 6,
+        created_at: Utc::now(),
+        error_msg: Some("network error".into()),
+    };
+    store.insert_download(&record).unwrap();
+    store
+        .update_download_state(id, DownloadState::Failed, Some("network error"))
+        .unwrap();
+
+    let fetched = store.get_download(id).unwrap().expect("record found");
+    assert_eq!(fetched.id, id);
+    assert_eq!(fetched.filename, "pkg.tar.gz");
+    assert_eq!(fetched.state, DownloadState::Failed);
+    assert_eq!(fetched.connections, 6);
+    assert_eq!(fetched.error_msg.as_deref(), Some("network error"));
+
+    store.requeue_download(id).unwrap();
+    let requeued = store.get_download(id).unwrap().expect("record found");
+    assert_eq!(requeued.state, DownloadState::Queued);
+    assert_eq!(requeued.connections, 0);
+    assert_eq!(requeued.error_msg, None);
+}

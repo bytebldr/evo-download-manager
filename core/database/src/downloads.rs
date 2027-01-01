@@ -5,6 +5,55 @@ use uuid::Uuid;
 
 use super::{DownloadRecord, SegmentRecord, Store, StoreError};
 
+fn parse_download_state(state_str: &str) -> DownloadState {
+    match state_str.to_lowercase().as_str() {
+        "created" => DownloadState::Created,
+        "probing" => DownloadState::Probing,
+        "queued" => DownloadState::Queued,
+        "downloading" => DownloadState::Downloading,
+        "paused" => DownloadState::Paused,
+        "linkexpired" | "link_expired" => DownloadState::LinkExpired,
+        "needsattention" | "needs_attention" => DownloadState::NeedsAttention,
+        "verifying" => DownloadState::Verifying,
+        "completed" => DownloadState::Completed,
+        "failed" => DownloadState::Failed,
+        "cancelled" => DownloadState::Cancelled,
+        _ => DownloadState::Queued,
+    }
+}
+
+fn row_to_download_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadRecord> {
+    let id_str: String = row.get(0)?;
+    let id = Uuid::parse_str(&id_str).unwrap_or_default();
+    let state_str: String = row.get(6)?;
+    let resumable_i: i32 = row.get(9)?;
+    let created_at_str: String = row.get(16)?;
+    let created_at = DateTime::parse_from_rfc3339(&created_at_str)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now());
+
+    Ok(DownloadRecord {
+        id,
+        url: row.get(1)?,
+        final_url: row.get(2)?,
+        filename: row.get(3)?,
+        save_dir: row.get(4)?,
+        category: row.get(5)?,
+        state: parse_download_state(&state_str),
+        size_total: row.get(7)?,
+        size_done: row.get(8)?,
+        resumable: resumable_i != 0,
+        etag: row.get(10)?,
+        last_modified: row.get(11)?,
+        content_type: row.get(12)?,
+        referer: row.get(13)?,
+        user_agent: row.get(14)?,
+        connections: row.get(15)?,
+        created_at,
+        error_msg: row.get(17)?,
+    })
+}
+
 impl Store {
     pub fn insert_download(&self, dl: &DownloadRecord) -> std::result::Result<(), StoreError> {
         let conn = self.lock_conn()?;
@@ -266,6 +315,36 @@ impl Store {
         Ok(())
     }
 
+    pub fn requeue_download(&self, id: Uuid) -> std::result::Result<(), StoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE downloads SET state = 'queued', connections = 0, error_msg = NULL WHERE id = ?1",
+            params![id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_download(
+        &self,
+        id: Uuid,
+    ) -> std::result::Result<Option<DownloadRecord>, StoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, url, final_url, filename, save_dir, category, state,
+                   size_total, size_done, resumable, etag, last_modified,
+                   content_type, referer, user_agent, connections, created_at, error_msg
+            FROM downloads
+            WHERE id = ?1
+            "#,
+        )?;
+        let mut rows = stmt.query_map(params![id.to_string()], row_to_download_record)?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
     pub fn list_all_downloads(&self) -> std::result::Result<Vec<DownloadRecord>, StoreError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
@@ -277,51 +356,7 @@ impl Store {
             ORDER BY created_at DESC
             "#,
         )?;
-        let rows = stmt.query_map([], |row| {
-            let id_str: String = row.get(0)?;
-            let id = Uuid::parse_str(&id_str).unwrap_or_default();
-            let state_str: String = row.get(6)?;
-            let state = match state_str.to_lowercase().as_str() {
-                "created" => DownloadState::Created,
-                "probing" => DownloadState::Probing,
-                "queued" => DownloadState::Queued,
-                "downloading" => DownloadState::Downloading,
-                "paused" => DownloadState::Paused,
-                "linkexpired" | "link_expired" => DownloadState::LinkExpired,
-                "needsattention" | "needs_attention" => DownloadState::NeedsAttention,
-                "verifying" => DownloadState::Verifying,
-                "completed" => DownloadState::Completed,
-                "failed" => DownloadState::Failed,
-                "cancelled" => DownloadState::Cancelled,
-                _ => DownloadState::Queued,
-            };
-            let resumable_i: i32 = row.get(9)?;
-            let created_at_str: String = row.get(16)?;
-            let created_at = DateTime::parse_from_rfc3339(&created_at_str)
-                .map(|dt| dt.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now());
-
-            Ok(DownloadRecord {
-                id,
-                url: row.get(1)?,
-                final_url: row.get(2)?,
-                filename: row.get(3)?,
-                save_dir: row.get(4)?,
-                category: row.get(5)?,
-                state,
-                size_total: row.get(7)?,
-                size_done: row.get(8)?,
-                resumable: resumable_i != 0,
-                etag: row.get(10)?,
-                last_modified: row.get(11)?,
-                content_type: row.get(12)?,
-                referer: row.get(13)?,
-                user_agent: row.get(14)?,
-                connections: row.get(15)?,
-                created_at,
-                error_msg: row.get(17)?,
-            })
-        })?;
+        let rows = stmt.query_map([], row_to_download_record)?;
 
         let mut list = Vec::new();
         for r in rows {

@@ -10,11 +10,46 @@ pub const FORWARD_ENDPOINTS: [&str; 1] = ["http://127.0.0.1:8998/api"];
 pub const FORWARD_ORIGIN: &str = "chrome-extension://ginpdimhcdbojbhemgjedghkeolbcmgj";
 pub const MAX_NMH_MESSAGE_BYTES: usize = 10 * 1024 * 1024;
 
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(dir) = env::var("LOCALAPPDATA") {
+            if !dir.trim().is_empty() {
+                return PathBuf::from(dir).join("EDM");
+            }
+        }
+        env::temp_dir().join("EDM")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("EDM");
+            }
+        }
+        env::temp_dir().join("edm")
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        if let Ok(xdg) = env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("edm");
+            }
+        }
+        if let Ok(home) = env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home).join(".local").join("share").join("edm");
+            }
+        }
+        env::temp_dir().join("edm")
+    }
+}
+
 pub fn init_nmh_logging() {
-    let log_dir = match env::var("LOCALAPPDATA") {
-        Ok(dir) => PathBuf::from(dir).join("EDM").join("logs"),
-        Err(_) => env::temp_dir().join("EDM").join("logs"),
-    };
+    let log_dir = app_data_dir().join("logs");
     let _ = fs::create_dir_all(&log_dir);
 
     // Rotating daily log file edm-nmh.YYYY-MM-DD.log
@@ -35,12 +70,21 @@ pub fn init_nmh_logging() {
 }
 
 pub fn get_ws_token() -> Option<String> {
-    let config_dir = match env::var("APPDATA") {
-        Ok(dir) => PathBuf::from(dir).join("EDM").join("config"),
-        Err(_) => match env::var("LOCALAPPDATA") {
-            Ok(dir) => PathBuf::from(dir).join("EDM").join("config"),
-            Err(_) => env::temp_dir().join("EDM").join("config"),
-        },
+    let config_dir = {
+        #[cfg(windows)]
+        {
+            match env::var("APPDATA") {
+                Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir).join("EDM").join("config"),
+                _ => app_data_dir().join("config"),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            match env::var("XDG_CONFIG_HOME") {
+                Ok(dir) if !dir.trim().is_empty() => PathBuf::from(dir).join("edm").join("config"),
+                _ => app_data_dir().join("config"),
+            }
+        }
     };
     let token_file = config_dir.join("token.txt");
     if let Ok(content) = fs::read_to_string(&token_file) {

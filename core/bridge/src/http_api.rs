@@ -21,11 +21,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     std::hint::black_box(diff) == 0
 }
 
-async fn handle_api_request(
-    headers: HeaderMap,
-    State(store): State<Arc<Mutex<Store>>>,
-    Json(msg): Json<ExtensionMessage>,
-) -> Result<Json<AppReply>, (StatusCode, &'static str)> {
+fn validate_api_headers(headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
     // Security Guard 1: Exact loopback Host enforcement
     let host_ok = headers
         .get(axum::http::header::HOST)
@@ -35,31 +31,19 @@ async fn handle_api_request(
         return Err((StatusCode::FORBIDDEN, "Forbidden: Host must be loopback"));
     }
 
-    // Security Guard 2: Anti-CSRF Origin check (allowlisted extensions only)
-    if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
-        let valid_origin = origin.to_str().is_ok_and(config::is_allowed_http_origin);
-        if !valid_origin {
-            return Err((StatusCode::FORBIDDEN, "Forbidden: Untrusted Origin"));
-        }
+    // Security Guard 2: Require an allowlisted extension Origin (including stdio FORWARD_ORIGIN)
+    let origin_ok = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|o| o.to_str().ok())
+        .is_some_and(config::is_allowed_http_origin);
+    if !origin_ok {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Forbidden: Missing or untrusted Origin",
+        ));
     }
 
-    // Security Guard 3: Block cross-site browser fetches
-    if let Some(sec_site) = headers.get("sec-fetch-site") {
-        if sec_site.to_str().ok() == Some("cross-site") {
-            let is_allowed_ext = headers
-                .get(axum::http::header::ORIGIN)
-                .and_then(|o| o.to_str().ok())
-                .is_some_and(config::is_allowed_http_origin);
-            if !is_allowed_ext {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    "Forbidden: Cross-site request rejected",
-                ));
-            }
-        }
-    }
-
-    // Security Guard 4: Constant-time x-edm-token verification
+    // Security Guard 3: Constant-time x-edm-token verification
     let expected_token = config::get_ws_token().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
         "Service Unavailable: Auth token not initialized",
@@ -75,6 +59,15 @@ async fn handle_api_request(
         ));
     }
 
+    Ok(())
+}
+
+async fn handle_api_request(
+    headers: HeaderMap,
+    State(store): State<Arc<Mutex<Store>>>,
+    Json(msg): Json<ExtensionMessage>,
+) -> Result<Json<AppReply>, (StatusCode, &'static str)> {
+    validate_api_headers(&headers)?;
     let reply = handle_message_with_options(msg, &store, true).await;
     Ok(Json(reply))
 }
@@ -87,12 +80,10 @@ pub async fn serve(store: Arc<Mutex<Store>>) -> io::Result<()> {
                 .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
                     origin.to_str().is_ok_and(config::is_allowed_http_origin)
                 }))
-                .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+                .allow_methods([Method::POST, Method::OPTIONS])
                 .allow_headers([
                     axum::http::header::CONTENT_TYPE,
-                    axum::http::header::AUTHORIZATION,
                     axum::http::header::HeaderName::from_static("x-edm-token"),
-                    axum::http::header::HeaderName::from_static("x-edm-extension-id"),
                 ]),
         )
         .with_state(store);
@@ -104,4 +95,51 @@ pub async fn serve(store: Arc<Mutex<Store>>) -> io::Result<()> {
     let listener = tokio::net::TcpListener::bind(config::HTTP_BRIDGE_ADDR).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_missing_or_untrusted_origin_and_bad_host() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            HeaderValue::from_static("127.0.0.1:8998"),
+        );
+        // Missing Origin must fail with 403 before token check
+        assert_eq!(
+            validate_api_headers(&headers).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+
+        headers.insert(
+            axum::http::header::ORIGIN,
+            HeaderValue::from_static("https://evil.example.com"),
+        );
+        assert_eq!(
+            validate_api_headers(&headers).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+
+        headers.insert(axum::http::header::ORIGIN, HeaderValue::from_static("null"));
+        assert_eq!(
+            validate_api_headers(&headers).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+
+        headers.insert(
+            axum::http::header::HOST,
+            HeaderValue::from_static("evil.example.com:8998"),
+        );
+        headers.insert(
+            axum::http::header::ORIGIN,
+            HeaderValue::from_static(config::FORWARD_ORIGIN),
+        );
+        assert_eq!(
+            validate_api_headers(&headers).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+    }
 }

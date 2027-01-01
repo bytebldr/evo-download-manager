@@ -8,12 +8,6 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-const EMBEDDED_WEBVIEW2_LOADER: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/vendor/win-x64/WebView2Loader.dll"
-));
-
 /// Ensure WebView2Loader.dll is co-located with the target executable.
 /// Tauri/wry on Windows dynamically loads this DLL; without it, Windows PE loader
 /// displays "System Error: The code execution cannot proceed because WebView2Loader.dll was not found."
@@ -25,22 +19,6 @@ fn ensure_webview2_loader(exe: &Path) {
     let target_dll = parent.join("WebView2Loader.dll");
     if target_dll.exists() && target_dll.metadata().map(|m| m.len()).unwrap_or(0) > 1000 {
         return;
-    }
-
-    // Instant self-healing via embedded genuine binary
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    {
-        let pid = std::process::id();
-        let tmp = parent.join(format!("WebView2Loader.dll.tmp.{}", pid));
-        if std::fs::write(&tmp, EMBEDDED_WEBVIEW2_LOADER).is_ok() {
-            let _ = std::fs::rename(&tmp, &target_dll);
-            let _ = std::fs::remove_file(&tmp);
-            tracing::info!(
-                "Instantly self-healed WebView2Loader.dll in {}",
-                parent.display()
-            );
-            return;
-        }
     }
 
     let mut candidate_sources = Vec::new();
@@ -320,33 +298,72 @@ pub fn terminate_stale_edm_instance(pid: Option<u32>) {
     let _ = pid;
 }
 
+fn is_edm_token_probe_response(raw: &str) -> bool {
+    let Some((status_line, _)) = raw.split_once("\r\n") else {
+        return false;
+    };
+    let is_http = status_line.starts_with("HTTP/1.1 ") || status_line.starts_with("HTTP/1.0 ");
+    if !is_http {
+        return false;
+    }
+    let code = status_line.split_whitespace().nth(1);
+    let body = raw.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(raw);
+    match code {
+        Some("200") => body.contains("\"extension_id\"") && body.contains("\"token\""),
+        Some("403") => body.contains("Forbidden Origin") || body.contains("Invalid Host Header"),
+        _ => false,
+    }
+}
+
 pub fn is_ws_server_ready() -> bool {
     use std::net::{SocketAddr, TcpStream};
     if let Ok(addr) = config::WS_ADDR.parse::<SocketAddr>() {
         if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
             let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-            // Send quick probe header so ws_server peek resolves cleanly without hanging
             if stream
                 .write_all(
                     b"GET /token HTTP/1.1\r\nHost: 127.0.0.1:14370\r\nConnection: close\r\n\r\n",
                 )
-                .is_ok()
+                .is_err()
             {
-                let mut buf = [0u8; 32];
-                let _ = stream.read(&mut buf);
+                return false;
             }
-            return true;
+            let mut buf = [0u8; 512];
+            let mut total = 0usize;
+            while total < buf.len() {
+                match stream.read(&mut buf[total..]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        total += n;
+                        let partial = String::from_utf8_lossy(&buf[..total]);
+                        if is_edm_token_probe_response(&partial) {
+                            return true;
+                        }
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(_) => return false,
+                }
+            }
+            if total == 0 {
+                return false;
+            }
+            let response = String::from_utf8_lossy(&buf[..total]);
+            return is_edm_token_probe_response(&response);
         }
     }
     false
 }
 
 pub(super) fn get_last_wake_stats() -> (Option<String>, Option<String>, Option<u64>) {
-    let p = match env::var("LOCALAPPDATA") {
-        Ok(dir) => PathBuf::from(dir).join("EDM").join("last_wake.json"),
-        Err(_) => env::temp_dir().join("EDM").join("last_wake.json"),
-    };
+    let p = config::app_data_dir().join("last_wake.json");
     if let Ok(content) = fs::read_to_string(&p) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
             let err = v
@@ -370,10 +387,7 @@ fn record_wake_result(
     time_to_ready_ms: Option<u64>,
     exe_path: Option<&PathBuf>,
 ) {
-    let p = match env::var("LOCALAPPDATA") {
-        Ok(dir) => PathBuf::from(dir).join("EDM"),
-        Err(_) => env::temp_dir().join("EDM"),
-    };
+    let p = config::app_data_dir();
     let _ = fs::create_dir_all(&p);
     let target = p.join("last_wake.json");
     let payload = serde_json::json!({
@@ -498,5 +512,31 @@ pub fn wake_desktop(show_window: bool) -> AppReply {
             token: None,
             error: Some("Timeout waiting for EDM desktop to initialize".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_edm_token_probe_response() {
+        assert!(is_edm_token_probe_response(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nForbidden Origin"
+        ));
+        assert!(is_edm_token_probe_response(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nInvalid Host Header"
+        ));
+        assert!(is_edm_token_probe_response(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"token\":\"abc\",\"extension_id\":\"xyz\"}"
+        ));
+        assert!(!is_edm_token_probe_response(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nnginx"
+        ));
+        assert!(!is_edm_token_probe_response(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Other App</h1>"
+        ));
+        assert!(!is_edm_token_probe_response("SSH-2.0-OpenSSH_9.0"));
+        assert!(!is_edm_token_probe_response(""));
     }
 }

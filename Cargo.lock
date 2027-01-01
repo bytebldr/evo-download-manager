@@ -1528,7 +1528,6 @@ version = "0.2.5"
 dependencies = [
  "axum",
  "chrono",
- "edm-core",
  "edm-ipc",
  "edm-store",
  "reqwest 0.12.28",
