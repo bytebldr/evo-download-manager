@@ -1090,8 +1090,9 @@ mod tests {
         assert!(validate_add_download_url("ftp://ftp.example.com/pub/a.tar", true, "URL").is_ok());
         assert!(validate_add_download_url("ftps://ftp.example.com/a.tar", true, "URL").is_ok());
         assert!(validate_add_download_url("sftp://host.example.com/a.tar", true, "URL").is_ok());
+        let dummy_btih = "0".repeat(40);
         assert!(validate_add_download_url(
-            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=linux.iso",
+            &format!("magnet:?xt=urn:btih:{}&dn=linux.iso", dummy_btih),
             true,
             "URL"
         )
@@ -1103,7 +1104,7 @@ mod tests {
         assert!(validate_add_download_url("ftp://192.168.1.1/file", true, "URL").is_err());
         assert!(validate_add_download_url("magnet:?dn=missing-xt", true, "URL").is_err());
         assert!(validate_add_download_url(
-            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            &format!("magnet:?xt=urn:btih:{}", dummy_btih),
             false,
             "final URL"
         )
@@ -1201,8 +1202,7 @@ mod tests {
         let store = test_store();
         let reply = handle_message_with_options(
             ExtensionMessage::AddDownload {
-                url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=ubuntu.iso"
-                    .into(),
+                url: format!("magnet:?xt=urn:btih:{}&dn=ubuntu.iso", "0".repeat(40)),
                 final_url: None,
                 referrer: None,
                 user_agent: None,

@@ -569,9 +569,10 @@ mod tests {
             derive_filename("https://example.com/files/setup.exe?token=1", None, None),
             "setup.exe"
         );
+        let dummy_btih = "0".repeat(40);
         assert_eq!(
             derive_filename(
-                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=distro.iso",
+                &format!("magnet:?xt=urn:btih:{}&dn=distro.iso", dummy_btih),
                 None,
                 None
             ),
