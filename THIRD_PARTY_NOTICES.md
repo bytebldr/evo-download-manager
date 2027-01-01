@@ -1,15 +1,15 @@
 # Third-Party Notices
 
-## External Companion Tools (Invoked as Child Processes)
-
-- **`aria2` (`aria2c`)** — GNU General Public License v2.0 or later (`GPL-2.0-or-later`). Invoked strictly as an external child process over localhost JSON-RPC; never linked in-process.
-- **`FFmpeg` (`ffmpeg`)** — GNU Lesser General Public License v2.1+ / GNU General Public License v2.0+ (`LGPL-2.1-or-later` / `GPL-2.0-or-later`). Invoked strictly as an external child process for media transmuxing; never linked in-process.
-- **`yt-dlp`** — The Unlicense (`Unlicense`, public domain). Invoked strictly as an external child process for stream metadata and extraction; never linked in-process.
-
-
-
 Evo Download Manager (EDM) is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)** (see [LICENSE](LICENSE)).  
 This file provides attribution, license notices, and GPLv3 compliance clarifications for third-party components and templates used by EDM.
+
+---
+
+## External Companion Tools (Not Bundled — Invoked as Child Processes)
+
+- **`aria2` (`aria2c`)** — GNU General Public License v2.0 or later (`GPL-2.0-or-later`). Optional external child process invoked over localhost JSON-RPC for `.meta4`/`.metalink` and aria2-backed transfers; never linked in-process and not bundled in the installer. EDM does not run an embedded `aria2` JSON-RPC 2.0 server.
+- **`FFmpeg` (`ffmpeg`)** — GNU Lesser General Public License v2.1+ / GNU General Public License v2.0+ (`LGPL-2.1-or-later` / `GPL-2.0-or-later`). Optional external child process for media transmuxing/muxing; never linked in-process and not bundled in the installer.
+- **`yt-dlp`** — The Unlicense (`Unlicense`, public domain). Optional external child process for stream metadata and extraction (downloaded on demand on Windows or resolved from `PATH`); never linked in-process and not bundled in the installer.
 
 ---
 
@@ -41,17 +41,19 @@ The Windows installer script at `apps/desktop/src-tauri/windows/installer.nsi` i
 
 Evo Download Manager incorporates open-source packages from the Rust (`crates.io`) and JavaScript (`npm`) ecosystems, including:
 
-### Key Rust Crates
-- `tauri`, `tauri-build`, `tauri-plugin-single-instance`, `tauri-plugin-autostart` — `Apache-2.0 OR MIT`
-- `tokio`, `axum`, `rusqlite`, `tracing`, `tracing-subscriber` — `MIT`
-- `serde`, `serde_json`, `reqwest`, `thiserror`, `uuid`, `url`, `bytes`, `anyhow`, `sha2`, `sha1`, `md-5`, `hex`, `windows-sys`, `windows-registry` — `Apache-2.0 OR MIT`
-- `librqbit` — `Apache-2.0`
-- `subtle`, `chrono` — `BSD-3-Clause` / `Apache-2.0 OR MIT`
+### Direct Rust Crates (Workspace Manifests)
+- **Apache-2.0:** `librqbit`
+- **Apache-2.0 OR MIT:** `tauri`, `tauri-build`, `tauri-plugin-single-instance`, `tauri-plugin-autostart`, `uuid`
+- **MIT OR Apache-2.0:** `aes`, `anyhow`, `async-trait`, `cbc`, `chrono`, `clap`, `futures-util`, `hex`, `md-5`, `reqwest`, `serde`, `serde_json`, `sha1`, `sha2`, `thiserror`, `url`, `windows-registry`, `windows-sys`
+- **MIT:** `axum`, `bytes`, `open`, `rusqlite` *(bundled SQLite is in the public domain)*, `tokio`, `tokio-tungstenite`, `tower-http`, `tracing`, `tracing-appender`, `tracing-subscriber`, `urlencoding`
+- **BSD-3-Clause:** `subtle`
+- **Dev/test only (not shipped in release binaries):** `proptest`, `tempfile` — `MIT OR Apache-2.0`
 
-### Key npm Packages
-- `react`, `react-dom`, `zustand`, `motion`, `recharts`, `tailwindcss`, `vite`, `clsx`, `tailwind-merge`, `esbuild` — `MIT`
-- `lucide-react` — `ISC`
-- `typescript` — `Apache-2.0`
-- `@tauri-apps/api`, `@tauri-apps/cli` — `Apache-2.0 OR MIT`
+### Direct npm Packages (`apps/desktop/package.json` & `extension/package.json`)
+- **MIT:** `react`, `react-dom`, `motion`, `tailwindcss`, `@tailwindcss/vite`, `vite`, `@vitejs/plugin-react`, `esbuild`
+- **ISC:** `lucide-react`
+- **Apache-2.0:** `typescript`
+- **Apache-2.0 OR MIT:** `@tauri-apps/api`, `@tauri-apps/cli`
+- *(Type-definition dev dependencies: `@types/node`, `@types/react`, `@types/react-dom` — `MIT`.)*
 
-Full license texts for individual crates and npm packages are available in their respective upstream repositories and package manifests.
+Exact resolved versions and transitive dependencies are locked in `Cargo.lock`, `apps/desktop/package-lock.json`, and `extension/package-lock.json` (with crate license policy documented in `deny.toml`). Full license texts are available in each upstream package repository.

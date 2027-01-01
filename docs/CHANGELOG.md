@@ -10,7 +10,7 @@ All notable changes to **Evo Download Manager (EDM)** are documented in this fil
 - **Security, Wiring & Fault Test Suites**: Added `security_ssrf_pinning.rs`, `perf_and_fault_matrix.rs`, `pack_fault_matrix.rs`, `settings_wiring_tests.rs` (including SQLite WAL stress), and extension `security`/`faults` tests.
 
 ### Changed
-- **Full Subsystem Wiring & Hygiene**: Wired domain proxy rules, per-task request overrides (SSRF-checked), completion/failure webhooks, and scheduler queue ticks; cleared unused/dead-code warnings across `edm-core`, `edm-desktop-app`, `edm-nmh`, and `edm-store`; made fmt/clippy non-blocking in `application.yml` while keeping all tests strict.
+- **Full Subsystem Wiring & Hygiene**: Wired domain proxy rules, per-task request overrides (SSRF-checked), completion/failure webhooks, and scheduler queue ticks; cleared unused/dead-code warnings across `edm-core`, `edm-desktop-app`, `edm-nmh`, and `edm-store`; kept `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` **blocking** in `.github/workflows/application.yml` (only `npm audit` in `.github/workflows/extension.yml` uses `continue-on-error: true`).
 - **Modularization & Settings Cleanup**: Split monolithic Rust/TS modules into focused submodules, renamed `i18n/` → `languages/`, `ipc/` → `backend/`, and `ws/` → `websocket/`, reorganized Security/Downloads settings, removed unwired toggles, and pruned obsolete docs.
 
 ### Fixed
@@ -51,7 +51,7 @@ All notable changes to **Evo Download Manager (EDM)** are documented in this fil
 - **Firefox Extension Parity & Bridge**: Cleared stale `Last WS Error` messages when Firefox uses the connected NMH bridge, removed the `(NMH)` suffix from the popup status pill, stopped background WS reconnect spam while NMH is active, preempted Firefox downloads via `webRequestBlocking`, restored badge count parity, and switched the OFF badge to a clean top-right red dot.
 - **Engine, Database & OS Reliability**: Added per-statement SQLite migrations and `i64::MAX` segment bounds clamping, graceful quit flush window with `store.checkpoint()`, `Verifying` crash recovery, `.edmbak` backup-swap on file rename, flush-before-checkpoint in `adaptive/engine.rs`, Windows drive-removal/write-protect I/O error detection, and HLS temp directory cleanup on remux failure.
 - **Security Hardening**: Tightened extension SSRF/sender/filename/URL guards and `decodeURIComponent` handling, enforced NMH-only token retrieval for Firefox (blocking wildcard `moz-extension://` `GET /token`), redacted query strings in logs and `:Zone.Identifier` `HostUrl`, expanded SSRF checks for webhooks/redirects, removed `.svg` direct-open, failed closed on missing update `SHA256SUMS.txt`, and removed unverified fallback copies on `hashes.json` mismatch.
-- **CI & Verification Suite Alignment**: Updated `v0_14`/`v0_15` version parity tests and `progress.test.mjs`, and moved `npm audit` to non-blocking steps so transitive advisories don't break CI builds.
+- **CI & Verification Suite Alignment**: Updated `v0_14`/`v0_15` version parity tests and `progress.test.mjs`, and configured `npm audit` in `.github/workflows/extension.yml` with `continue-on-error: true` (`application.yml` keeps `npm audit --omit=dev --audit-level=high` blocking).
 
 ## [v0.2.1] - 2026-12-17
 
