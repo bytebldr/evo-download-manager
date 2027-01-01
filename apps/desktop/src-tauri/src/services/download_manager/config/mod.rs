@@ -104,8 +104,12 @@ pub(super) fn resolve_adaptive_and_network(
                 auto_adaptive_streams = auto_flag;
             }
             if let Some(seg) = dl.get("segmentedDownloads").and_then(|v| v.as_str()) {
-                if seg == "disabled" {
-                    single_stream_setting = true;
+                match seg {
+                    "disabled" => single_stream_setting = true,
+                    "aggressive" => {
+                        adaptive.profile = edm_core::adaptive::AccelerationProfile::Aggressive;
+                    }
+                    _ => {}
                 }
             }
             if let Some(conns) = dl.get("maxConnectionsPerFile").and_then(|v| v.as_u64()) {
@@ -121,7 +125,9 @@ pub(super) fn resolve_adaptive_and_network(
                 .get("minFileSizeForSegmentationMb")
                 .and_then(|v| v.as_u64())
             {
-                adaptive.min_chunk_size = min_mb.max(1) * 1024 * 1024;
+                let chunk_bytes = min_mb.clamp(1, 64) * 1024 * 1024;
+                adaptive.min_chunk_size = chunk_bytes;
+                adaptive.tuning.min_chunk_bytes = chunk_bytes;
             }
             if let Some(retries) = dl.get("maxRetries").and_then(|v| v.as_u64()) {
                 adaptive.max_worker_retries = (retries.clamp(1, 20)) as u32;
@@ -130,41 +136,14 @@ pub(super) fn resolve_adaptive_and_network(
         if let Some(net) = settings.get("network") {
             if let Some(t) = net.get("connectionTimeoutSeconds").and_then(|v| v.as_u64()) {
                 if t > 0 {
-                    req_timeout_secs = t;
+                    req_timeout_secs = t.clamp(5, 300);
                 }
             }
-            let proxy_mode = net
-                .get("proxyMode")
-                .and_then(|v| v.as_str())
-                .unwrap_or("system");
-            if proxy_mode == "manual" {
-                let proto = net
-                    .get("proxyProtocol")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("http")
-                    .trim();
-                let host = net
-                    .get("proxyHost")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim();
-                let port = net
-                    .get("proxyPort")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(8080);
-                if host.is_empty() {
-                    return Err("Manual proxy mode is enabled but proxy host is empty".into());
-                }
-                if port == 0 || port > 65535 {
-                    return Err(format!("Invalid manual proxy port: {}", port));
-                }
-                let p_url = format!("{}://{}:{}", proto, host, port);
-                edm_core::routing::validate_proxy_url(&p_url)
-                    .map_err(|e| format!("Invalid manual proxy configuration: {}", e))?;
-                let p = reqwest::Proxy::all(&p_url)
-                    .map_err(|e| format!("Failed to configure manual proxy '{}': {}", p_url, e))?;
-                proxy = Some(p);
-            }
+        }
+        if let Some(p_url) = resolve_proxy_url(Some(settings))? {
+            let p = reqwest::Proxy::all(&p_url)
+                .map_err(|e| format!("Failed to configure manual proxy '{}': {}", p_url, e))?;
+            proxy = Some(p);
         }
     }
 
@@ -257,7 +236,12 @@ fn resolve_proxy_url(settings_val: Option<&serde_json::Value>) -> Result<Option<
     if port == 0 || port > 65535 {
         return Err(format!("Invalid manual proxy port: {}", port));
     }
-    let p_url = format!("{}://{}:{}", proto, host, port);
+    let formatted_host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{}]", host)
+    } else {
+        host.to_string()
+    };
+    let p_url = format!("{}://{}:{}", proto, formatted_host, port);
     edm_core::routing::validate_proxy_url(&p_url)
         .map_err(|e| format!("Invalid manual proxy configuration: {}", e))?;
     Ok(Some(p_url))

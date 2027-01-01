@@ -127,3 +127,33 @@ fn test_extension_classification_and_fixed_edm_routing() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_settings_hardening_aggressive_chunk_timeout_and_ipv6_proxy() {
+    let settings = json!({
+        "downloads": {
+            "segmentedDownloads": "aggressive",
+            "minFileSizeForSegmentationMb": 4
+        },
+        "network": {
+            "connectionTimeoutSeconds": 1,
+            "proxyMode": "manual",
+            "proxyProtocol": "http",
+            "proxyHost": "::1",
+            "proxyPort": 8080
+        }
+    });
+    let (cfg, proxy, timeout_secs) = resolve_adaptive_and_network(Some(&settings), None).unwrap();
+    assert_eq!(
+        cfg.profile,
+        edm_core::adaptive::AccelerationProfile::Aggressive
+    );
+    assert_eq!(cfg.min_chunk_size, 4 * 1024 * 1024);
+    assert_eq!(cfg.tuning.min_chunk_bytes, 4 * 1024 * 1024);
+    assert_eq!(timeout_secs, 5);
+    assert!(proxy.is_some());
+    assert_eq!(
+        resolve_proxy_url(Some(&settings)).unwrap().as_deref(),
+        Some("http://[::1]:8080")
+    );
+}

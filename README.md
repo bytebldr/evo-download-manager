@@ -24,7 +24,7 @@
   <a href="#built-around-4-pillars">Core Pillars</a> &bull;
   <a href="#visual-showcase">Showcase</a> &bull;
   <a href="#comparison">Comparison</a> &bull;
-  <a href="#downloads-v026">Downloads</a> &bull;
+  <a href="#downloads-v027">Downloads</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
   <a href="#security--license">Security</a> &bull;
   <a href="https://bytebldr.github.io/evo-download-manager/">Website</a>
@@ -36,7 +36,7 @@
 > **Active Development (Beta · Windows Only):** EDM currently supports **Windows 10 / 11 (x64) only**. Linux and macOS builds are not currently supported or shipped. If you run into any bug or edge case, please open a [GitHub Issue](https://github.com/bytebldr/evo-download-manager/issues).
 
 > [!IMPORTANT]
-> **Windows SmartScreen ("Unknown publisher"):** EDM installers are currently **unsigned** (no Authenticode code-signing certificate is configured yet), so Windows SmartScreen will display *"Windows protected your PC — Unknown publisher"*. The in-app updater also does not yet pin an Ed25519/minisign public key and verifies `SHA256SUMS.txt` from the same GitHub release. Before running **More info → Run anyway**, verify [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/SHA256SUMS.txt) and the GitHub Actions build provenance attestation. See [`docs/SIGNING_AND_STORE_CHECKLIST.md`](docs/SIGNING_AND_STORE_CHECKLIST.md) for current signing status.
+> **Windows SmartScreen ("Unknown publisher"):** EDM installers are currently **unsigned** (no Authenticode code-signing certificate is configured yet), so Windows SmartScreen will display *"Windows protected your PC — Unknown publisher"*. The in-app updater also does not yet pin an Ed25519/minisign public key and verifies `SHA256SUMS.txt` from the same GitHub release. Before running **More info → Run anyway**, verify [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/SHA256SUMS.txt) and the GitHub Actions build provenance attestation. See [`docs/SIGNING_AND_STORE_CHECKLIST.md`](docs/SIGNING_AND_STORE_CHECKLIST.md) for current signing status.
 
 ---
 
@@ -170,20 +170,16 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ## Comparison
 
-| Capability | EDM (Evo Download Manager) | Internet Download Manager (IDM) | Free Download Manager (FDM) | Standard Browsers |
-| :--- | :---: | :---: | :---: | :---: |
-| **Platform Support** | **Windows 10/11 (x64) only** | Windows | Cross-platform | Cross-platform |
-| **Pricing & License** | **Free &bull; GPL-3.0** | $24.95 / year *(Proprietary)* | Free *(Closed Source)* | Free |
-| **Code Signing & Stores** | Unsigned; manual Chromium sideloading | Signed + mature reputation | Signed | Built-in |
-| **Background Memory** | Low target *(unbenchmarked; WebView2 UI)* | Low | Higher | High *(Browser RAM)* |
-| **Parallel Acceleration** | **Up to `64` Adaptive Streams** | Up to `32` Connections | Multi-segmented | Single Stream (`1x`) |
-| **Crash Recovery** | **SQLite WAL + `.edmpart`** | Good | Good | Weak |
-| **BitTorrent & Magnet** | Per-task session *(no PEX/sequential toggle or persistent seeding)* | Not Supported | Persistent session | Not Supported |
-| **FTP / FTPS / SFTP** | FTP (`REST`) + external `curl`/`sftp` | FTP + FTPS | FTP + FTPS | Not Supported |
-| **Video & Audio Streams** | External `yt-dlp` + `FFmpeg` *(not bundled)* | Basic Video Sniffer | External/grabber | Not Supported |
-| **Archive Auto-Extract** | **Opt-in (Zip-Slip checked)** | Not Supported | Not Supported | Not Supported |
-| **Security & AV Scan** | **MOTW + optional Defender / 3rd-party aware** | Basic | Basic | Basic |
-| **Privacy & Telemetry** | **Zero Telemetry &bull; 100% Local** | Closed Source | Closed Source | Account-Linked |
+| Download Manager | Tech Stack | Speed / Connections | Typical Windows RAM | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **EDM** | Rust + Tauri v2 (`WebView2`) | Up to `64` adaptive streams | Low target *(unbenchmarked; UI destroyed on close-to-tray)* | `mimalloc`, lazy `128 KiB` worker buffers, SQLite `2 MiB` cache cap, working-set trim |
+| **IDM** | Native C/C++ (Win32) | Up to `32` connections | ~20–40 MB | Lightest native footprint; paid proprietary |
+| **FDM** | C++ / Qt | Multi-segmented | ~80–150 MB | Higher while torrenting or loading media lists |
+| **AB Download Manager** | Kotlin / JVM | Multi-segmented | ~200–300 MB | Higher baseline due to JVM runtime |
+| **JDownloader 2** | Java (JVM) | Multi-segmented | ~250–500+ MB | Can exceed 1 GB with large link queues |
+| **Standard Browsers** | Chromium / Gecko | Single stream (`1x`) | High *(shared with tabs)* | No standalone adaptive segmentation |
+
+*Competitor RAM figures are approximate publicly reported Windows ranges; exact usage depends on system, open UI, and active task count.*
 
 ---
 
@@ -198,22 +194,22 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
-## Downloads (`v0.2.6`)
+## Downloads (`v0.2.7`)
 
 Pre-built binaries for **Windows 10 / 11 (x64) only** and companion browser extensions (no Linux/macOS builds or WinGet/Scoop packages yet):
 
 | Distribution | Format | Download |
 | :--- | :--- | :--- |
-| **EDM Windows Installer** | Unsigned Standalone Setup (`.exe`) | [**`EDM_0.2.6_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/EDM_0.2.6_x64-setup.exe) |
-| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`, sideload) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-extension-chromium.zip) |
-| **Firefox Add-on** | Mozilla Firefox (`.xpi` sideload / AMO) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-firefox.xpi) · [AMO link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) |
-| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-extension.tar.gz) |
-| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/SHA256SUMS.txt) |
+| **EDM Windows Installer** | Unsigned Standalone Setup (`.exe`) | [**`EDM_0.2.7_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/EDM_0.2.7_x64-setup.exe) |
+| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`, sideload) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/edm-extension-chromium.zip) |
+| **Firefox Add-on** | Mozilla Firefox (`.xpi` sideload / AMO) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/edm-firefox.xpi) · [AMO link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) |
+| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/edm-extension.tar.gz) |
+| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.7/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Browser Extension Installation (Manual Sideloading):**
-> - **Chrome / Edge / Brave / Opera:** No store listings exist yet. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.6 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.6), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
-> - **Firefox:** Download `edm-firefox.xpi` from the [EDM v0.2.6 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.6) to install manually (or use the [Mozilla Add-ons link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) if listed and available in your region).
+> - **Chrome / Edge / Brave / Opera:** No store listings exist yet. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.7 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.7), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
+> - **Firefox:** Download `edm-firefox.xpi` from the [EDM v0.2.7 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.7) to install manually (or use the [Mozilla Add-ons link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) if listed and available in your region).
 
 ---
 

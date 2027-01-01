@@ -140,7 +140,7 @@ impl AdaptiveEngine {
         }
 
         let total_size = probe.size_total;
-        let is_resumable = probe.resumable && total_size.is_some() && total_size.unwrap() > 0;
+        let is_resumable = probe.resumable && total_size.is_some_and(|s| s > 0);
 
         let redacted = redact_headers(&probe.response_headers);
         info!(
@@ -403,12 +403,15 @@ impl AdaptiveEngine {
             tokio::task::spawn_blocking(move || {
                 let _preflight =
                     crate::reliability::run_preflight_checks(&save_dir, &fname, total_size)?;
+                let writer_budget = total_size
+                    .map(|s| s.clamp(512 * 1024, 16 * 1024 * 1024) as usize)
+                    .unwrap_or(16 * 1024 * 1024);
                 PipelinedWriterHandle::with_byte_budget(
                     &save_dir,
                     &fname,
                     total_size,
                     1024,
-                    16 * 1024 * 1024,
+                    writer_budget,
                 )
                 .map_err(|e| format!("Writer init failed: {}", e))
             })

@@ -259,11 +259,15 @@ impl WorkScheduler {
     }
 
     /// Returns a monotonic, read-safe telemetry snapshot without dropping bytes on `delta_t == 0`.
-    /// Includes previously completed/pruned workers that transferred data alongside active workers.
+    /// Shows live workers while active so archived/replaced rows never bury active streams.
     pub fn get_telemetry_snapshot(&self) -> Vec<WorkerTelemetry> {
         let now_ms = self.elapsed_ms();
         let mut snaps = self.snapshots.lock().unwrap_or_else(|p| p.into_inner());
-        let mut merged = self.top_archived_workers();
+        let mut merged = if self.workers.is_empty() {
+            self.top_archived_workers()
+        } else {
+            BTreeMap::new()
+        };
 
         for w in &self.workers {
             let start = w.start;

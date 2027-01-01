@@ -41,6 +41,7 @@ sha2.workspace = true
 sha1.workspace = true
 md-5.workspace = true
 hex.workspace = true
+mimalloc = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry.workspace = true

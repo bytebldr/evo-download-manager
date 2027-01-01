@@ -2,6 +2,25 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.7] - 2027-01-01
+
+### Added
+- **`mimalloc` Global Allocator (`apps/desktop/src-tauri`)**: Enabled `mimalloc v0.1.52` (`#[global_allocator]`) for lower multi-threaded heap contention and faster RSS reclamation on Windows x64.
+- **SQLite Memory Tuning & Eager Shrink**: Added `PRAGMA cache_size = -2048` (~2 MiB cap), `temp_store = MEMORY`, `mmap_size = 0`, `wal_autocheckpoint = 1000`, and `Store::shrink_memory()` invoked during `Store::checkpoint()`, minimize, and close-to-tray.
+- **Post-Resume Concurrency Sync**: Added `AdaptiveController::sync_resumed_connections()` and capped directly spawned resumed workers to `effective_max_connections()` (queueing extra fragmented ranges) so multi-connection downloads no longer collapse to 1 stream after pause/resume.
+
+### Changed
+- **Lower Peak Buffer Memory**: Halved per-worker `WRITE_STAGING_THRESHOLD` from `256 KiB` to `128 KiB` with lazy `BytesMut::new()` allocation, scaled `PipelinedWriterHandle` byte budget to `total_size.clamp(512 KiB, 16 MiB)`, and bounded `archived_workers` to 32 entries.
+- **Speed Chart & Worker Table Polish**: Clipped `SpeedChart` SVG at the `0 B/s` baseline (removing the bottom glow), matched distinct **Download** (`#10B981` emerald) and **Upload** (`#818CF8` indigo) colors (no area fill for idle `0 B/s` upload), returned only live workers in `get_telemetry_snapshot()`, and numbered rows cleanly `Worker #1..N`.
+- **README Comparison**: Focused the comparison table on tech stack, speed/connections, and typical Windows RAM ranges across EDM, IDM, FDM, AB Download Manager, JDownloader 2, and standard browsers.
+
+### Fixed
+- **Window Dragging**: Removed duplicate React `onMouseDown`/`onDoubleClick` handlers racing with `data-tauri-drag-region`, added `pointer-events-none` on brand children (`pointer-events-auto` on Back button), and statically imported `invoke` in `windowAndUpdates.ts`.
+- **Pause/Resume Race**: Guarded `handle_download_completion` against superseded task handles and `Queued` state so a late-exiting pause never reverts a newly resumed download back to `Paused`.
+- **Peak Speed Spikes**: Switched `ActiveTelemetryRecorder` from `.max(instant_throughput_bps / 8)` to sustained throughput and ignored the first 2s initial burst flush.
+- **Settings & Capability Wiring**: Added missing `autostart:allow-enable`, `autostart:allow-disable`, and `autostart:allow-is-enabled` permissions to `capabilities/default.json`; wired `segmentedDownloads: "aggressive"` to `AccelerationProfile::Aggressive`; propagated `minFileSizeForSegmentationMb` to `adaptive.tuning.min_chunk_bytes`; clamped `connectionTimeoutSeconds` to `5..=300`; bracketed bare IPv6 manual proxy hosts (`[::1]`); deduplicated proxy URL validation; and added `min={1} max={65535}` clamping on the UI proxy port input.
+- **Secret Scan False Positive**: Replaced dummy sequential hex magnet fixtures in `apps/cli` and `core/bridge` unit tests with `"0".repeat(40)`.
+
 ## [v0.2.6] - 2027-01-01
 
 ### Added

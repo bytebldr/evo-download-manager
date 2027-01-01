@@ -107,6 +107,10 @@ impl Store {
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
+            PRAGMA cache_size = -2048;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA mmap_size = 0;
+            PRAGMA wal_autocheckpoint = 1000;
             "#,
         )?;
 
@@ -269,7 +273,16 @@ impl Store {
 
     pub fn checkpoint(&self) -> std::result::Result<(), StoreError> {
         let conn = self.lock_conn()?;
-        conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA optimize;")?;
+        conn.execute_batch(
+            "PRAGMA wal_checkpoint(PASSIVE); PRAGMA optimize; PRAGMA shrink_memory;",
+        )?;
+        Ok(())
+    }
+
+    /// Eagerly releases unpinned SQLite page-cache memory back to the OS.
+    pub fn shrink_memory(&self) -> std::result::Result<(), StoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch("PRAGMA shrink_memory;")?;
         Ok(())
     }
 }

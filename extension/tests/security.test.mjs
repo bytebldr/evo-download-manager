@@ -54,7 +54,7 @@ function createChromeMock(cookieMap = {}) {
     runtime: {
       id: "edm-test-ext-id",
       lastError: null,
-      getManifest: () => ({ version: "0.2.6" }),
+      getManifest: () => ({ version: "0.2.7" }),
       onMessage: { addListener: (fn) => listeners.onMessage.push(fn) },
     },
     cookies: {

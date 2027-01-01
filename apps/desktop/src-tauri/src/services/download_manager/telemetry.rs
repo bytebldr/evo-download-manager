@@ -94,7 +94,10 @@ impl ActiveTelemetryRecorder {
     }
 
     pub(super) fn record(&mut self, speed_bps: u64, upload_bps: u64, uploaded_bytes: u64) -> bool {
-        self.peak_speed_bps = self.peak_speed_bps.max(speed_bps);
+        // Ignore initial burst flush during first 2s so peak reflects sustained throughput.
+        if self.started_at.elapsed() >= Duration::from_secs(2) {
+            self.peak_speed_bps = self.peak_speed_bps.max(speed_bps);
+        }
         self.uploaded_bytes = self.uploaded_bytes.max(uploaded_bytes);
         if self.last_sample.elapsed() >= Duration::from_secs(1) {
             self.last_sample = Instant::now();
@@ -152,7 +155,12 @@ pub(super) fn build_telemetry_callback(
             *lock = Some(telem.clone());
         }
 
-        let speed_bytes = (telem.rolling_throughput_bps / 8).max(telem.instant_throughput_bps / 8);
+        // Use sustained throughput (not raw instant burst) so socket flushes don't spike peak speed.
+        let speed_bytes = if telem.rolling_throughput_bps > 0 {
+            telem.rolling_throughput_bps / 8
+        } else {
+            telem.aggregate_goodput_bytes_per_sec
+        };
         let upload_bytes_per_sec = telem.upload_throughput_bps / 8;
         let maybe_snap = {
             let mut rec = crate::lock_unpoisoned(&recorder);

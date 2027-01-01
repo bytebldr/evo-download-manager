@@ -21,6 +21,7 @@ fn should_trim_memory_on_tray(state: &AppState) -> bool {
 pub fn app_minimize(window: tauri::WebviewWindow, state: State<'_, AppState>) {
     let _ = window.minimize();
     if should_trim_memory_on_tray(&state) {
+        let _ = state.store.shrink_memory();
         crate::os::trim_process_working_set();
     }
 }
@@ -84,6 +85,7 @@ pub async fn app_close(
             .check_lifecycle_step(active_count, false)
             .await;
         if should_trim_memory_on_tray(&state) {
+            let _ = state.store.shrink_memory();
             crate::os::trim_process_working_set();
         }
     } else {

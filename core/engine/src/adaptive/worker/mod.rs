@@ -15,7 +15,7 @@ pub(crate) use helpers::{epoch_ms_now, normalize_etag, origin_key, protocol_from
 pub use helpers::{parse_content_range, parse_retry_after};
 pub use run::WorkerLimits;
 
-pub(super) const WRITE_STAGING_THRESHOLD: usize = 256 * 1024; // 256 KiB coalescing buffer
+pub(super) const WRITE_STAGING_THRESHOLD: usize = 128 * 1024; // 128 KiB coalescing buffer (halves peak RAM at 64 workers)
 pub(super) const MAX_STAGING_AGE: Duration = Duration::from_millis(150);
 pub(super) const SUSTAINED_PROGRESS_RESET_BYTES: u64 = 256 * 1024; // 256 KiB resets retry counter
 pub(super) const MAX_RETRY_AFTER_SECS: u64 = 120;

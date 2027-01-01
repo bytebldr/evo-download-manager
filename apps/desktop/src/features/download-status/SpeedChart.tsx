@@ -133,23 +133,23 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
                 onMouseLeave={() => setHoverIdx(null)}
               >
                 <svg
-                  viewBox="0 0 100 44"
+                  viewBox="0 0 100 40"
                   preserveAspectRatio="none"
-                  className="w-full h-full block overflow-visible"
+                  className="w-full h-full block overflow-hidden"
                   role="img"
                   aria-label="Download and upload speed history chart"
                 >
                   <defs>
                     <linearGradient id="fillDownload" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.65} />
-                      <stop offset="65%" stopColor="var(--accent)" stopOpacity={0.18} />
-                      <stop offset="98%" stopColor="var(--accent)" stopOpacity={0.0} />
+                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.35} />
+                      <stop offset="70%" stopColor="#10B981" stopOpacity={0.08} />
+                      <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
                     </linearGradient>
 
                     <linearGradient id="fillUpload" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#818CF8" stopOpacity={0.55} />
-                      <stop offset="65%" stopColor="#818CF8" stopOpacity={0.14} />
-                      <stop offset="98%" stopColor="#818CF8" stopOpacity={0.0} />
+                      <stop offset="5%" stopColor="#818CF8" stopOpacity={0.3} />
+                      <stop offset="70%" stopColor="#818CF8" stopOpacity={0.06} />
+                      <stop offset="100%" stopColor="#818CF8" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
 
@@ -169,19 +169,24 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
 
                   {chartData.length > 0 && (
                     <>
-                      <path d={ulPaths.areaPath} fill="url(#fillUpload)" />
+                      {peakUl > 0 && (
+                        <path d={ulPaths.areaPath} fill="url(#fillUpload)" />
+                      )}
                       <path
                         d={ulPaths.linePath}
                         fill="none"
                         stroke="#818CF8"
-                        strokeWidth={1.5}
+                        strokeOpacity={peakUl > 0 ? 1 : 0.45}
+                        strokeWidth={peakUl > 0 ? 1.5 : 1}
                         vectorEffect="non-scaling-stroke"
                       />
-                      <path d={dlPaths.areaPath} fill="url(#fillDownload)" />
+                      {peakDl > 0 && (
+                        <path d={dlPaths.areaPath} fill="url(#fillDownload)" />
+                      )}
                       <path
                         d={dlPaths.linePath}
                         fill="none"
-                        stroke="var(--accent)"
+                        stroke="#10B981"
                         strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -208,7 +213,7 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
                       </div>
                       <div className="flex items-center justify-between gap-3 text-[11px]">
                         <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                          <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]" />
+                          <span className="w-2 h-2 rounded-[2px] bg-[#10B981]" />
                           Download
                         </span>
                         <span className="font-mono font-semibold text-emerald-400 tabular-nums">
@@ -245,7 +250,7 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2.5 mt-2 pt-2.5 border-t border-[var(--border-dim)] text-xs">
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/[0.03] border border-[var(--border-dim)]">
-            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[var(--accent)] text-[var(--accent-on)]">
+            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-[#10B981] text-white">
               <ArrowDown className="w-2.5 h-2.5 stroke-[2.5]" />
             </span>
             <span className="text-[var(--text-secondary)] font-medium text-[11px]">Download</span>

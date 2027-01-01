@@ -1970,7 +1970,7 @@
       this.notifyFail = true;
       this.youtubePillEnabled = true;
       this.auditLogs = ["Popup initialized"];
-      this.currentVersion = "0.2.6";
+      this.currentVersion = "0.2.7";
       this.expectedVersion = "";
       this.updateStatus = "latest";
       this.detectedBrowser = "browser";
@@ -1986,7 +1986,7 @@
       try {
         this.currentVersion = chrome.runtime.getManifest().version;
       } catch {
-        this.currentVersion = "0.2.6";
+        this.currentVersion = "0.2.7";
       }
       const verBadge = document.getElementById("extVersionBadge");
       if (verBadge) verBadge.textContent = `v${this.currentVersion}`;

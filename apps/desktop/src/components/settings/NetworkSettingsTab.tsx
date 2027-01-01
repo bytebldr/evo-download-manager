@@ -176,8 +176,15 @@ export function NetworkSettingsTab({
                       </label>
                       <input
                         type="number"
+                        min={1}
+                        max={65535}
                         value={settings.network.proxyPort || ""}
-                        onChange={(e) => update("network", { proxyPort: Number(e.target.value) || null })}
+                        onChange={(e) => {
+                          const raw = parseInt(e.target.value, 10);
+                          update("network", {
+                            proxyPort: Number.isFinite(raw) ? Math.min(65535, Math.max(1, raw)) : null,
+                          });
+                        }}
                         className="w-full h-8 px-2 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)]"
                       />
                     </div>

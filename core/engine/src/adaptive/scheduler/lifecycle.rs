@@ -326,6 +326,16 @@ impl WorkScheduler {
                 ..Default::default()
             },
         );
+        // Keep archived_workers strictly bounded on long downloads with many chunk replacements.
+        if self.archived_workers.len() > 32 {
+            if let Some((&evict_idx, _)) = self
+                .archived_workers
+                .iter()
+                .min_by_key(|(_, wt)| wt.bytes_downloaded)
+            {
+                self.archived_workers.remove(&evict_idx);
+            }
+        }
     }
 
     /// Prunes a specific worker by `idx` (e.g. a failed worker after its transient error

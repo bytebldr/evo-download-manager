@@ -180,7 +180,6 @@ export function resolveDownloadTelemetry(input: ResolveTelemetryInput): Resolved
 
 export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0) => {
   const VIEW_WIDTH = 100;
-  const VIEW_HEIGHT = 44;
   const TOP_PAD = 4;
   const BOTTOM_PAD = 38;
   const USABLE_H = BOTTOM_PAD - TOP_PAD;
@@ -188,7 +187,7 @@ export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0
   if (!history || history.length === 0) {
     return {
       linePath: `M 0,${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD}`,
-      areaPath: `M 0,${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
+      areaPath: `M 0,${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD} L ${VIEW_WIDTH},${BOTTOM_PAD} L 0,${BOTTOM_PAD} Z`,
     };
   }
 
@@ -201,7 +200,7 @@ export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0
     const y = BOTTOM_PAD - ratio * USABLE_H;
     return {
       linePath: `M 0,${y.toFixed(2)} L ${VIEW_WIDTH},${y.toFixed(2)}`,
-      areaPath: `M 0,${y.toFixed(2)} L ${VIEW_WIDTH},${y.toFixed(2)} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
+      areaPath: `M 0,${y.toFixed(2)} L ${VIEW_WIDTH},${y.toFixed(2)} L ${VIEW_WIDTH},${BOTTOM_PAD} L 0,${BOTTOM_PAD} Z`,
     };
   }
 
@@ -220,13 +219,14 @@ export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0
     const p3 = points[Math.min(n - 1, i + 2)];
 
     const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = Math.max(TOP_PAD - 1, Math.min(BOTTOM_PAD + 1, p1.y + (p2.y - p0.y) / 6));
+    const cp1y = Math.max(TOP_PAD, Math.min(BOTTOM_PAD, p1.y + (p2.y - p0.y) / 6));
     const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = Math.max(TOP_PAD - 1, Math.min(BOTTOM_PAD + 1, p2.y - (p3.y - p1.y) / 6));
+    const cp2y = Math.max(TOP_PAD, Math.min(BOTTOM_PAD, p2.y - (p3.y - p1.y) / 6));
 
     linePath += ` C ${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${p2.x.toFixed(2)},${p2.y.toFixed(2)}`;
   }
 
-  const areaPath = `${linePath} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`;
+  // Close area at the 0 B/s baseline (BOTTOM_PAD) so no fill ever bleeds below zero.
+  const areaPath = `${linePath} L ${VIEW_WIDTH},${BOTTOM_PAD} L 0,${BOTTOM_PAD} Z`;
   return { linePath, areaPath };
 };

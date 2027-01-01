@@ -561,7 +561,8 @@ impl AdaptiveWorker {
             self.set_status(WorkerStatus::Downloading);
             self.is_reconnecting.store(false, Ordering::Relaxed);
             let mut stream = resp.bytes_stream();
-            let mut staging = BytesMut::with_capacity(WRITE_STAGING_THRESHOLD);
+            // Allocate staging buffer lazily so connecting/stalled workers hold 0 bytes.
+            let mut staging = BytesMut::new();
             let mut staging_since = Instant::now();
             let mut last_chunk_at = Instant::now();
             let mut attempt_bytes = 0u64;

@@ -416,7 +416,7 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                           return (
                             <tr key={w.idx ?? idx} className="hover:bg-white/[0.025] transition-colors">
                               <td className="py-1.5 px-2 font-medium text-[var(--text-primary)]">
-                                Worker #{(w.idx ?? idx) + 1}
+                                Worker #{idx + 1}
                               </td>
                               <td className="py-1.5 px-2 font-medium text-[var(--text-primary)]">
                                 {formatBytes(range)}
