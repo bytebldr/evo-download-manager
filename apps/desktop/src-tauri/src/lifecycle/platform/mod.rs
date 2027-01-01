@@ -1,3 +1,9 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerEvent {
+    Suspend,
+    Resume,
+}
+
 #[cfg(windows)]
 pub mod windows;
 
@@ -6,6 +12,16 @@ pub use windows::*;
 
 #[cfg(not(windows))]
 use std::path::{Path, PathBuf};
+
+#[cfg(not(windows))]
+pub struct SuspendResumeGuard;
+
+#[cfg(not(windows))]
+pub fn register_suspend_resume_notifications(
+    _handler: impl Fn(PowerEvent) + Send + Sync + 'static,
+) -> Option<SuspendResumeGuard> {
+    None
+}
 
 #[cfg(not(windows))]
 pub fn create_com_shortcut(

@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn test_default_auto_adaptive_starts_at_2_with_ceiling_64() {
-    let (cfg, _, _) = resolve_adaptive_and_network(None, None);
+    let (cfg, _, _) = resolve_adaptive_and_network(None, None).unwrap();
     assert!(cfg.auto_scale);
     assert_eq!(cfg.initial_connections, 1);
     assert_eq!(cfg.min_connections, 1);
@@ -18,7 +18,7 @@ fn test_legacy_settings_6_streams_migrates_to_auto_32() {
             "maxConnectionsPerFile": 6
         }
     });
-    let (cfg, _, _) = resolve_adaptive_and_network(Some(&legacy), None);
+    let (cfg, _, _) = resolve_adaptive_and_network(Some(&legacy), None).unwrap();
     assert!(cfg.auto_scale);
     assert_eq!(cfg.initial_connections, 1);
     assert_eq!(cfg.max_connections, 32);
@@ -34,23 +34,41 @@ fn test_explicit_auto_0_and_64_max_and_single_stream_1() {
         }
     });
 
-    let (auto_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(0));
+    let (auto_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(0)).unwrap();
     assert!(auto_cfg.auto_scale);
     assert_eq!(auto_cfg.initial_connections, 1);
     assert_eq!(auto_cfg.max_connections, 48);
 
-    let (cap64_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(64));
+    let (cap64_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(64)).unwrap();
     assert!(cap64_cfg.auto_scale);
     assert_eq!(cap64_cfg.initial_connections, 1);
     assert_eq!(cap64_cfg.max_connections, 64);
     assert_eq!(cap64_cfg.max_connections_per_host, 64);
 
-    let (single_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(1));
+    let (single_cfg, _, _) = resolve_adaptive_and_network(Some(&settings), Some(1)).unwrap();
     assert!(!single_cfg.auto_scale);
     assert_eq!(single_cfg.initial_connections, 1);
     assert_eq!(single_cfg.min_connections, 1);
     assert_eq!(single_cfg.max_connections, 1);
     assert_eq!(single_cfg.max_connections_per_host, 1);
+}
+
+#[test]
+fn test_invalid_manual_proxy_fails_closed() {
+    let bad_empty = json!({
+        "network": { "proxyMode": "manual", "proxyProtocol": "http", "proxyHost": "", "proxyPort": 8080 }
+    });
+    assert!(resolve_adaptive_and_network(Some(&bad_empty), None).is_err());
+
+    let bad_scheme = json!({
+        "network": { "proxyMode": "manual", "proxyProtocol": "ftp", "proxyHost": "proxy.local", "proxyPort": 8080 }
+    });
+    assert!(resolve_adaptive_and_network(Some(&bad_scheme), None).is_err());
+
+    let bad_port = json!({
+        "network": { "proxyMode": "manual", "proxyProtocol": "http", "proxyHost": "proxy.local", "proxyPort": 99999 }
+    });
+    assert!(resolve_adaptive_and_network(Some(&bad_port), None).is_err());
 }
 
 #[test]

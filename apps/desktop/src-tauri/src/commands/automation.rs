@@ -22,6 +22,8 @@ pub fn save_automation_config(
     state: State<'_, AppState>,
     mut config: AutomationConfig,
 ) -> Result<AutomationConfig, String> {
+    // No aria2 JSON-RPC 2.0 listener is started by the desktop app; keep rpc_enabled honest.
+    config.rpc_enabled = false;
     config.rpc_secret = config.rpc_secret.trim().to_string();
     config.webhook_url = config
         .webhook_url

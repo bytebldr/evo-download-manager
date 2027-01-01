@@ -114,6 +114,46 @@ pub fn execute_download_with_options(
         selected_files,
         queue_only,
         false,
+        None,
+        None,
+    )
+}
+
+pub struct DownloadRequestOptions {
+    pub id: Uuid,
+    pub url: String,
+    pub filename: Option<String>,
+    pub save_dir: Option<PathBuf>,
+    pub max_connections: Option<u32>,
+    pub size_total: Option<u64>,
+    pub cookies: Option<String>,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+    pub selected_files: Option<Vec<usize>>,
+    pub queue_only: bool,
+    pub torrent_power: Option<edm_core::adaptive::types::TorrentPowerConfig>,
+}
+
+pub fn execute_download_with_overrides(
+    state: &AppState,
+    opts: DownloadRequestOptions,
+) -> Result<(Uuid, bool), String> {
+    execute_download_internal(
+        state,
+        opts.id,
+        opts.url,
+        opts.filename,
+        opts.save_dir,
+        opts.max_connections,
+        opts.size_total,
+        opts.cookies,
+        opts.referer,
+        opts.user_agent,
+        opts.selected_files,
+        opts.queue_only,
+        false,
+        opts.torrent_power,
+        None,
     )
 }
 
@@ -147,6 +187,8 @@ pub(super) fn execute_download_internal(
     selected_files: Option<Vec<usize>>,
     queue_only: bool,
     slot_reserved: bool,
+    torrent_power_override: Option<edm_core::adaptive::types::TorrentPowerConfig>,
+    speed_cap_override: Option<u64>,
 ) -> Result<(Uuid, bool), String> {
     let lc = state.lifecycle.clone();
     state.rt_handle.spawn(async move {
@@ -168,11 +210,7 @@ pub(super) fn execute_download_internal(
         return Err("Blocked insecure HTTP download (disable in Security & Engine settings to allow plain HTTP).".into());
     }
 
-    let existing_record = state
-        .store
-        .list_all_downloads()
-        .ok()
-        .and_then(|records| records.into_iter().find(|r| r.id == id));
+    let existing_record = state.store.get_download(id).ok().flatten();
     let is_resuming = existing_record.as_ref().is_some_and(|r| {
         r.size_done > 0
             || (r.state != DownloadState::Queued
@@ -181,7 +219,8 @@ pub(super) fn execute_download_internal(
                     .exists())
     });
 
-    let (final_clean_name, save_path, category) = config::resolve_destination(
+    let category_policies = config::load_category_policies(state);
+    let (final_clean_name, mut save_path, category) = config::resolve_destination(
         settings_val.as_ref(),
         &url,
         filename.as_deref(),
@@ -189,6 +228,23 @@ pub(super) fn execute_download_internal(
         save_dir.as_ref(),
         (pack_target.is_p2p, pack_target.is_stream, is_resuming),
     )?;
+    // Apply category policy save_dir when caller did not provide an explicit override.
+    let mut category_speed_cap: Option<u64> = None;
+    let mut category_max_concurrent: Option<u32> = None;
+    if let Some(policy) = edm_core::routing::find_category_policy(category, &category_policies) {
+        category_speed_cap = policy.max_speed_bps.filter(|&v| v > 0);
+        category_max_concurrent = policy.max_concurrent.map(|c| c.max(1));
+        if save_dir.is_none() {
+            if let Some(ref pdir) = policy.save_dir {
+                let p = PathBuf::from(pdir.trim());
+                if !pdir.trim().is_empty() {
+                    let _ = std::fs::create_dir_all(&p);
+                    config::guard_restricted_system_dir(&p)?;
+                    save_path = p;
+                }
+            }
+        }
+    }
 
     let ext = final_clean_name
         .split('.')
@@ -200,10 +256,12 @@ pub(super) fn execute_download_internal(
         settings_val.as_ref(),
         max_connections,
         pack_target.is_p2p || ext == "torrent",
-    );
+        torrent_power_override,
+    )?;
     let mut url = url;
     let mut referer = referer;
     let mut user_agent = user_agent;
+    let mut extra_headers: Vec<(String, String)> = Vec::new();
 
     let effective_size = size_total.or(pack_target.estimated_size);
 
@@ -212,26 +270,29 @@ pub(super) fn execute_download_internal(
     let mut cookies = cookies;
     if exec_cfg.proxy_url.is_none() && !exec_cfg.no_proxy {
         if let Some(rule_proxy) = config::resolve_domain_proxy_rule(state, &url) {
-            if let Ok(p) = reqwest::Proxy::all(&rule_proxy) {
-                exec_cfg.proxy = Some(p);
-                exec_cfg.proxy_url = Some(rule_proxy);
-            }
+            let p = reqwest::Proxy::all(&rule_proxy)
+                .map_err(|e| format!("Invalid domain proxy rule '{}': {}", rule_proxy, e))?;
+            exec_cfg.proxy = Some(p);
+            exec_cfg.proxy_url = Some(rule_proxy);
         }
     }
     config::apply_task_request_override(
         state,
         id,
-        &mut url,
-        &mut cookies,
-        &mut referer,
-        &mut user_agent,
-        &mut exec_cfg.proxy_url,
+        config::TaskRequestFields {
+            url: &mut url,
+            cookies: &mut cookies,
+            referer: &mut referer,
+            user_agent: &mut user_agent,
+            proxy_url: &mut exec_cfg.proxy_url,
+            extra_headers: &mut extra_headers,
+        },
     );
     if let Some(ref p_url) = exec_cfg.proxy_url {
         if exec_cfg.proxy.is_none() {
-            if let Ok(p) = reqwest::Proxy::all(p_url) {
-                exec_cfg.proxy = Some(p);
-            }
+            let p = reqwest::Proxy::all(p_url)
+                .map_err(|e| format!("Invalid task proxy override '{}': {}", p_url, e))?;
+            exec_cfg.proxy = Some(p);
         }
     }
     let encrypted_cookies = cookies
@@ -247,6 +308,33 @@ pub(super) fn execute_download_internal(
         }
     }
 
+    // Check category concurrency limit on fresh direct starts as well.
+    let category_full = if !slot_reserved {
+        if let Some(cat_max) = category_max_concurrent {
+            let active_tasks = crate::lock_unpoisoned(&state.tasks);
+            let running_in_cat = state
+                .store
+                .list_all_downloads()
+                .ok()
+                .map(|recs| {
+                    recs.into_iter()
+                        .filter(|r| {
+                            r.category.eq_ignore_ascii_case(category)
+                                && active_tasks
+                                    .get(&r.id.to_string())
+                                    .is_some_and(|h| !h.cancelled.load(Ordering::Relaxed))
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            running_in_cat >= cat_max as usize
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     // Atomically check active slot cap and reserve handle under a single mutex lock
     // so concurrent starts cannot exceed max_active_downloads.
     type ReservedSlot = (
@@ -259,7 +347,10 @@ pub(super) fn execute_download_internal(
             .values()
             .filter(|h| !h.cancelled.load(Ordering::Relaxed))
             .count();
-        if queue_only || (!slot_reserved && active_count >= exec_cfg.max_active_downloads) {
+        if queue_only
+            || category_full
+            || (!slot_reserved && active_count >= exec_cfg.max_active_downloads)
+        {
             None
         } else if let Some(existing_handle) = tasks.get(&id_str) {
             Some((
@@ -316,12 +407,19 @@ pub(super) fn execute_download_internal(
                 .unwrap_or_else(Utc::now),
             error_msg: None,
         };
-        let _ = state.store.insert_download(&record);
+        state
+            .store
+            .insert_download(&record)
+            .map_err(|e| format!("Failed to persist queued download: {}", e))?;
         if let Some(ref enc) = encrypted_cookies {
-            let _ = state.store.save_encrypted_cookies(id, enc);
+            if let Err(e) = state.store.save_encrypted_cookies(id, enc) {
+                tracing::warn!("Failed to persist encrypted cookies for {}: {}", id, e);
+            }
         }
         if let Some(ref sf) = selected_files {
-            let _ = state.store.save_selected_files(id, sf);
+            if let Err(e) = state.store.save_selected_files(id, sf) {
+                tracing::warn!("Failed to persist selected files for {}: {}", id, e);
+            }
         }
         let redacted_url = url.split('?').next().unwrap_or(&url);
         tracing::info!(
@@ -359,7 +457,8 @@ pub(super) fn execute_download_internal(
 
     if let Some(sz) = effective_size {
         if let Err(e) = edm_core::security::check_disk_space(&save_path, sz) {
-            tracing::warn!("[DISK SPACE] {}", e);
+            crate::lock_unpoisoned(&state.tasks).remove(&id_str);
+            return Err(format!("Insufficient disk space: {}", e));
         }
     }
 
@@ -406,12 +505,19 @@ pub(super) fn execute_download_internal(
             .unwrap_or_else(Utc::now),
         error_msg: None,
     };
-    let _ = state.store.insert_download(&record);
+    if let Err(e) = state.store.insert_download(&record) {
+        crate::lock_unpoisoned(&state.tasks).remove(&id_str);
+        return Err(format!("Failed to persist download record: {}", e));
+    }
     if let Some(ref enc) = encrypted_cookies {
-        let _ = state.store.save_encrypted_cookies(id, enc);
+        if let Err(e) = state.store.save_encrypted_cookies(id, enc) {
+            tracing::warn!("Failed to persist encrypted cookies for {}: {}", id, e);
+        }
     }
     if let Some(ref sf) = selected_files {
-        let _ = state.store.save_selected_files(id, sf);
+        if let Err(e) = state.store.save_selected_files(id, sf) {
+            tracing::warn!("Failed to persist selected files for {}: {}", id, e);
+        }
     }
 
     telemetry::spawn_ws_register(
@@ -430,13 +536,26 @@ pub(super) fn execute_download_internal(
     let client = match exec_cfg.build_http_client() {
         Ok(c) => c,
         Err(e) => {
-            let _ = state
-                .store
-                .update_download_state(id, DownloadState::Failed, Some(&e));
+            if let Err(db_err) =
+                state
+                    .store
+                    .update_download_state(id, DownloadState::Failed, Some(&e))
+            {
+                tracing::error!("Failed to mark task {} Failed: {}", id, db_err);
+            }
             crate::lock_unpoisoned(&state.tasks).remove(&id_str);
             try_start_next_queued(state);
             return Err(e);
         }
+    };
+    let effective_speed_cap = match (speed_cap_override, category_speed_cap) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let task_limiter = if let Some(cap) = effective_speed_cap.filter(|&v| v > 0) {
+        Some(edm_core::TokenBucketLimiter::new(cap))
+    } else {
+        Some((*state.global_limiter).clone())
     };
     let my_cancelled = cancelled.clone();
     let task = AdaptiveDownloadTask {
@@ -445,7 +564,7 @@ pub(super) fn execute_download_internal(
         filename: final_clean_name.clone(),
         save_dir: save_path.clone(),
         config: exec_cfg.adaptive,
-        limiter: Some((*state.global_limiter).clone()),
+        limiter: task_limiter,
         cancelled,
         cookies,
         referer: referer.clone(),
@@ -453,6 +572,7 @@ pub(super) fn execute_download_internal(
         selected_files,
         torrent_power: exec_cfg.torrent_power,
         proxy_url: exec_cfg.proxy_url,
+        extra_headers,
         ..Default::default()
     };
 

@@ -110,12 +110,23 @@ pub fn open_folder(save_dir: &str, filename: &str) {
     }
 }
 
-fn validate_and_contain_path(save_dir: &Path, filename: &str) -> Result<PathBuf, String> {
+fn is_safe_single_filename(filename: &str) -> bool {
     if filename.is_empty()
-        || filename.contains("..")
         || filename.contains('/')
         || filename.contains('\\')
+        || filename.contains('\0')
     {
+        return false;
+    }
+    let mut components = Path::new(filename).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
+fn validate_and_contain_path(save_dir: &Path, filename: &str) -> Result<PathBuf, String> {
+    if !is_safe_single_filename(filename) {
         return Err("Invalid file path".into());
     }
 
@@ -160,11 +171,7 @@ pub fn secure_open_file(
 }
 
 pub fn secure_open_folder(save_dir: &std::path::Path, filename: &str) -> Result<(), String> {
-    if filename.is_empty()
-        || filename.contains("..")
-        || filename.contains('/')
-        || filename.contains('\\')
-    {
+    if !is_safe_single_filename(filename) {
         return Err("Invalid file path".into());
     }
 
@@ -280,8 +287,11 @@ pub fn send_to_recycle_bin(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub fn send_to_recycle_bin(path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::remove_file(path)
+pub fn send_to_recycle_bin(_path: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Recycle Bin is not implemented on this platform",
+    ))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -490,13 +500,13 @@ pub fn get_disk_free_space_internal(path: Option<String>) -> Result<serde_json::
                 "pct_free": pct_free
             }));
         }
+        Err(format!("Failed to query free disk space for {}", root))
     }
-    Ok(serde_json::json!({
-        "drive": "C:",
-        "total_bytes": 0,
-        "free_bytes": 0,
-        "pct_free": 50
-    }))
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Disk free space query is not yet implemented on this platform".into())
+    }
 }
 
 #[cfg(test)]
@@ -558,5 +568,9 @@ mod tests {
         assert!(validate_and_contain_path(&base, "../evil.txt").is_err());
         assert!(validate_and_contain_path(&base, "..\\evil.txt").is_err());
         assert!(validate_and_contain_path(&base, "sub/file.txt").is_err());
+        assert!(validate_and_contain_path(&base, "..").is_err());
+        assert!(is_safe_single_filename("backup..2026.tar.gz"));
+        assert!(!is_safe_single_filename(".."));
+        assert!(!is_safe_single_filename("../backup.tar.gz"));
     }
 }

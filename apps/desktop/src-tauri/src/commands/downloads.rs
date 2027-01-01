@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use tauri::{command, State};
 use uuid::Uuid;
 
-use crate::os::{open_file, open_folder};
+use crate::os::{secure_open_file, secure_open_folder};
 use crate::services::download_manager::remove_download_task;
 use crate::services::extension_bridge::handle_extension_message;
 use crate::state::AppState;
@@ -39,6 +39,8 @@ pub struct StartDownloadRequest {
     pub cookies: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
+    pub torrent_power: Option<edm_core::adaptive::types::TorrentPowerConfig>,
+    pub queue_id: Option<String>,
 }
 
 #[command]
@@ -48,21 +50,40 @@ pub async fn start_download(
 ) -> Result<serde_json::Value, String> {
     let id = Uuid::new_v4();
     let save_path = req.save_dir.map(PathBuf::from);
+    let queue_only = req.queue_only.unwrap_or(false)
+        || req
+            .queue_id
+            .as_deref()
+            .is_some_and(|q| !q.trim().is_empty());
     let (download_id, is_started) =
-        crate::services::download_manager::execute_download_with_options(
+        crate::services::download_manager::execute_download_with_overrides(
             &state,
-            id,
-            req.url,
-            req.filename,
-            save_path,
-            req.max_connections,
-            None,
-            req.cookies,
-            req.referer,
-            req.user_agent,
-            req.selected_files,
-            req.queue_only.unwrap_or(false),
+            crate::services::download_manager::DownloadRequestOptions {
+                id,
+                url: req.url,
+                filename: req.filename,
+                save_dir: save_path,
+                max_connections: req.max_connections,
+                size_total: None,
+                cookies: req.cookies,
+                referer: req.referer,
+                user_agent: req.user_agent,
+                selected_files: req.selected_files,
+                queue_only,
+                torrent_power: req.torrent_power,
+            },
         )?;
+
+    if let Some(ref qid) = req.queue_id {
+        if !qid.trim().is_empty() {
+            crate::commands::scheduler::assign_task_to_queue(
+                &state,
+                qid,
+                &download_id.to_string(),
+            )?;
+            crate::services::download_manager::try_start_next_queued(&state);
+        }
+    }
 
     Ok(serde_json::json!({
         "status": if is_started { "started" } else { "queued" },
@@ -123,30 +144,29 @@ pub async fn resume_download(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<serde_json::Value, String> {
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        let records = state.store.list_all_downloads().unwrap_or_default();
-        if records.into_iter().find(|d| d.id == uuid).is_some() {
-            let _ = state
-                .store
-                .update_download_state(uuid, DownloadState::Queued, None);
+    let uuid = Uuid::parse_str(&id).map_err(|_| format!("Invalid task ID: {}", id))?;
+    let Some(_) = state.store.get_download(uuid).map_err(|e| e.to_string())? else {
+        return Err(format!("Task {} not found", id));
+    };
+    state
+        .store
+        .update_download_state(uuid, DownloadState::Queued, None)
+        .map_err(|e| e.to_string())?;
 
-            state.ws_manager.sync_from_store().await;
-            state.ws_manager.broadcast_snapshot().await;
-            crate::services::download_manager::try_start_next_queued(&state);
+    state.ws_manager.sync_from_store().await;
+    state.ws_manager.broadcast_snapshot().await;
+    crate::services::download_manager::try_start_next_queued(&state);
 
-            if let Ok(guard) = state.app_handle.lock() {
-                if let Some(ref handle) = *guard {
-                    use tauri::Emitter;
-                    let _ = handle.emit(
-                        "downloads-changed",
-                        serde_json::json!({ "id": id, "action": "resumed" }),
-                    );
-                }
-            }
-            return Ok(serde_json::json!({ "status": "resumed", "id": id }));
+    if let Ok(guard) = state.app_handle.lock() {
+        if let Some(ref handle) = *guard {
+            use tauri::Emitter;
+            let _ = handle.emit(
+                "downloads-changed",
+                serde_json::json!({ "id": id, "action": "resumed" }),
+            );
         }
     }
-    Err(format!("Task {} not found", id))
+    Ok(serde_json::json!({ "status": "resumed", "id": id }))
 }
 
 #[command]
@@ -154,19 +174,17 @@ pub fn cancel_download(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<serde_json::Value, String> {
+    let uuid = Uuid::parse_str(&id).map_err(|_| format!("Invalid task ID: {}", id))?;
     {
         let mut tasks = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(task) = tasks.remove(&id) {
             task.cancelled.store(true, Ordering::Relaxed);
         }
     }
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        let _ = state.store.update_download_state(
-            uuid,
-            DownloadState::Cancelled,
-            Some("Cancelled by user"),
-        );
-    }
+    state
+        .store
+        .update_download_state(uuid, DownloadState::Cancelled, Some("Cancelled by user"))
+        .map_err(|e| e.to_string())?;
     let ws_mgr = state.ws_manager.clone();
     state.rt_handle.spawn(async move {
         ws_mgr.sync_from_store().await;
@@ -198,43 +216,42 @@ pub async fn delete_download(
 
 #[command]
 pub fn open_file_path(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        if let Ok(records) = state.store.list_all_downloads() {
-            if let Some(r) = records.into_iter().find(|d| d.id == uuid) {
-                open_file(&r.save_dir, &r.filename);
-                return Ok(serde_json::json!({ "status": "opened" }));
-            }
-        }
-    }
-    Err("Not found".into())
+    let uuid = Uuid::parse_str(&id).map_err(|_| format!("Invalid task ID: {}", id))?;
+    let Some(r) = state.store.get_download(uuid).map_err(|e| e.to_string())? else {
+        return Err("Not found".into());
+    };
+    let status = if r.state == DownloadState::Completed {
+        "completed"
+    } else {
+        "downloading"
+    };
+    secure_open_file(&PathBuf::from(r.save_dir), &r.filename, status)?;
+    Ok(serde_json::json!({ "status": "opened" }))
 }
 
 #[command]
 pub fn open_dir_path(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        if let Ok(records) = state.store.list_all_downloads() {
-            if let Some(r) = records.into_iter().find(|d| d.id == uuid) {
-                open_folder(&r.save_dir, &r.filename);
-                return Ok(serde_json::json!({ "status": "opened" }));
-            }
-        }
-    }
-    Err("Not found".into())
+    let uuid = Uuid::parse_str(&id).map_err(|_| format!("Invalid task ID: {}", id))?;
+    let Some(r) = state.store.get_download(uuid).map_err(|e| e.to_string())? else {
+        return Err("Not found".into());
+    };
+    secure_open_folder(&PathBuf::from(r.save_dir), &r.filename)?;
+    Ok(serde_json::json!({ "status": "opened" }))
 }
 
 #[command]
 pub fn pause_download(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
+    let uuid = Uuid::parse_str(&id).map_err(|_| format!("Invalid task ID: {}", id))?;
     {
         let mut tasks = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(task) = tasks.remove(&id) {
             task.cancelled.store(true, Ordering::Relaxed);
         }
     }
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        let _ = state
-            .store
-            .update_download_state(uuid, DownloadState::Paused, None);
-    }
+    state
+        .store
+        .update_download_state(uuid, DownloadState::Paused, None)
+        .map_err(|e| e.to_string())?;
     let ws_mgr = state.ws_manager.clone();
     state.rt_handle.spawn(async move {
         ws_mgr.sync_from_store().await;
@@ -300,9 +317,10 @@ pub fn set_speed_limit(
         settings_json["downloads"] = serde_json::json!({});
     }
     settings_json["downloads"]["globalSpeedLimitBytesPerSecond"] = serde_json::json!(limit);
-    let _ = state
+    state
         .store
-        .set_setting("app_settings", &settings_json.to_string());
+        .set_setting("app_settings", &settings_json.to_string())
+        .map_err(|e| e.to_string())?;
     state.ws_manager.bump_rev();
     Ok(())
 }

@@ -348,7 +348,7 @@ async fn test_create_task_ack() {
 
     tokio::spawn(async move {
         if let Some(cmd) = create_rx.recv().await {
-            let _ = cmd.resp_tx.send(Ok("task-uuid-abc-123".into()));
+            let _ = cmd.resp_tx.send(Ok(Some("task-uuid-abc-123".into())));
         }
     });
 
@@ -520,7 +520,7 @@ async fn test_batch_add_reports_task_errors_accurately() {
         let mut idx = 0;
         while let Some(cmd) = create_rx.recv().await {
             if idx == 0 {
-                let _ = cmd.resp_tx.send(Ok("task-1".into()));
+                let _ = cmd.resp_tx.send(Ok(Some("task-1".into())));
             } else {
                 let _ = cmd.resp_tx.send(Err("blocked".into()));
             }
@@ -535,11 +535,15 @@ async fn test_batch_add_reports_task_errors_accurately() {
                 url: "https://example.com/a.bin".into(),
                 filename: None,
                 referrer: None,
+                cookies: vec![],
+                user_agent: None,
             },
             BatchAddItem {
                 url: "file:///C:/secret.torrent".into(),
                 filename: None,
                 referrer: None,
+                cookies: vec![],
+                user_agent: None,
             },
         ],
     })

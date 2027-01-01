@@ -383,3 +383,92 @@ pub fn remove_browser_nmh() {
         .remove_tree(r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.edm.nmh");
     let _ = CURRENT_USER.remove_tree(r"Software\Mozilla\NativeMessagingHosts\com.edm.nmh");
 }
+
+#[repr(C)]
+struct DeviceNotifySubscribeParameters {
+    callback: unsafe extern "system" fn(
+        context: *mut c_void,
+        event_type: u32,
+        setting: *mut c_void,
+    ) -> u32,
+    context: *mut c_void,
+}
+
+#[link(name = "powrprof")]
+extern "system" {
+    fn PowerRegisterSuspendResumeNotification(
+        flags: u32,
+        recipient: *const DeviceNotifySubscribeParameters,
+        registration_handle: *mut *mut c_void,
+    ) -> u32;
+    fn PowerUnregisterSuspendResumeNotification(registration_handle: *mut c_void) -> u32;
+}
+
+const DEVICE_NOTIFY_CALLBACK: u32 = 2;
+const PBT_APMSUSPEND: u32 = 0x0004;
+const PBT_APMRESUMESUSPEND: u32 = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
+
+type PowerCallback = Box<dyn Fn(super::PowerEvent) + Send + Sync + 'static>;
+static POWER_EVENT_HANDLER: std::sync::OnceLock<PowerCallback> = std::sync::OnceLock::new();
+
+pub struct SuspendResumeGuard(*mut c_void);
+
+unsafe impl Send for SuspendResumeGuard {}
+unsafe impl Sync for SuspendResumeGuard {}
+
+impl Drop for SuspendResumeGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let _ = PowerUnregisterSuspendResumeNotification(self.0);
+            }
+            self.0 = std::ptr::null_mut();
+        }
+    }
+}
+
+unsafe extern "system" fn power_notify_cb(
+    _context: *mut c_void,
+    event_type: u32,
+    _setting: *mut c_void,
+) -> u32 {
+    let ev = match event_type {
+        PBT_APMSUSPEND => Some(super::PowerEvent::Suspend),
+        PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC => Some(super::PowerEvent::Resume),
+        _ => None,
+    };
+    if let (Some(event), Some(handler)) = (ev, POWER_EVENT_HANDLER.get()) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handler(event);
+        }));
+    }
+    0
+}
+
+/// Registers for Windows suspend/resume notifications (S3 and Modern Standby) via `powrprof.dll`.
+pub fn register_suspend_resume_notifications(
+    handler: impl Fn(super::PowerEvent) + Send + Sync + 'static,
+) -> Option<SuspendResumeGuard> {
+    if POWER_EVENT_HANDLER.set(Box::new(handler)).is_err() {
+        return None;
+    }
+    let params = DeviceNotifySubscribeParameters {
+        callback: power_notify_cb,
+        context: std::ptr::null_mut(),
+    };
+    let mut handle: *mut c_void = std::ptr::null_mut();
+    let status = unsafe {
+        PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &params, &mut handle)
+    };
+    if status == 0 && !handle.is_null() {
+        tracing::info!("Registered Windows suspend/resume power notifications");
+        Some(SuspendResumeGuard(handle))
+    } else {
+        tracing::warn!(
+            "PowerRegisterSuspendResumeNotification failed with code {}",
+            status
+        );
+        None
+    }
+}

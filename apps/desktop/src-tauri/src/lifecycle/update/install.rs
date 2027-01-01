@@ -208,7 +208,14 @@ pub async fn install_update(
     Ok(())
 }
 
-pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), String> {
+pub(super) struct VerifiedInstaller {
+    pub(super) lock_handle: std::fs::File,
+    pub(super) is_signed: bool,
+}
+
+pub(super) fn verify_installer_integrity(
+    installer_path: &Path,
+) -> Result<VerifiedInstaller, String> {
     use std::io::Read;
 
     let meta = std::fs::metadata(installer_path)
@@ -217,7 +224,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
         return Err(format!("Invalid installer file size: {} bytes", meta.len()));
     }
 
-    // Hold FILE_SHARE_READ during header and WinVerifyTrust checks to block concurrent writes/renames.
+    // Hold FILE_SHARE_READ across header read, WinVerifyTrust, AND ShellExecuteW to close the TOCTOU window.
     #[cfg(windows)]
     let mut f = {
         use std::os::windows::fs::OpenOptionsExt;
@@ -238,7 +245,7 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
     }
 
     #[cfg(windows)]
-    {
+    let is_signed = {
         use std::os::windows::ffi::OsStrExt;
 
         #[repr(C)]
@@ -288,7 +295,11 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
         const WTD_CHOICE_FILE: u32 = 1;
         const WTD_STATEACTION_VERIFY: u32 = 1;
         const WTD_STATEACTION_CLOSE: u32 = 2;
-        const TRUST_E_NOSIGNATURE: i32 = 0x800B0100u32 as i32;
+        const WTD_CACHE_ONLY_URL_RETRIEVAL: u32 = 0x0000_1000;
+        const TRUST_E_NOSIGNATURE: i32 = 0x800B_0100u32 as i32;
+        const CERT_E_REVOCATION_FAILURE: i32 = 0x800B_010Eu32 as i32;
+        const CRYPT_E_REVOCATION_OFFLINE: i32 = 0x8009_2013u32 as i32;
+        const CERT_E_REVOKED: i32 = 0x800B_010Cu32 as i32;
 
         let path_wide: Vec<u16> = installer_path
             .as_os_str()
@@ -296,57 +307,75 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
             .chain(std::iter::once(0))
             .collect();
 
-        let mut action_guid = Guid {
-            data1: 0x00AAC56B,
-            data2: 0xCD44,
-            data3: 0x11d0,
-            data4: [0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE],
+        let run_wvt = |prov_flags: u32| -> i32 {
+            let mut action_guid = Guid {
+                data1: 0x00AAC56B,
+                data2: 0xCD44,
+                data3: 0x11d0,
+                data4: [0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE],
+            };
+            let mut file_info = WINTRUST_FILE_INFO {
+                cb_struct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+                pcwsz_file_path: path_wide.as_ptr(),
+                h_file: std::ptr::null_mut(),
+                pg_known_subject: std::ptr::null_mut(),
+            };
+            let mut trust_data = WINTRUST_DATA {
+                cb_struct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+                p_policy_callback_data: std::ptr::null_mut(),
+                p_sip_client_data: std::ptr::null_mut(),
+                dw_ui_choice: WTD_UI_NONE,
+                fdw_revocation_checks: WTD_REVOKE_WHOLECHAIN,
+                dw_union_choice: WTD_CHOICE_FILE,
+                p_file: &mut file_info,
+                dw_state_action: WTD_STATEACTION_VERIFY,
+                h_wv_data: std::ptr::null_mut(),
+                pwsz_url_reference: std::ptr::null(),
+                dw_prov_flags: prov_flags,
+                dw_ui_context: 0,
+                p_signature_settings: std::ptr::null_mut(),
+            };
+            let status = unsafe {
+                WinVerifyTrust(
+                    -1isize as *mut std::ffi::c_void,
+                    &mut action_guid,
+                    &mut trust_data,
+                )
+            };
+            trust_data.dw_state_action = WTD_STATEACTION_CLOSE;
+            unsafe {
+                WinVerifyTrust(
+                    -1isize as *mut std::ffi::c_void,
+                    &mut action_guid,
+                    &mut trust_data,
+                );
+            }
+            status
         };
 
-        let mut file_info = WINTRUST_FILE_INFO {
-            cb_struct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
-            pcwsz_file_path: path_wide.as_ptr(),
-            h_file: std::ptr::null_mut(),
-            pg_known_subject: std::ptr::null_mut(),
-        };
-
-        let mut trust_data = WINTRUST_DATA {
-            cb_struct: std::mem::size_of::<WINTRUST_DATA>() as u32,
-            p_policy_callback_data: std::ptr::null_mut(),
-            p_sip_client_data: std::ptr::null_mut(),
-            dw_ui_choice: WTD_UI_NONE,
-            fdw_revocation_checks: WTD_REVOKE_WHOLECHAIN,
-            dw_union_choice: WTD_CHOICE_FILE,
-            p_file: &mut file_info,
-            dw_state_action: WTD_STATEACTION_VERIFY,
-            h_wv_data: std::ptr::null_mut(),
-            pwsz_url_reference: std::ptr::null(),
-            dw_prov_flags: 0,
-            dw_ui_context: 0,
-            p_signature_settings: std::ptr::null_mut(),
-        };
-
-        let status = unsafe {
-            WinVerifyTrust(
-                -1isize as *mut std::ffi::c_void,
-                &mut action_guid,
-                &mut trust_data,
-            )
-        };
-        trust_data.dw_state_action = WTD_STATEACTION_CLOSE;
-        unsafe {
-            WinVerifyTrust(
-                -1isize as *mut std::ffi::c_void,
-                &mut action_guid,
-                &mut trust_data,
+        let mut status = run_wvt(0);
+        // On offline/unreachable CRL/OCSP, retry with cache-only revocation check (never bypass CERT_E_REVOKED).
+        if matches!(
+            status,
+            CERT_E_REVOCATION_FAILURE | CRYPT_E_REVOCATION_OFFLINE
+        ) {
+            append_update_log(
+                "Warning: Revocation server unreachable; retrying WinVerifyTrust with cached CRL/OCSP only.",
             );
+            status = run_wvt(WTD_CACHE_ONLY_URL_RETRIEVAL);
         }
 
         if status == 0 {
             append_update_log("Authenticode signature verified.");
+            true
         } else if status == TRUST_E_NOSIGNATURE {
             append_update_log(
-                "Warning: Installer has no Authenticode signature; PE and SHA-256 checks passed.",
+                "Warning: Installer has no Authenticode signature; PE and SHA-256 checks passed (runas elevation disabled).",
+            );
+            false
+        } else if status == CERT_E_REVOKED {
+            return Err(
+                "Security violation: Installer signing certificate has been revoked".into(),
             );
         } else {
             return Err(format!(
@@ -354,7 +383,12 @@ pub(super) fn verify_installer_integrity(installer_path: &Path) -> Result<(), St
                 status as u32
             ));
         }
-    }
+    };
+    #[cfg(not(windows))]
+    let is_signed = false;
 
-    Ok(())
+    Ok(VerifiedInstaller {
+        lock_handle: f,
+        is_signed,
+    })
 }

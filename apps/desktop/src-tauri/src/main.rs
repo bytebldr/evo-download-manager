@@ -32,7 +32,7 @@ pub use websocket::*;
 fn init_logging() {
     let log_dir = match std::env::var("APPDATA") {
         Ok(dir) => PathBuf::from(dir).join("EDM").join("logs"),
-        Err(_) => std::env::temp_dir().join("EDM").join("logs"),
+        Err(_) => ws_server::app_data_dir().join("logs"),
     };
     let _ = std::fs::create_dir_all(&log_dir);
 
@@ -71,13 +71,11 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn get_db_path() -> PathBuf {
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let p = PathBuf::from(local_app_data).join("EDM");
-        let _ = std::fs::create_dir_all(&p);
-        p.join("store.db")
-    } else {
-        std::env::temp_dir().join("edm_store.db")
+    let p = ws_server::app_data_dir();
+    if let Err(e) = std::fs::create_dir_all(&p) {
+        tracing::warn!("Failed to create app data directory {:?}: {}", p, e);
     }
+    p.join("store.db")
 }
 
 fn show_fatal_db_error(msg: &str) {
@@ -307,6 +305,96 @@ fn main() {
         });
     }
 
+    // Register OS suspend/resume notifications (S3 and Modern Standby on Windows; no-op elsewhere).
+    const SLEEP_PAUSE_REASON: &str = "Paused during system sleep — will resume on wake";
+    let suspended_ids: Arc<Mutex<Vec<Uuid>>> = Arc::new(Mutex::new(Vec::new()));
+    let power_state = app_state.clone();
+    let _suspend_resume_guard = if !runtime_mode.is_lifecycle_wizard() {
+        lifecycle::platform::register_suspend_resume_notifications(move |event| match event {
+            lifecycle::platform::PowerEvent::Suspend => {
+                let mut paused_now = Vec::new();
+                {
+                    let tasks = lock_unpoisoned(&power_state.tasks);
+                    for (id_str, handle) in tasks.iter() {
+                        if !handle.cancelled.load(Ordering::Relaxed) {
+                            handle.cancelled.store(true, Ordering::SeqCst);
+                            if let Ok(uid) = Uuid::parse_str(id_str) {
+                                paused_now.push(uid);
+                            }
+                        }
+                    }
+                }
+                for uid in &paused_now {
+                    if let Err(e) = power_state.store.update_download_state(
+                        *uid,
+                        DownloadState::Paused,
+                        Some(SLEEP_PAUSE_REASON),
+                    ) {
+                        tracing::error!("Failed to mark task {} paused on suspend: {}", uid, e);
+                    }
+                }
+                if !paused_now.is_empty() {
+                    let mut saved = lock_unpoisoned(&suspended_ids);
+                    for uid in paused_now {
+                        if !saved.contains(&uid) {
+                            saved.push(uid);
+                        }
+                    }
+                    tracing::info!("System suspending: paused {} active task(s)", saved.len());
+                }
+                if let Err(e) = power_state.store.checkpoint() {
+                    tracing::error!("SQLite checkpoint failed on system suspend: {}", e);
+                }
+            }
+            lifecycle::platform::PowerEvent::Resume => {
+                let to_resume: Vec<Uuid> = {
+                    let mut saved = lock_unpoisoned(&suspended_ids);
+                    std::mem::take(&mut *saved)
+                };
+                if to_resume.is_empty() {
+                    return;
+                }
+                tracing::info!(
+                    "System resumed: waiting 3s for network before restoring {} task(s)",
+                    to_resume.len()
+                );
+                let resume_state = power_state.clone();
+                power_state.rt_handle.spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    let mut requeued = 0usize;
+                    for uid in to_resume {
+                        // Only auto-resume tasks still paused by suspend (respect manual user pause/cancel).
+                        if let Ok(Some(rec)) = resume_state.store.get_download(uid) {
+                            if rec.state == DownloadState::Paused
+                                && rec.error_msg.as_deref() == Some(SLEEP_PAUSE_REASON)
+                            {
+                                if let Err(e) = resume_state.store.update_download_state(
+                                    uid,
+                                    DownloadState::Queued,
+                                    None,
+                                ) {
+                                    tracing::error!(
+                                        "Failed to requeue task {} after resume: {}",
+                                        uid,
+                                        e
+                                    );
+                                } else {
+                                    requeued += 1;
+                                }
+                            }
+                        }
+                    }
+                    if requeued > 0 {
+                        tracing::info!("Requeued {} task(s) after system wake", requeued);
+                        services::download_manager::try_start_next_queued(&resume_state);
+                    }
+                });
+            }
+        })
+    } else {
+        None
+    };
+
     // Background lifecycle monitoring loop (checks every 15 seconds, normal mode only)
     if !runtime_mode.is_lifecycle_wizard() {
         let lc_monitor = lifecycle.clone();
@@ -374,7 +462,7 @@ fn main() {
                 )
                 .await;
                 if prompted {
-                    let _ = cmd.resp_tx.send(Ok(id.to_string()));
+                    let _ = cmd.resp_tx.send(Ok(None));
                 } else {
                     let _ = cmd.resp_tx.send(Err(
                         "Failed to open Add Download confirmation window".to_string(),
@@ -394,7 +482,7 @@ fn main() {
                 cmd.referrer,
                 cmd.user_agent,
             );
-            let _ = cmd.resp_tx.send(res.map(|(u, _)| u.to_string()));
+            let _ = cmd.resp_tx.send(res.map(|(u, _)| Some(u.to_string())));
         }
     });
 
@@ -411,34 +499,50 @@ fn main() {
                                 t.cancelled.store(true, Ordering::Relaxed);
                             }
                         }
-                        let _ = action_state.store.update_download_state(
+                        if let Err(e) = action_state.store.update_download_state(
                             id_uuid,
                             DownloadState::Paused,
                             None,
-                        );
-                        action_state
-                            .ws_manager
-                            .update_task_progress(&cmd.id, 0, None, 0, "paused")
-                            .await;
-                        services::download_manager::try_start_next_queued(&action_state);
-                        Ok(())
+                        ) {
+                            Err(format!("Failed to pause task: {}", e))
+                        } else {
+                            let (done, total) = action_state
+                                .store
+                                .get_download(id_uuid)
+                                .ok()
+                                .flatten()
+                                .map(|r| (r.size_done, r.size_total))
+                                .unwrap_or((0, None));
+                            action_state
+                                .ws_manager
+                                .update_task_progress(&cmd.id, done, total, 0, "paused")
+                                .await;
+                            services::download_manager::try_start_next_queued(&action_state);
+                            Ok(())
+                        }
                     } else {
                         Err("Invalid task id".into())
                     }
                 }
                 "resume" => {
                     if let Ok(id_uuid) = Uuid::parse_str(&cmd.id) {
-                        let records = action_state.store.list_all_downloads().unwrap_or_default();
-                        if records.into_iter().find(|d| d.id == id_uuid).is_some() {
-                            let _ = action_state.store.update_download_state(
-                                id_uuid,
-                                DownloadState::Queued,
-                                None,
-                            );
-                            services::download_manager::try_start_next_queued(&action_state);
-                            Ok(())
-                        } else {
-                            Err("Task not found".into())
+                        match action_state.store.get_download(id_uuid) {
+                            Ok(Some(_)) => {
+                                if let Err(e) = action_state.store.update_download_state(
+                                    id_uuid,
+                                    DownloadState::Queued,
+                                    None,
+                                ) {
+                                    Err(format!("Failed to resume task: {}", e))
+                                } else {
+                                    services::download_manager::try_start_next_queued(
+                                        &action_state,
+                                    );
+                                    Ok(())
+                                }
+                            }
+                            Ok(None) => Err("Task not found".into()),
+                            Err(e) => Err(format!("Database error: {}", e)),
                         }
                     } else {
                         Err("Invalid task id".into())
@@ -452,17 +556,27 @@ fn main() {
                                 t.cancelled.store(true, Ordering::Relaxed);
                             }
                         }
-                        let _ = action_state.store.update_download_state(
+                        if let Err(e) = action_state.store.update_download_state(
                             id_uuid,
                             DownloadState::Cancelled,
                             Some("Cancelled by user"),
-                        );
-                        action_state
-                            .ws_manager
-                            .update_task_progress(&cmd.id, 0, None, 0, "cancelled")
-                            .await;
-                        services::download_manager::try_start_next_queued(&action_state);
-                        Ok(())
+                        ) {
+                            Err(format!("Failed to cancel task: {}", e))
+                        } else {
+                            let (done, total) = action_state
+                                .store
+                                .get_download(id_uuid)
+                                .ok()
+                                .flatten()
+                                .map(|r| (r.size_done, r.size_total))
+                                .unwrap_or((0, None));
+                            action_state
+                                .ws_manager
+                                .update_task_progress(&cmd.id, done, total, 0, "cancelled")
+                                .await;
+                            services::download_manager::try_start_next_queued(&action_state);
+                            Ok(())
+                        }
                     } else {
                         Err("Invalid task id".into())
                     }
@@ -494,19 +608,20 @@ fn main() {
                     if let Some(t) = live.get(&cmd.id) {
                         ws_server::secure_open_file(&t.save_dir, &t.filename, &t.status)
                     } else if let Ok(id_uuid) = Uuid::parse_str(&cmd.id) {
-                        let records = action_state.store.list_all_downloads().unwrap_or_default();
-                        if let Some(r) = records.into_iter().find(|d| d.id == id_uuid) {
-                            let status = match r.state {
-                                DownloadState::Completed => "completed",
-                                _ => "downloading",
-                            };
-                            ws_server::secure_open_file(
-                                &PathBuf::from(r.save_dir),
-                                &r.filename,
-                                status,
-                            )
-                        } else {
-                            Err("Task not found".into())
+                        match action_state.store.get_download(id_uuid) {
+                            Ok(Some(r)) => {
+                                let status = match r.state {
+                                    DownloadState::Completed => "completed",
+                                    _ => "downloading",
+                                };
+                                ws_server::secure_open_file(
+                                    &PathBuf::from(r.save_dir),
+                                    &r.filename,
+                                    status,
+                                )
+                            }
+                            Ok(None) => Err("Task not found".into()),
+                            Err(e) => Err(format!("Database error: {}", e)),
                         }
                     } else {
                         Err("Task not found".into())
@@ -518,11 +633,13 @@ fn main() {
                     if let Some(t) = live.get(&cmd.id) {
                         ws_server::secure_open_folder(&t.save_dir, &t.filename)
                     } else if let Ok(id_uuid) = Uuid::parse_str(&cmd.id) {
-                        let records = action_state.store.list_all_downloads().unwrap_or_default();
-                        if let Some(r) = records.into_iter().find(|d| d.id == id_uuid) {
-                            ws_server::secure_open_folder(&PathBuf::from(r.save_dir), &r.filename)
-                        } else {
-                            Err("Task not found".into())
+                        match action_state.store.get_download(id_uuid) {
+                            Ok(Some(r)) => ws_server::secure_open_folder(
+                                &PathBuf::from(r.save_dir),
+                                &r.filename,
+                            ),
+                            Ok(None) => Err("Task not found".into()),
+                            Err(e) => Err(format!("Database error: {}", e)),
                         }
                     } else {
                         Err("Task not found".into())
@@ -797,7 +914,9 @@ fn main() {
                         }
                         "quit" => {
                             let state = app.state::<AppState>();
-                            let _ = state.store.checkpoint();
+                            if let Err(e) = state.store.checkpoint() {
+                                tracing::error!("SQLite checkpoint failed on tray quit: {}", e);
+                            }
                             trigger_graceful_quit(app.clone(), state.inner().clone());
                         }
                         _ => {}

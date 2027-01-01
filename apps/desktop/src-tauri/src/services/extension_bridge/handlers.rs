@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
-use crate::os::{open_file, open_folder};
+use crate::os::{secure_open_file, secure_open_folder};
 use crate::services::download_manager::execute_download;
 use crate::state::AppState;
 
@@ -175,8 +175,15 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::GetDownload { id } => {
-            let records = state.store.list_all_downloads().unwrap_or_default();
-            if let Some(r) = records.into_iter().find(|d| d.id == id) {
+            let record = match state.store.get_download(id) {
+                Ok(r) => r,
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Failed to read download {}: {}", id, e),
+                    };
+                }
+            };
+            if let Some(r) = record {
                 let tasks = crate::lock_unpoisoned(&state.tasks);
                 let live_handle = tasks
                     .get(&id.to_string())
@@ -310,7 +317,10 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                 )
                 .await
                 {
-                    return AppReply::Accepted { id: Uuid::new_v4() };
+                    return AppReply::Success {
+                        action: "pending_confirmation".into(),
+                        id: None,
+                    };
                 }
                 return AppReply::Error {
                     message: "Failed to open Add Download confirmation window".into(),
@@ -342,9 +352,14 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                     task.cancelled.store(true, Ordering::Relaxed);
                 }
             }
-            let _ = state
+            if let Err(e) = state
                 .store
-                .update_download_state(id, DownloadState::Paused, None);
+                .update_download_state(id, DownloadState::Paused, None)
+            {
+                return AppReply::Error {
+                    message: format!("Failed to pause download {}: {}", id, e),
+                };
+            }
             state.ws_manager.sync_from_store().await;
             state.ws_manager.broadcast_snapshot().await;
             crate::services::download_manager::try_start_next_queued(state);
@@ -355,14 +370,31 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::ResumeDownload { id } => {
-            let records = state.store.list_all_downloads().unwrap_or_default();
-            if records.into_iter().find(|d| d.id == id).is_some() {
-                let _ = state
-                    .store
-                    .update_download_state(id, DownloadState::Queued, None);
-                state.ws_manager.sync_from_store().await;
-                state.ws_manager.broadcast_snapshot().await;
-                crate::services::download_manager::try_start_next_queued(state);
+            match state.store.get_download(id) {
+                Ok(Some(_)) => {
+                    if let Err(e) =
+                        state
+                            .store
+                            .update_download_state(id, DownloadState::Queued, None)
+                    {
+                        return AppReply::Error {
+                            message: format!("Failed to resume download {}: {}", id, e),
+                        };
+                    }
+                    state.ws_manager.sync_from_store().await;
+                    state.ws_manager.broadcast_snapshot().await;
+                    crate::services::download_manager::try_start_next_queued(state);
+                }
+                Ok(None) => {
+                    return AppReply::Error {
+                        message: format!("Download task {} not found", id),
+                    };
+                }
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Failed to read download {}: {}", id, e),
+                    };
+                }
             }
             AppReply::Success {
                 action: "resume".into(),
@@ -377,11 +409,15 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
                     task.cancelled.store(true, Ordering::Relaxed);
                 }
             }
-            let _ = state.store.update_download_state(
+            if let Err(e) = state.store.update_download_state(
                 id,
                 DownloadState::Cancelled,
                 Some("Cancelled by user"),
-            );
+            ) {
+                return AppReply::Error {
+                    message: format!("Failed to cancel download {}: {}", id, e),
+                };
+            }
             state.ws_manager.sync_from_store().await;
             state.ws_manager.broadcast_snapshot().await;
             crate::services::download_manager::try_start_next_queued(state);
@@ -392,36 +428,40 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::RetryDownload { id } => {
-            let records = state.store.list_all_downloads().unwrap_or_default();
-            if let Some(r) = records.into_iter().find(|d| d.id == id) {
-                match execute_download(
-                    state,
-                    id,
-                    r.url,
-                    Some(r.filename),
-                    Some(PathBuf::from(r.save_dir)),
-                    Some(r.connections),
-                    r.size_total,
-                    None,
-                    r.referer,
-                    r.user_agent,
-                ) {
-                    Ok((_, true)) => {
-                        let _ =
-                            state
-                                .store
-                                .update_download_state(id, DownloadState::Downloading, None);
-                    }
-                    Ok((_, false)) => {}
-                    Err(e) => {
-                        return AppReply::Error {
-                            message: format!("Retry failed: {}", e),
-                        };
-                    }
+            let record = match state.store.get_download(id) {
+                Ok(Some(r)) => r,
+                Ok(None) => {
+                    return AppReply::Error {
+                        message: format!("Download task {} not found", id),
+                    };
                 }
-                state.ws_manager.sync_from_store().await;
-                state.ws_manager.broadcast_snapshot().await;
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Failed to read download {}: {}", id, e),
+                    };
+                }
+            };
+            match execute_download(
+                state,
+                id,
+                record.url,
+                Some(record.filename),
+                Some(PathBuf::from(record.save_dir)),
+                Some(record.connections),
+                record.size_total,
+                None,
+                record.referer,
+                record.user_agent,
+            ) {
+                Ok(_) => {}
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Retry failed: {}", e),
+                    };
+                }
             }
+            state.ws_manager.sync_from_store().await;
+            state.ws_manager.broadcast_snapshot().await;
             AppReply::Success {
                 action: "retry".into(),
                 id: Some(id),
@@ -429,14 +469,28 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::OpenDownloadedFile { id } => {
-            if let Ok(records) = state.store.list_all_downloads() {
-                if let Some(r) = records.into_iter().find(|d| d.id == id) {
+            match state.store.get_download(id) {
+                Ok(Some(r)) => {
                     if r.state != DownloadState::Completed {
                         return AppReply::Error {
                             message: "Cannot open file before download completes".into(),
                         };
                     }
-                    open_file(&r.save_dir, &r.filename);
+                    if let Err(e) =
+                        secure_open_file(&PathBuf::from(r.save_dir), &r.filename, "completed")
+                    {
+                        return AppReply::Error { message: e };
+                    }
+                }
+                Ok(None) => {
+                    return AppReply::Error {
+                        message: format!("Download task {} not found", id),
+                    };
+                }
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Failed to read download {}: {}", id, e),
+                    };
                 }
             }
             AppReply::Success {
@@ -446,9 +500,21 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::OpenDownloadFolder { id } => {
-            if let Ok(records) = state.store.list_all_downloads() {
-                if let Some(r) = records.into_iter().find(|d| d.id == id) {
-                    open_folder(&r.save_dir, &r.filename);
+            match state.store.get_download(id) {
+                Ok(Some(r)) => {
+                    if let Err(e) = secure_open_folder(&PathBuf::from(r.save_dir), &r.filename) {
+                        return AppReply::Error { message: e };
+                    }
+                }
+                Ok(None) => {
+                    return AppReply::Error {
+                        message: format!("Download task {} not found", id),
+                    };
+                }
+                Err(e) => {
+                    return AppReply::Error {
+                        message: format!("Failed to read download {}: {}", id, e),
+                    };
                 }
             }
             AppReply::Success {
@@ -458,12 +524,15 @@ pub async fn handle_extension_message(msg: ExtensionMessage, state: &AppState) -
         }
 
         ExtensionMessage::RemoveDownloadHistory { id, delete_file } => {
-            let _ = crate::services::download_manager::remove_download_task(
+            if let Err(e) = crate::services::download_manager::remove_download_task(
                 state,
                 &id.to_string(),
                 delete_file.unwrap_or(false),
             )
-            .await;
+            .await
+            {
+                return AppReply::Error { message: e };
+            }
             AppReply::Success {
                 action: "remove_history".into(),
                 id: Some(id),

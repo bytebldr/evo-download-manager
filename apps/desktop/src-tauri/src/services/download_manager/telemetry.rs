@@ -163,7 +163,9 @@ pub(super) fn build_telemetry_callback(
             }
         };
         if let Some(snap) = maybe_snap {
-            let _ = store.set_download_telemetry_snapshot(id, &snap);
+            if let Err(e) = store.set_download_telemetry_snapshot(id, &snap) {
+                tracing::warn!("Failed to persist telemetry snapshot for {}: {}", id, e);
+            }
         }
 
         // Low-overhead throttled database persistence (at most once per 1.5s, only when bytes advance)
@@ -180,11 +182,13 @@ pub(super) fn build_telemetry_callback(
         };
         if should_update_db {
             last_db_bytes.store(telem.downloaded_bytes, Ordering::Relaxed);
-            let _ = store.update_download_size_and_progress(
+            if let Err(e) = store.update_download_size_and_progress(
                 id,
                 telem.downloaded_bytes,
                 telem.total_bytes,
-            );
+            ) {
+                tracing::warn!("Failed to persist download progress for {}: {}", id, e);
+            }
         }
 
         // Low-overhead throttled WebSocket progress broadcast (at most every 250ms)
@@ -236,6 +240,81 @@ fn dir_size_recursive(dir: &std::path::Path) -> u64 {
     total
 }
 
+fn is_user_cancelled_error(msg: &str) -> bool {
+    let lower = msg.trim().to_ascii_lowercase();
+    lower == "cancelled"
+        || lower.contains("download cancelled")
+        || lower.contains("cancelled by user")
+        || lower.contains("task cancelled")
+        || lower.contains("operation cancelled")
+}
+
+fn is_http_expiry_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("waf") {
+        return false;
+    }
+    if lower.contains("link expired")
+        || lower.contains("url expired")
+        || lower.contains("token expired")
+        || lower.contains("signature expired")
+        || lower.contains("401 unauthorized")
+        || lower.contains("403 forbidden")
+        || lower.contains("404 not found")
+        || lower.contains("410 gone")
+    {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "http ",
+        "http/",
+        "status ",
+        "status: ",
+        "code ",
+        "returned ",
+    ];
+    const CODES: &[&str] = &["401", "403", "404", "410"];
+    for prefix in PREFIXES {
+        for code in CODES {
+            let needle = format!("{prefix}{code}");
+            let mut start = 0;
+            while let Some(pos) = lower[start..].find(&needle) {
+                let end = start + pos + needle.len();
+                let next_ok = lower[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric());
+                if next_ok {
+                    return true;
+                }
+                start = end;
+            }
+        }
+    }
+    false
+}
+
+fn is_http_status_code(msg: &str, code: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains(&format!("{code} too many")) {
+        return true;
+    }
+    for prefix in ["http ", "status ", "status: ", "code ", "returned "] {
+        let needle = format!("{prefix}{code}");
+        if let Some(pos) = lower.find(&needle) {
+            let end = pos + needle.len();
+            if lower[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Map `PackExecutor::execute` output into final `DownloadState`, optional error message, verified size, and actual final path.
 pub(super) fn classify_execution_result(
     result: Result<PathBuf, String>,
@@ -258,38 +337,38 @@ pub(super) fn classify_execution_result(
                 )
             }
         }
-        Err(ref e) if e.contains("cancelled") => (DownloadState::Paused, None, None, None),
-        Err(ref e)
-            if !e.contains("WAF")
-                && (e.contains("401")
-                    || e.contains("403")
-                    || e.contains("404")
-                    || e.contains("410")
-                    || e.contains("expired")) =>
-        {
-            (
-                DownloadState::LinkExpired,
-                Some(
-                    "Download link expired (HTTP 401/403/404/410). Refresh link to resume."
-                        .to_string(),
-                ),
-                None,
-                None,
-            )
-        }
-        Err(ref e) if e.contains("429") => (
+        Err(ref e) if is_user_cancelled_error(e) => (DownloadState::Paused, None, None, None),
+        Err(ref e) if is_http_expiry_error(e) => (
+            DownloadState::LinkExpired,
+            Some(
+                "Download link expired (HTTP 401/403/404/410). Refresh link to resume.".to_string(),
+            ),
+            None,
+            None,
+        ),
+        Err(ref e) if is_http_status_code(e, "429") => (
             DownloadState::Failed,
             Some("HTTP 429 Rate Limited".to_string()),
             None,
             None,
         ),
-        Err(ref e) if e.contains("stalled") => (
+        Err(ref e)
+            if e.to_ascii_lowercase().contains("connection stalled")
+                || e.to_ascii_lowercase().contains("stalled") =>
+        {
+            (
+                DownloadState::Failed,
+                Some("Connection Stalled".to_string()),
+                None,
+                None,
+            )
+        }
+        Err(e) => (
             DownloadState::Failed,
-            Some("Connection Stalled".to_string()),
+            Some(edm_core::observability::redact_secrets(&e)),
             None,
             None,
         ),
-        Err(e) => (DownloadState::Failed, Some(e), None, None),
     }
 }
 
@@ -314,10 +393,13 @@ pub(super) async fn handle_download_completion(
     app_handle_opt: Option<tauri::AppHandle>,
 ) {
     // Guard against post-deletion resurrection and avoid overwriting explicit Cancelled with Paused
-    let existing = store
-        .list_all_downloads()
-        .ok()
-        .and_then(|list| list.into_iter().find(|d| d.id == id));
+    let existing = match store.get_download(id) {
+        Ok(rec) => rec,
+        Err(e) => {
+            tracing::error!("Failed to load download {} on completion: {}", id, e);
+            return;
+        }
+    };
 
     let Some(existing_rec) = existing else {
         return;
@@ -331,17 +413,25 @@ pub(super) async fn handle_download_completion(
     if final_state == DownloadState::Completed && final_telemetry.elapsed_seconds == 0 {
         final_telemetry.elapsed_seconds = 1;
     }
-    let _ = store.set_download_telemetry_snapshot(id, &final_telemetry);
-    let _ = store.update_download_state(id, final_state, error_msg.as_deref());
+    if let Err(e) = store.set_download_telemetry_snapshot(id, &final_telemetry) {
+        tracing::warn!("Failed to persist final telemetry for {}: {}", id, e);
+    }
+    if let Err(e) = store.update_download_state(id, final_state, error_msg.as_deref()) {
+        tracing::error!("Failed to persist final state for {}: {}", id, e);
+    }
     if let Some(vs) = verified_size {
-        let _ = store.update_download_size_and_progress(id, vs, Some(vs));
+        if let Err(e) = store.update_download_size_and_progress(id, vs, Some(vs)) {
+            tracing::warn!("Failed to persist verified size for {}: {}", id, e);
+        }
     }
 
     if final_state == DownloadState::Completed {
         let full_path = actual_final_path.unwrap_or_else(|| save_path.join(filename));
         if full_path.is_dir() {
             if let Some(dir_name) = full_path.file_name().and_then(|n| n.to_str()) {
-                let _ = store.update_download_filename(id, dir_name);
+                if let Err(e) = store.update_download_filename(id, dir_name) {
+                    tracing::warn!("Failed to update directory filename for {}: {}", id, e);
+                }
             }
         }
         let display_name = full_path
@@ -356,8 +446,14 @@ pub(super) async fn handle_download_completion(
             store.clone(),
             ws_mgr.clone(),
         );
-        crate::os::archive::spawn_post_download_extract(full_path.clone(), store.clone());
-        let _ = store.purge_encrypted_cookies(id);
+        crate::os::archive::spawn_post_download_extract(
+            full_path.clone(),
+            store.clone(),
+            app_handle_opt.clone(),
+        );
+        if let Err(e) = store.purge_encrypted_cookies(id) {
+            tracing::warn!("Failed to purge encrypted cookies for {}: {}", id, e);
+        }
         let app_settings = store
             .get_setting("app_settings")
             .ok()
@@ -379,29 +475,57 @@ pub(super) async fn handle_download_completion(
                 play_sound,
             );
         }
-        if let Ok(records) = store.list_all_downloads() {
-            if let Some(r) = records.into_iter().find(|d| d.id == id) {
-                let _ = store.add_to_history(&r, Utc::now());
+        if let Ok(Some(r)) = store.get_download(id) {
+            if let Err(e) = store.add_to_history(&r, Utc::now()) {
+                tracing::warn!("Failed to record download {} in history: {}", id, e);
             }
         }
-        if let Ok(queues) = store.list_queues() {
-            if let Some(def_q) = queues.into_iter().find(|q| q.id == "default") {
-                if def_q.post_action != "none" {
-                    let all_records = store.list_all_downloads().unwrap_or_default();
-                    let all_done = all_records
-                        .iter()
-                        .all(|d| d.state == DownloadState::Completed);
-                    let no_errors = all_records.iter().all(|d| {
-                        d.state != DownloadState::Failed && d.state != DownloadState::LinkExpired
-                    });
-                    if all_done && no_errors && !all_records.is_empty() {
-                        power_ctrl.start_countdown(
-                            &def_q.post_action,
-                            ws_mgr.clone(),
-                            app_handle_opt,
-                        );
-                    }
-                }
+        // Scope post_action to the completed task's queue (or unassigned default queue).
+        let scheduled_queues =
+            crate::commands::scheduler::load_queues_from_store(store).unwrap_or_default();
+        let all_records = store.list_all_downloads().unwrap_or_default();
+        let id_str = id.to_string();
+        let owner_queue = scheduled_queues
+            .iter()
+            .find(|q| q.task_ids.iter().any(|tid| tid == &id_str));
+        let (post_action, scoped_records): (String, Vec<_>) = if let Some(q) = owner_queue {
+            let scoped = all_records
+                .into_iter()
+                .filter(|r| q.task_ids.iter().any(|tid| tid == &r.id.to_string()))
+                .collect();
+            (q.post_action.clone(), scoped)
+        } else {
+            let action = scheduled_queues
+                .iter()
+                .find(|q| q.id == "default")
+                .map(|q| q.post_action.clone())
+                .or_else(|| {
+                    store.list_queues().ok().and_then(|qs| {
+                        qs.into_iter()
+                            .find(|q| q.id == "default")
+                            .map(|q| q.post_action)
+                    })
+                })
+                .unwrap_or_else(|| "none".to_string());
+            let scoped = all_records
+                .into_iter()
+                .filter(|r| {
+                    !scheduled_queues.iter().any(|q| {
+                        q.id != "default" && q.task_ids.iter().any(|tid| tid == &r.id.to_string())
+                    })
+                })
+                .collect();
+            (action, scoped)
+        };
+        if post_action != "none" && !scoped_records.is_empty() {
+            let all_done = scoped_records
+                .iter()
+                .all(|d| d.state == DownloadState::Completed);
+            let no_errors = scoped_records
+                .iter()
+                .all(|d| d.state != DownloadState::Failed && d.state != DownloadState::LinkExpired);
+            if all_done && no_errors {
+                power_ctrl.start_countdown(&post_action, ws_mgr.clone(), app_handle_opt);
             }
         }
     } else if final_state == DownloadState::LinkExpired {
@@ -442,7 +566,11 @@ pub(super) async fn handle_download_completion(
                                     )
                                     .await
                                 {
-                                    tracing::warn!("Completion webhook failed: {}", e);
+                                    tracing::warn!(
+                                        "Completion webhook to {} failed: {}",
+                                        edm_core::observability::redact_secrets(&hook_url),
+                                        edm_core::observability::redact_secrets(&e)
+                                    );
                                 }
                             });
                         }
@@ -458,13 +586,9 @@ pub(super) async fn handle_download_completion(
         DownloadState::LinkExpired => "needs_fresh_link".to_string(),
         _ => "failed".to_string(),
     };
-    let (final_done, final_total) = match store.list_all_downloads() {
-        Ok(records) => records
-            .into_iter()
-            .find(|d| d.id == id)
-            .map(|d| (d.size_done, d.size_total))
-            .unwrap_or((0, effective_size)),
-        Err(_) => (0, effective_size),
+    let (final_done, final_total) = match store.get_download(id) {
+        Ok(Some(d)) => (d.size_done, d.size_total),
+        _ => (0, effective_size),
     };
     let final_total = verified_size.or(final_total);
     let final_done = verified_size.unwrap_or(final_done);

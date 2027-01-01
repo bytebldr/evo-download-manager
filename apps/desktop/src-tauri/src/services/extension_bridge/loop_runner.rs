@@ -48,7 +48,10 @@ pub fn spawn_extension_bridge(state: AppState, rt_handle: tokio::runtime::Handle
                             ));
                         }
 
-                        // Guard 3: Strict Origin & Fetch-Site check (allowlisted browser extensions or Tauri WebView only)
+                        // Guard 3: Strict Origin & Fetch-Site check.
+                        // Never trust self-declared `x-edm-extension-id` headers on /api.
+                        // Browser calls must carry an allowlisted Chromium extension Origin or Tauri WebView Origin.
+                        // Missing Origin is rejected (internal NMH forwarding sends its explicit Origin header).
                         let is_trusted_origin = |o: &str| -> bool {
                             let trimmed = o.trim().trim_end_matches('/');
                             let is_chrome = trimmed
@@ -58,41 +61,22 @@ pub fn spawn_extension_bridge(state: AppState, rt_handle: tokio::runtime::Handle
                                     edm_ipc::extensions::CHROMIUM_ALLOWED_IDS.contains(&ext_id)
                                 })
                                 .unwrap_or(false);
-                            let is_firefox = trimmed.starts_with("moz-extension://")
-                                && headers
-                                    .get("x-edm-extension-id")
-                                    .and_then(|v| v.to_str().ok())
-                                    == Some(edm_ipc::extensions::FIREFOX_GECKO_ID);
                             let is_tauri = trimmed == "tauri://localhost"
                                 || trimmed == "http://tauri.localhost"
                                 || trimmed == "https://tauri.localhost";
-                            is_chrome || is_firefox || is_tauri
+                            is_chrome || is_tauri
                         };
 
-                        if let Some(sec_site) = headers.get("sec-fetch-site") {
-                            if sec_site.to_str().ok() == Some("cross-site") {
-                                let allowed = headers
-                                    .get(axum::http::header::ORIGIN)
-                                    .and_then(|o| o.to_str().ok())
-                                    .is_some_and(is_trusted_origin);
-                                if !allowed {
-                                    return Err((
-                                        StatusCode::FORBIDDEN,
-                                        "Forbidden: Cross-site request rejected",
-                                    ));
-                                }
-                            }
-                        }
+                        let origin_str = headers
+                            .get(axum::http::header::ORIGIN)
+                            .and_then(|o| o.to_str().ok());
+                        let is_trusted = origin_str.is_some_and(is_trusted_origin);
 
-                        if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
-                            if let Ok(o) = origin.to_str() {
-                                if !is_trusted_origin(o) {
-                                    return Err((
-                                        StatusCode::FORBIDDEN,
-                                        "Forbidden: Untrusted Origin",
-                                    ));
-                                }
-                            }
+                        if !is_trusted {
+                            return Err((
+                                StatusCode::FORBIDDEN,
+                                "Forbidden: Missing or untrusted Origin",
+                            ));
                         }
 
                         let reply = handle_extension_message(msg, &state).await;

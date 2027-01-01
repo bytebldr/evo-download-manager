@@ -173,10 +173,7 @@ fn current_peak_rss_bytes() -> Option<u64> {
 /// Exports a redacted diagnostic ZIP bundle under `%LOCALAPPDATA%\EDM\diagnostics\`.
 #[command]
 pub fn export_diagnostic_bundle(state: State<'_, AppState>) -> Result<String, String> {
-    let diag_dir = match std::env::var("LOCALAPPDATA") {
-        Ok(dir) => PathBuf::from(dir).join("EDM").join("diagnostics"),
-        Err(_) => std::env::temp_dir().join("EDM").join("diagnostics"),
-    };
+    let diag_dir = crate::ws_server::app_data_dir().join("diagnostics");
     let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
     let out_path = diag_dir.join(format!("edm-diagnostics-{}.zip", ts));
 

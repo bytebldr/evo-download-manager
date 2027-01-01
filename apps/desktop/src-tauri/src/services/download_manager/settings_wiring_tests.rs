@@ -75,7 +75,8 @@ async fn settings_wiring_proxy_mode_direct_sets_no_proxy() {
     let settings = serde_json::json!({
         "network": { "proxyMode": "direct" }
     });
-    let cfg = super::config::build_execution_config(&state, Some(&settings), None, false);
+    let cfg =
+        super::config::build_execution_config(&state, Some(&settings), None, false, None).unwrap();
     assert!(cfg.no_proxy);
     assert!(cfg.proxy_url.is_none());
 }
@@ -147,6 +148,8 @@ async fn settings_wiring_task_request_override_applies_valid_and_rejects_ssrf() 
         headers: vec![
             ("Referer".into(), "https://example.com".into()),
             ("User-Agent".into(), "EDM-Test/1.0".into()),
+            ("Authorization".into(), "Bearer secret-token".into()),
+            ("X-Custom".into(), "abc".into()),
         ],
         proxy_url: Some("http://127.0.0.1:8080".into()),
     };
@@ -160,19 +163,33 @@ async fn settings_wiring_task_request_override_applies_valid_and_rejects_ssrf() 
     let mut referer = None;
     let mut ua = None;
     let mut proxy = None;
+    let mut extra_headers = Vec::new();
     super::config::apply_task_request_override(
         &state,
         id,
-        &mut url,
-        &mut cookies,
-        &mut referer,
-        &mut ua,
-        &mut proxy,
+        super::config::TaskRequestFields {
+            url: &mut url,
+            cookies: &mut cookies,
+            referer: &mut referer,
+            user_agent: &mut ua,
+            proxy_url: &mut proxy,
+            extra_headers: &mut extra_headers,
+        },
     );
     assert_eq!(url, "https://mirror.example.com/file.bin");
     assert_eq!(referer.as_deref(), Some("https://example.com"));
     assert_eq!(ua.as_deref(), Some("EDM-Test/1.0"));
     assert_eq!(proxy.as_deref(), Some("http://127.0.0.1:8080"));
+    assert_eq!(
+        extra_headers,
+        vec![
+            (
+                "Authorization".to_string(),
+                "Bearer secret-token".to_string()
+            ),
+            ("X-Custom".to_string(), "abc".to_string()),
+        ]
+    );
 
     // SSRF override must be ignored
     let ssrf = RequestOverride {
@@ -188,13 +205,37 @@ async fn settings_wiring_task_request_override_applies_valid_and_rejects_ssrf() 
     super::config::apply_task_request_override(
         &state,
         id,
-        &mut url2,
-        &mut cookies,
-        &mut referer,
-        &mut ua,
-        &mut proxy,
+        super::config::TaskRequestFields {
+            url: &mut url2,
+            cookies: &mut cookies,
+            referer: &mut referer,
+            user_agent: &mut ua,
+            proxy_url: &mut proxy,
+            extra_headers: &mut extra_headers,
+        },
     );
     assert_eq!(url2, "https://safe.example.com/file.bin");
+}
+
+#[test]
+fn telemetry_error_classification_avoids_false_link_expired() {
+    let (state, _, _, _) =
+        super::telemetry::classify_execution_result(Err("Segment #404 failed".into()));
+    assert_eq!(state, DownloadState::Failed);
+
+    let (state2, _, _, _) = super::telemetry::classify_execution_result(Err(
+        "Server returned HTTP 404 Not Found".into(),
+    ));
+    assert_eq!(state2, DownloadState::LinkExpired);
+
+    let (state3, _, _, _) = super::telemetry::classify_execution_result(Err(
+        "Upstream cancelled job unexpectedly".into(),
+    ));
+    assert_eq!(state3, DownloadState::Failed);
+
+    let (state4, _, _, _) =
+        super::telemetry::classify_execution_result(Err("Download cancelled by user".into()));
+    assert_eq!(state4, DownloadState::Paused);
 }
 
 #[test]

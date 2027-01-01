@@ -115,6 +115,14 @@ pub async fn detect_antivirus_products_internal() -> Vec<AntivirusProduct> {
     }
 }
 
+/// Parses a numeric dot-separated Defender platform version directory name (e.g. `4.18.26020.1`).
+#[cfg(any(windows, test))]
+fn parse_platform_version(name: &str) -> Vec<u64> {
+    name.split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
 #[cfg(windows)]
 fn locate_mpcmdrun() -> Option<PathBuf> {
     if let Ok(program_data) = std::env::var("ProgramData") {
@@ -123,13 +131,19 @@ fn locate_mpcmdrun() -> Option<PathBuf> {
             .join("Windows Defender")
             .join("Platform");
         if let Ok(entries) = std::fs::read_dir(&platform_dir) {
-            let mut candidates: Vec<PathBuf> = entries
+            let mut candidates: Vec<(Vec<u64>, PathBuf)> = entries
                 .flatten()
-                .map(|e| e.path().join("MpCmdRun.exe"))
-                .filter(|p| p.exists())
+                .filter_map(|e| {
+                    let exe = e.path().join("MpCmdRun.exe");
+                    if !exe.exists() {
+                        return None;
+                    }
+                    let ver = parse_platform_version(&e.file_name().to_string_lossy());
+                    Some((ver, exe))
+                })
                 .collect();
-            candidates.sort();
-            if let Some(latest) = candidates.pop() {
+            candidates.sort_by(|a, b| a.0.cmp(&b.0));
+            if let Some((_, latest)) = candidates.pop() {
                 return Some(latest);
             }
         }
@@ -271,5 +285,11 @@ mod tests {
     fn test_av_enabled_bit_decoding() {
         assert!(is_av_product_enabled(0x61100)); // typical enabled Defender state
         assert!(!is_av_product_enabled(0x60100)); // disabled state
+    }
+
+    #[test]
+    fn test_platform_version_sorts_numerically() {
+        assert!(parse_platform_version("4.18.26020.1") > parse_platform_version("4.18.9999.1"));
+        assert!(parse_platform_version("4.18.10.2") > parse_platform_version("4.18.9.10"));
     }
 }

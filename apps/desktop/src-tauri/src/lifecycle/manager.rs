@@ -275,12 +275,39 @@ impl LifecycleManager {
                 if let Some(mins) = exit_mins {
                     let exit_limit = Duration::from_secs(mins * 60);
                     if idle_dur >= exit_limit {
+                        // Never exit into DeepSleep while SQLite still holds Queued/active tasks.
+                        let has_pending_in_db = match self.store.list_all_downloads() {
+                            Ok(records) => records.iter().any(|r| {
+                                matches!(
+                                    r.state,
+                                    edm_ipc::DownloadState::Queued
+                                        | edm_ipc::DownloadState::Downloading
+                                        | edm_ipc::DownloadState::Probing
+                                        | edm_ipc::DownloadState::Verifying
+                                )
+                            }),
+                            Err(e) => {
+                                warn!("Skipping DeepSleep check due to DB read error: {}", e);
+                                true
+                            }
+                        };
+                        if has_pending_in_db {
+                            *self.last_activity_at.write().await = Instant::now();
+                            self.transition_to(
+                                LifecycleState::Active,
+                                "Queued or active tasks remain in SQLite",
+                            )
+                            .await;
+                            return;
+                        }
                         self.transition_to(
                             LifecycleState::DeepSleep,
                             "Configured idle exit duration reached in Listener Sleep",
                         )
                         .await;
-                        let _ = self.store.checkpoint();
+                        if let Err(e) = self.store.checkpoint() {
+                            tracing::error!("SQLite WAL checkpoint failed before DeepSleep: {}", e);
+                        }
                         // Clean shutdown
                         info!("EDM entering Deep Sleep (process complete exit)");
                         std::process::exit(0);
@@ -317,7 +344,9 @@ impl LifecycleManager {
 
             if next == LifecycleState::ListenerSleep {
                 // Drop idle connections, checkpoint SQLite, and trim working set
-                let _ = self.store.checkpoint();
+                if let Err(e) = self.store.checkpoint() {
+                    tracing::error!("SQLite WAL checkpoint failed entering ListenerSleep: {}", e);
+                }
                 crate::os::trim_process_working_set();
             }
         }

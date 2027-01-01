@@ -576,3 +576,136 @@ async fn reconcile_missing_files_removes_only_deleted_in_accessible_dir() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[tokio::test]
+async fn queue_enforces_disabled_queue_and_category_concurrency_cap() {
+    let temp_dir = std::env::temp_dir().join(format!("edm_qpol_test_{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let db_path = temp_dir.join("test.db");
+    let save_dir = temp_dir.join("downloads");
+    std::fs::create_dir_all(&save_dir).unwrap();
+
+    let state = make_test_state(&db_path, &save_dir);
+    // Raise global cap to 4 so queue/category policies are what gate starts.
+    let settings = serde_json::json!({
+        "downloads": {
+            "maxActiveDownloads": 4,
+            "defaultDirectory": save_dir.to_string_lossy().to_string(),
+        },
+        "storage": { "folderMode": "none" }
+    });
+    state
+        .store
+        .set_setting("app_settings", &settings.to_string())
+        .unwrap();
+
+    let id_disabled = Uuid::new_v4();
+    let id_cat_active = Uuid::new_v4();
+    let id_cat_queued = Uuid::new_v4();
+
+    let make_rec = |id: Uuid, name: &str, cat: &str, st: DownloadState| DownloadRecord {
+        id,
+        url: format!("https://example.com/{}", name),
+        final_url: None,
+        filename: name.into(),
+        save_dir: save_dir.to_string_lossy().to_string(),
+        category: cat.into(),
+        state: st,
+        size_total: Some(1024),
+        size_done: 0,
+        resumable: true,
+        etag: None,
+        last_modified: None,
+        content_type: None,
+        referer: None,
+        user_agent: None,
+        connections: 1,
+        created_at: Utc::now(),
+        error_msg: None,
+    };
+
+    state
+        .store
+        .insert_download(&make_rec(
+            id_disabled,
+            "paused_q.bin",
+            "Programs",
+            DownloadState::Queued,
+        ))
+        .unwrap();
+    state
+        .store
+        .insert_download(&make_rec(
+            id_cat_active,
+            "active.mp4",
+            "Video",
+            DownloadState::Downloading,
+        ))
+        .unwrap();
+    state
+        .store
+        .insert_download(&make_rec(
+            id_cat_queued,
+            "queued.mp4",
+            "Video",
+            DownloadState::Queued,
+        ))
+        .unwrap();
+    state.tasks.lock().unwrap().insert(
+        id_cat_active.to_string(),
+        ActiveTaskHandle {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            telemetry: Arc::new(Mutex::new(None)),
+        },
+    );
+
+    let queues = serde_json::json!([{
+        "id": "nightly",
+        "name": "Nightly",
+        "maxConcurrent": 2,
+        "maxSpeedBps": null,
+        "taskIds": [id_disabled.to_string()],
+        "enabled": false,
+        "schedule": { "enabled": false, "startHhmm": "00:00", "endHhmm": "23:59", "daysOfWeek": [] },
+        "postAction": "sleep"
+    }]);
+    state
+        .store
+        .set_setting("edm_queues", &queues.to_string())
+        .unwrap();
+
+    let policies = serde_json::json!([{
+        "category": "Video",
+        "maxConcurrent": 1,
+        "maxSpeedBps": 500000,
+        "saveDir": null
+    }]);
+    state
+        .store
+        .set_setting("routing_category_policies", &policies.to_string())
+        .unwrap();
+
+    try_start_next_queued(&state);
+
+    // Neither task should start: nightly queue is disabled and Video category cap (1) is full.
+    assert_eq!(
+        state
+            .store
+            .get_download(id_disabled)
+            .unwrap()
+            .unwrap()
+            .state,
+        DownloadState::Queued
+    );
+    assert_eq!(
+        state
+            .store
+            .get_download(id_cat_queued)
+            .unwrap()
+            .unwrap()
+            .state,
+        DownloadState::Queued
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

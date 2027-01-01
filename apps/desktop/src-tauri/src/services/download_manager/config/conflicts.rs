@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub(super) fn guard_restricted_system_dir(save_path: &Path) -> Result<(), String> {
+pub(crate) fn guard_restricted_system_dir(save_path: &Path) -> Result<(), String> {
     // Normalize separators, resolve `..`/`.` lexically, and canonicalize when path exists
     // so forward slashes, traversal segments, or junctions cannot bypass the guard.
     let resolved = save_path
@@ -16,18 +16,38 @@ pub(super) fn guard_restricted_system_dir(save_path: &Path) -> Result<(), String
             other => parts.push(other.as_os_str().to_string_lossy().to_ascii_lowercase()),
         }
     }
-    let normalized = parts.join("\\");
-    if normalized.contains(r"\windows\system32")
-        || normalized.contains(r"\windows\syswow64")
-        || normalized.contains(r"\start menu\programs\startup")
-        || normalized.contains(r"\microsoft\windows\start menu")
+    let normalized_win = parts.join("\\");
+    let normalized_posix = format!("/{}", parts.join("/").trim_start_matches('/'));
+    if normalized_win.contains(r"\windows\system32")
+        || normalized_win.contains(r"\windows\syswow64")
+        || normalized_win.contains(r"\start menu\programs\startup")
+        || normalized_win.contains(r"\microsoft\windows\start menu")
+        || matches_restricted_posix_dir(&normalized_posix)
     {
         return Err(
-            "Security violation: Target download directory is a restricted Windows system location"
-                .into(),
+            "Security violation: Target download directory is a restricted system location".into(),
         );
     }
     Ok(())
+}
+
+fn matches_restricted_posix_dir(normalized_posix: &str) -> bool {
+    const RESTRICTED_PREFIXES: &[&str] = &[
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/boot",
+        "/var/root",
+        "/system",
+        "/library",
+    ];
+    RESTRICTED_PREFIXES.iter().any(|prefix| {
+        normalized_posix == *prefix
+            || normalized_posix
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 fn auto_rename(save_path: &Path, clean_name: String) -> String {
@@ -125,5 +145,21 @@ pub(super) fn resolve_filename_conflict(
                 Ok(auto_rename(save_path, clean_name))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_restricted_posix_dirs_without_false_positives() {
+        assert!(matches_restricted_posix_dir("/etc"));
+        assert!(matches_restricted_posix_dir("/etc/ssh"));
+        assert!(matches_restricted_posix_dir("/usr/bin"));
+        assert!(matches_restricted_posix_dir("/system/library"));
+        assert!(matches_restricted_posix_dir("/library/launchdaemons"));
+        assert!(!matches_restricted_posix_dir("/home/user/etc_notes"));
+        assert!(!matches_restricted_posix_dir("/users/alice/downloads"));
     }
 }

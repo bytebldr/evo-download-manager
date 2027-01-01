@@ -125,10 +125,9 @@ pub fn update_task_request_override(
         Uuid::parse_str(&trimmed_id).map_err(|_| format!("Invalid task ID: {trimmed_id}"))?;
     let exists = state
         .store
-        .list_all_downloads()
+        .get_download(uuid)
         .map_err(|e| e.to_string())?
-        .into_iter()
-        .any(|d| d.id == uuid);
+        .is_some();
     if !exists {
         return Err(format!("Task {trimmed_id} not found"));
     }

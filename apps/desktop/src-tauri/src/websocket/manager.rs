@@ -337,12 +337,55 @@ impl WsManager {
     }
 }
 
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            return PathBuf::from(local_app_data).join("EDM");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("EDM");
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("EDM");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(".local").join("share").join("EDM");
+        }
+    }
+    std::env::temp_dir().join("EDM")
+}
+
+pub fn app_config_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("EDM").join("config");
+        }
+    }
+    app_data_dir().join("config")
+}
+
 pub fn get_or_create_token() -> String {
-    let config_dir = match std::env::var("APPDATA") {
-        Ok(appdata) => PathBuf::from(appdata).join("EDM").join("config"),
-        Err(_) => std::env::temp_dir().join("EDM").join("config"),
-    };
-    let _ = std::fs::create_dir_all(&config_dir);
+    let config_dir = app_config_dir();
+    if let Err(e) = std::fs::create_dir_all(&config_dir) {
+        tracing::warn!(
+            "Failed to create token config directory {:?}: {}",
+            config_dir,
+            e
+        );
+    }
     let token_file = config_dir.join("token.txt");
 
     if let Ok(existing) = std::fs::read_to_string(&token_file) {
@@ -353,7 +396,9 @@ pub fn get_or_create_token() -> String {
     }
 
     let raw_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let _ = std::fs::write(&token_file, &raw_token);
+    if let Err(e) = std::fs::write(&token_file, &raw_token) {
+        tracing::warn!("Failed to persist IPC token to {:?}: {}", token_file, e);
+    }
     raw_token
 }
 

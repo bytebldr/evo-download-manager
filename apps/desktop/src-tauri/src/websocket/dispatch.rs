@@ -245,11 +245,17 @@ pub async fn handle_ws_connection(
 
                                 let ack = if manager.tx_create_task.send(cmd).await.is_ok() {
                                     match tokio::time::timeout(Duration::from_secs(4), resp_rx).await {
-                                        Ok(Ok(Ok(task_id))) => OutboundWsMessage::Ack {
+                                        Ok(Ok(Ok(Some(task_id)))) => OutboundWsMessage::Ack {
                                             req_id,
                                             ok: true,
                                             id: Some(task_id),
                                             error: None,
+                                        },
+                                        Ok(Ok(Ok(None))) => OutboundWsMessage::Ack {
+                                            req_id,
+                                            ok: true,
+                                            id: None,
+                                            error: Some("pending_confirmation".into()),
                                         },
                                         Ok(Ok(Err(err))) => OutboundWsMessage::Ack {
                                             req_id,
@@ -341,35 +347,45 @@ pub async fn handle_ws_connection(
                                 };
                                 let ack = if manager.tx_refresh_task.send(cmd).await.is_ok() {
                                     match tokio::time::timeout(Duration::from_secs(15), resp_rx).await {
-                                        Ok(Ok(Ok(()))) => OutboundWsMessage::Ack {
-                                            req_id: req_id.unwrap_or_default(),
-                                            ok: true,
-                                            id: None,
-                                            error: None,
-                                        },
-                                        Ok(Ok(Err(err))) => OutboundWsMessage::Ack {
-                                            req_id: req_id.unwrap_or_default(),
-                                            ok: false,
-                                            id: None,
-                                            error: Some(err),
-                                        },
-                                        _ => OutboundWsMessage::Ack {
-                                            req_id: req_id.unwrap_or_default(),
-                                            ok: false,
-                                            id: None,
-                                            error: Some("Timeout verifying and refreshing link".into()),
-                                        },
+                                        Ok(Ok(Ok(()))) => req_id
+                                            .filter(|r| !r.is_empty())
+                                            .map(|rid| OutboundWsMessage::Ack {
+                                                req_id: rid,
+                                                ok: true,
+                                                id: None,
+                                                error: None,
+                                            }),
+                                        Ok(Ok(Err(err))) => req_id
+                                            .filter(|r| !r.is_empty())
+                                            .map(|rid| OutboundWsMessage::Ack {
+                                                req_id: rid,
+                                                ok: false,
+                                                id: None,
+                                                error: Some(err),
+                                            }),
+                                        _ => req_id
+                                            .filter(|r| !r.is_empty())
+                                            .map(|rid| OutboundWsMessage::Ack {
+                                                req_id: rid,
+                                                ok: false,
+                                                id: None,
+                                                error: Some("Timeout verifying and refreshing link".into()),
+                                            }),
                                     }
                                 } else {
-                                    OutboundWsMessage::Ack {
-                                        req_id: req_id.unwrap_or_default(),
-                                        ok: false,
-                                        id: None,
-                                        error: Some("Task refresh service unavailable".into()),
-                                    }
+                                    req_id
+                                        .filter(|r| !r.is_empty())
+                                        .map(|rid| OutboundWsMessage::Ack {
+                                            req_id: rid,
+                                            ok: false,
+                                            id: None,
+                                            error: Some("Task refresh service unavailable".into()),
+                                        })
                                 };
-                                if let Ok(json) = serde_json::to_string(&ack) {
-                                    let _ = ws_tx.send(Message::Text(json.into())).await;
+                                if let Some(ack_msg) = ack {
+                                    if let Ok(json) = serde_json::to_string(&ack_msg) {
+                                        let _ = ws_tx.send(Message::Text(json.into())).await;
+                                    }
                                 }
                             }
                             Ok(InboundWsMessage::ProbeMedia { req_id, media_url }) => {
@@ -419,9 +435,9 @@ pub async fn handle_ws_connection(
                                     let cmd = CreateTaskCommand {
                                         req_id: format!("{}_{}", req_id, idx),
                                         url: item.url,
-                                        cookies: Vec::new(),
+                                        cookies: item.cookies,
                                         referrer: item.referrer,
-                                        user_agent: None,
+                                        user_agent: item.user_agent,
                                         filename: item.filename,
                                         resp_tx,
                                     };

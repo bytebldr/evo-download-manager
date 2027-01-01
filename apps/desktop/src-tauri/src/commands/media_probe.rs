@@ -85,9 +85,16 @@ fn dash_track_to_format(track: &DashTrack, is_video: bool) -> MediaStreamFormat 
     }
 }
 
+const MAX_MPD_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
+const MAX_YTDLP_JSON_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB
+const MAX_YTDLP_STDERR_BYTES: u64 = 64 * 1024; // 64 KiB
+
 async fn probe_mpd_url(url: &str) -> Result<MediaProbeInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        .dns_resolver(std::sync::Arc::new(edm_core::security::SafeDnsResolver {
+            allow_loopback: false,
+        }))
         .redirect(crate::os::safe_redirect_policy())
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
@@ -101,11 +108,25 @@ async fn probe_mpd_url(url: &str) -> Result<MediaProbeInfo, String> {
     if !resp.status().is_success() {
         return Err(format!("HTTP {} fetching MPD manifest", resp.status()));
     }
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_MPD_BYTES as u64)
+    {
+        return Err("MPD manifest exceeds 4 MiB safety limit".into());
+    }
 
-    let xml = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read MPD response: {}", e))?;
+    use futures_util::StreamExt;
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Failed to read MPD response: {}", e))?;
+        if buf.len().saturating_add(chunk.len()) > MAX_MPD_BYTES {
+            return Err("MPD manifest exceeds 4 MiB safety limit".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let xml =
+        String::from_utf8(buf).map_err(|e| format!("MPD manifest is not valid UTF-8: {}", e))?;
 
     let manifest = parse_mpd(&xml, url)?;
     let title = url
@@ -153,36 +174,81 @@ async fn probe_mpd_url(url: &str) -> Result<MediaProbeInfo, String> {
 }
 
 async fn probe_with_ytdlp(url: &str) -> Result<MediaProbeInfo, String> {
+    use tokio::io::AsyncReadExt;
+
     let bin = YtDlpPack::locate_binary()
         .ok_or_else(|| "yt-dlp binary not found for media stream probing".to_string())?;
 
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        configure_hidden_command(
-            &bin,
-            [
-                "--dump-single-json",
-                "--no-warnings",
-                "--flat-playlist",
-                "--",
-                url,
-            ],
-        )
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .output(),
+    let mut child = configure_hidden_command(
+        &bin,
+        [
+            "--dump-single-json",
+            "--no-warnings",
+            "--flat-playlist",
+            "--",
+            url,
+        ],
     )
-    .await
-    .map_err(|_| "yt-dlp media probe timed out after 30s".to_string())?
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
     .map_err(|e| format!("Failed to run yt-dlp: {}", e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout_handle = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture yt-dlp stdout".to_string())?;
+    let stderr_handle = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Failed to capture yt-dlp stderr".to_string())?;
+
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let read_res = stdout_handle
+            .take(MAX_YTDLP_JSON_BYTES + 1)
+            .read_to_end(&mut buf)
+            .await;
+        (read_res, buf)
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = stderr_handle
+            .take(MAX_YTDLP_STDERR_BYTES)
+            .read_to_end(&mut buf)
+            .await;
+        buf
+    });
+
+    let status = match tokio::time::timeout(std::time::Duration::from_secs(30), child.wait()).await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            return Err(format!("Failed waiting for yt-dlp: {}", e));
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err("yt-dlp media probe timed out after 30s".to_string());
+        }
+    };
+
+    let (stdout_res, stdout_bytes) = stdout_task
+        .await
+        .map_err(|e| format!("yt-dlp stdout reader failed: {}", e))?;
+    stdout_res.map_err(|e| format!("Failed reading yt-dlp stdout: {}", e))?;
+    if stdout_bytes.len() as u64 > MAX_YTDLP_JSON_BYTES {
+        return Err("yt-dlp JSON output exceeds 16 MiB safety limit".into());
+    }
+    let stderr_bytes = stderr_task.await.unwrap_or_default();
+
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         return Err(format!("yt-dlp probe failed: {}", stderr.trim()));
     }
 
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+    let json: serde_json::Value = serde_json::from_slice(&stdout_bytes)
         .map_err(|e| format!("Invalid JSON from yt-dlp: {}", e))?;
 
     let title = json["title"]

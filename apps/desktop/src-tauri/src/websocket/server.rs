@@ -61,17 +61,13 @@ fn spawn_accept_loop(listener: TcpListener, manager: Arc<WsManager>) {
             tokio::spawn(async move {
                 let _conn_guard = guard;
                 let mut peek_buf = [0u8; 1024];
-                let mut peek_len = 0;
-                for _ in 0..20 {
-                    peek_len = stream.peek(&mut peek_buf).await.unwrap_or(0);
-                    if peek_len > 0 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                if peek_len == 0 {
-                    return;
-                }
+                let peek_len =
+                    match tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek_buf))
+                        .await
+                    {
+                        Ok(Ok(n)) if n > 0 => n,
+                        _ => return,
+                    };
 
                 let peek_str = String::from_utf8_lossy(&peek_buf[..peek_len]);
 

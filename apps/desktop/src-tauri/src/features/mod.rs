@@ -198,7 +198,7 @@ pub fn execute_system_power_action(action: &str) -> Result<(), String> {
                     std::ptr::null(),
                     msg.as_ptr(),
                     0,
-                    1,
+                    0, // b_force_apps_closed = 0 so unsaved user apps are never killed
                     0,
                     0x80000000, // SHTDN_REASON_FLAG_PLANNED
                 );

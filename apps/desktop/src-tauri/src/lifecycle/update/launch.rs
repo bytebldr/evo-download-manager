@@ -3,10 +3,12 @@ use super::{append_update_log, get_latest_installer_path, get_update_dir};
 use std::path::{Path, PathBuf};
 
 pub fn launch_installer_windows(installer_path: &Path) -> Result<(), String> {
-    verify_installer_integrity(installer_path)?;
+    let verified = verify_installer_integrity(installer_path)?;
+    // Keep the FILE_SHARE_READ handle open until after launch finishes to prevent TOCTOU swapping.
+    let lock_guard = verified.lock_handle;
 
     #[cfg(windows)]
-    {
+    let result = {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
 
@@ -62,54 +64,62 @@ pub fn launch_installer_windows(installer_path: &Path) -> Result<(), String> {
 
         if res > 32 {
             append_update_log("ShellExecuteW (open) succeeded");
-            return Ok(());
+            Ok(())
+        } else if !verified.is_signed {
+            let msg = format!(
+                "ShellExecuteW (open) returned code {}; refusing UAC 'runas' elevation for unsigned installer",
+                res
+            );
+            append_update_log(&msg);
+            Err(msg)
+        } else {
+            append_update_log(&format!(
+                "ShellExecuteW (open) returned code {}, trying runas for signed installer...",
+                res
+            ));
+
+            let runas_res = unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    runas_verb.as_ptr(),
+                    path_wide.as_ptr(),
+                    params_wide.as_ptr(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+
+            if runas_res > 32 {
+                append_update_log("ShellExecuteW (runas) succeeded");
+                Ok(())
+            } else {
+                append_update_log(&format!(
+                    "ShellExecuteW (runas) returned code {}, trying Command spawn fallback...",
+                    runas_res
+                ));
+
+                use std::os::windows::process::CommandExt;
+                const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+                const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+
+                let mut cmd = std::process::Command::new(installer_path);
+                cmd.args(["/S", &format!("/PID={}", current_pid), "/R"]);
+                cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP);
+                cmd.spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("Detached process spawn error: {}", e))
+            }
         }
-
-        append_update_log(&format!(
-            "ShellExecuteW (open) returned code {}, trying runas...",
-            res
-        ));
-
-        let runas_res = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                runas_verb.as_ptr(),
-                path_wide.as_ptr(),
-                params_wide.as_ptr(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-
-        if runas_res > 32 {
-            append_update_log("ShellExecuteW (runas) succeeded");
-            return Ok(());
-        }
-
-        append_update_log(&format!(
-            "ShellExecuteW (runas) returned code {}, trying Command spawn fallback...",
-            runas_res
-        ));
-
-        use std::os::windows::process::CommandExt;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-
-        let mut cmd = std::process::Command::new(installer_path);
-        cmd.args(["/S", &format!("/PID={}", current_pid), "/R"]);
-        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP);
-        cmd.spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Detached process spawn error: {}", e))
-    }
+    };
 
     #[cfg(not(windows))]
-    {
-        std::process::Command::new(installer_path)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Process spawn error: {}", e))
-    }
+    let result = std::process::Command::new(installer_path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Process spawn error: {}", e));
+
+    drop(lock_guard);
+    result
 }
 
 pub fn launch_installer_detached(installer_path: &Path) -> Result<(), String> {

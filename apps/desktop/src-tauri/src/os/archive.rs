@@ -63,6 +63,73 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
     !trimmed.split(['/', '\\']).any(|seg| seg == "..")
 }
 
+/// Parse a single `tar -tvf` line supporting both GNU tar (6 header columns, size at index 2)
+/// and bsdtar / Windows tar.exe (8 header columns, size at index 4).
+/// Returns `(entry_type_char, size_bytes, entry_path)`.
+pub fn parse_tar_listing_line(line: &str) -> Option<(char, u64, &str)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let first_ch = trimmed.chars().next()?;
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() < 3 {
+        return Some((first_ch, 0, tokens.last().copied().unwrap_or("")));
+    }
+
+    let skip_cols = |cols: usize| -> Option<&str> {
+        let mut rest = trimmed;
+        let mut skipped = 0usize;
+        while skipped < cols {
+            let ws_idx = rest.find(char::is_whitespace)?;
+            rest = rest[ws_idx..].trim_start();
+            skipped += 1;
+        }
+        (!rest.is_empty()).then_some(rest)
+    };
+
+    let is_iso_date = |s: &str| {
+        s.len() == 10
+            && s.as_bytes()[4] == b'-'
+            && s.as_bytes()[7] == b'-'
+            && s.bytes()
+                .enumerate()
+                .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    };
+    let is_hhmm = |s: &str| {
+        s.len() == 5
+            && s.as_bytes()[2] == b':'
+            && s.bytes()
+                .enumerate()
+                .all(|(i, b)| i == 2 || b.is_ascii_digit())
+    };
+
+    // GNU tar: `-rw-r--r-- owner/group 12345 2026-01-01 12:34 path/with spaces`
+    if tokens.len() >= 6 && is_iso_date(tokens[3]) && is_hhmm(tokens[4]) {
+        let size = tokens[2].parse::<u64>().unwrap_or(0);
+        let path = skip_cols(5).unwrap_or(tokens[tokens.len() - 1]);
+        return Some((first_ch, size, path));
+    }
+
+    // bsdtar / Windows tar.exe: `-rw-r--r--  0 0      0       12345 Jan 01 12:34 path/with spaces`
+    if tokens.len() >= 9 {
+        let size = tokens[4].parse::<u64>().unwrap_or(0);
+        let path = skip_cols(8).unwrap_or(tokens[tokens.len() - 1]);
+        return Some((first_ch, size, path));
+    }
+
+    // Fallback: parse size from whichever column is numeric before the date.
+    let size = tokens
+        .get(4)
+        .and_then(|t| t.parse::<u64>().ok())
+        .or_else(|| tokens.get(2).and_then(|t| t.parse::<u64>().ok()))
+        .unwrap_or(0);
+    let path = skip_cols(8)
+        .or_else(|| skip_cols(5))
+        .unwrap_or(tokens[tokens.len() - 1]);
+    Some((first_ch, size, path))
+}
+
 /// Extracts `archive_path` into a dedicated subfolder after verifying all member paths are safe.
 pub async fn extract_archive_safely(
     archive_path: &Path,
@@ -81,7 +148,11 @@ pub async fn extract_archive_safely(
     const MAX_ARCHIVE_ENTRIES: usize = 50_000;
     const MAX_EXTRACTED_BYTES: u64 = 10 * 1024 * 1024 * 1024; // 10 GiB quota
     let mut list_cmd = tokio::process::Command::new(tar_bin);
-    list_cmd.arg("-tvf").arg(archive_path).kill_on_drop(true);
+    list_cmd
+        .arg("-tvf")
+        .arg("--")
+        .arg(archive_path)
+        .kill_on_drop(true);
     #[cfg(windows)]
     list_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     let list_out = tokio::time::timeout(Duration::from_secs(30), list_cmd.output())
@@ -98,51 +169,24 @@ pub async fn extract_archive_safely(
     let mut entry_count = 0usize;
     let mut total_uncompressed = 0u64;
     for line in listing.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+        let Some((first_ch, sz, name_part)) = parse_tar_listing_line(line) else {
             continue;
-        }
+        };
         entry_count += 1;
         if entry_count > MAX_ARCHIVE_ENTRIES {
             return Err("Archive exceeds maximum allowed entry count (50,000)".into());
         }
-        // Reject symlink ('l') and hardlink ('h') entries in `tar -tvf` output.
-        if let Some(first_ch) = trimmed.chars().next() {
-            if matches!(first_ch, 'l' | 'h' | 'b' | 'c' | 'p') {
-                return Err(format!(
-                    "Blocked unsafe archive link/special entry: {}",
-                    trimmed
-                ));
-            }
+        // Reject symlink ('l'), hardlink ('h'), and device/FIFO entries in `tar -tvf` output.
+        if matches!(first_ch, 'l' | 'h' | 'b' | 'c' | 'p') {
+            return Err(format!(
+                "Blocked unsafe archive link/special entry: {}",
+                line.trim()
+            ));
         }
-        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        if let Some(size_tok) = tokens.get(4) {
-            if let Ok(sz) = size_tok.parse::<u64>() {
-                total_uncompressed = total_uncompressed.saturating_add(sz);
-                if total_uncompressed > MAX_EXTRACTED_BYTES {
-                    return Err("Archive exceeds maximum allowed extracted size (10 GiB)".into());
-                }
-            }
+        total_uncompressed = total_uncompressed.saturating_add(sz);
+        if total_uncompressed > MAX_EXTRACTED_BYTES {
+            return Err("Archive exceeds maximum allowed extracted size (10 GiB)".into());
         }
-        // Validate the full entry path after the first 8 whitespace columns (handles spaces in filenames).
-        let name_part = {
-            let mut rest = trimmed;
-            let mut skipped = 0usize;
-            while skipped < 8 {
-                let ws_idx = rest.find(char::is_whitespace);
-                if let Some(i) = ws_idx {
-                    rest = rest[i..].trim_start();
-                    skipped += 1;
-                } else {
-                    break;
-                }
-            }
-            if skipped == 8 && !rest.is_empty() {
-                rest
-            } else {
-                tokens.last().copied().unwrap_or("")
-            }
-        };
         if !name_part.is_empty() && !is_safe_archive_entry(name_part) {
             return Err(format!("Blocked unsafe archive entry path: {}", name_part));
         }
@@ -167,6 +211,7 @@ pub async fn extract_archive_safely(
     let mut ext_cmd = tokio::process::Command::new(tar_bin);
     ext_cmd
         .arg("-xf")
+        .arg("--")
         .arg(archive_path)
         .arg("-C")
         .arg(&canonical_dest)
@@ -185,13 +230,22 @@ pub async fn extract_archive_safely(
     }
 
     if delete_after {
-        let _ = crate::os::files::send_to_recycle_bin(archive_path);
+        if let Err(e) = crate::os::files::send_to_recycle_bin(archive_path) {
+            return Err(format!(
+                "Archive extracted, but moving original archive to Recycle Bin failed: {}",
+                e
+            ));
+        }
     }
 
     Ok(dest_dir)
 }
 
-pub fn spawn_post_download_extract(full_path: PathBuf, store: edm_store::Store) {
+pub fn spawn_post_download_extract(
+    full_path: PathBuf,
+    store: edm_store::Store,
+    app_handle: Option<tauri::AppHandle>,
+) {
     if !is_supported_archive(&full_path) {
         return;
     }
@@ -220,10 +274,27 @@ pub fn spawn_post_download_extract(full_path: PathBuf, store: edm_store::Store) 
 
     tokio::spawn(async move {
         if let Err(err) = extract_archive_safely(&full_path, delete_after).await {
-            tracing::warn!(
-                "[ARCHIVE] Auto-extract skipped for {:?}: {}",
-                full_path,
-                err
+            let archive_name = full_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("archive");
+            tracing::error!("[ARCHIVE] Auto-extract failed for {:?}: {}", full_path, err);
+            if let Some(ref handle) = app_handle {
+                use tauri::Emitter;
+                let _ = handle.emit(
+                    "archive-extract-failed",
+                    serde_json::json!({
+                        "path": full_path.to_string_lossy(),
+                        "filename": archive_name,
+                        "error": err,
+                    }),
+                );
+            }
+            let _ = crate::os::notifications::send_system_notification_with_sound(
+                "EDM Archive Extraction Failed",
+                &format!("{}: {}", archive_name, err),
+                Some(&full_path.to_string_lossy()),
+                false,
             );
         }
     });
@@ -259,5 +330,24 @@ mod tests {
         assert!(!is_safe_archive_entry("/etc/passwd"));
         assert!(!is_safe_archive_entry("\\Windows\\System32\\cmd.exe"));
         assert!(!is_safe_archive_entry("C:\\temp\\evil.bat"));
+    }
+
+    #[test]
+    fn parses_gnu_tar_and_bsdtar_listing_sizes_and_paths() {
+        let gnu = "-rw-r--r-- root/root 1073741824 2026-01-01 12:34 dir/my file.bin";
+        let (kind, size, path) = parse_tar_listing_line(gnu).expect("parse gnu tar");
+        assert_eq!(kind, '-');
+        assert_eq!(size, 1_073_741_824);
+        assert_eq!(path, "dir/my file.bin");
+
+        let bsd = "-rw-r--r--  0 0      0       5368709120 Jan 01 12:34 dir/big file.iso";
+        let (kind2, size2, path2) = parse_tar_listing_line(bsd).expect("parse bsdtar");
+        assert_eq!(kind2, '-');
+        assert_eq!(size2, 5_368_709_120);
+        assert_eq!(path2, "dir/big file.iso");
+
+        let link = "lrwxrwxrwx root/root 0 2026-01-01 12:34 bad -> /etc/passwd";
+        let (kind3, _, _) = parse_tar_listing_line(link).expect("parse symlink");
+        assert_eq!(kind3, 'l');
     }
 }

@@ -98,6 +98,10 @@ pub struct BatchAddItem {
     pub filename: Option<String>,
     #[serde(default)]
     pub referrer: Option<String>,
+    #[serde(default)]
+    pub cookies: Vec<WsCookie>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 impl InboundWsMessage {
@@ -189,7 +193,7 @@ pub struct CreateTaskCommand {
     pub referrer: Option<String>,
     pub user_agent: Option<String>,
     pub filename: Option<String>,
-    pub resp_tx: tokio::sync::oneshot::Sender<Result<String, String>>,
+    pub resp_tx: tokio::sync::oneshot::Sender<Result<Option<String>, String>>,
 }
 
 #[derive(Debug)]

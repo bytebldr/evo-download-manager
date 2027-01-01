@@ -37,8 +37,10 @@ subtle = "2.6"
 tokio-tungstenite = "0.26"
 open = "5.3"
 tauri-plugin-autostart = "2.7.0"
-windows-registry.workspace = true
 sha2.workspace = true
 sha1.workspace = true
 md-5.workspace = true
 hex.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true

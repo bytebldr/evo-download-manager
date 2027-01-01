@@ -6,10 +6,23 @@ use crate::state::AppState;
 
 pub static IS_QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+fn should_trim_memory_on_tray(state: &AppState) -> bool {
+    state
+        .store
+        .get_setting("edm_automation_config")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("trimMemoryOnTray").and_then(|b| b.as_bool()))
+        .unwrap_or(true)
+}
+
 #[command]
-pub fn app_minimize(window: tauri::WebviewWindow) {
+pub fn app_minimize(window: tauri::WebviewWindow, state: State<'_, AppState>) {
     let _ = window.minimize();
-    crate::os::trim_process_working_set();
+    if should_trim_memory_on_tray(&state) {
+        crate::os::trim_process_working_set();
+    }
 }
 
 #[command]
@@ -37,7 +50,9 @@ pub async fn app_close(
 
     if window.label() != "main" {
         let _ = window.destroy();
-        crate::os::trim_process_working_set();
+        if should_trim_memory_on_tray(&state) {
+            crate::os::trim_process_working_set();
+        }
         return Ok(());
     }
 
@@ -68,7 +83,9 @@ pub async fn app_close(
             .lifecycle
             .check_lifecycle_step(active_count, false)
             .await;
-        crate::os::trim_process_working_set();
+        if should_trim_memory_on_tray(&state) {
+            crate::os::trim_process_working_set();
+        }
     } else {
         trigger_graceful_quit(window.app_handle().clone(), state.inner().clone());
     }
@@ -92,37 +109,64 @@ pub fn app_start_dragging(window: tauri::WebviewWindow) {
 }
 
 pub fn trigger_graceful_quit(app_handle: tauri::AppHandle, state: AppState) {
-    IS_QUITTING.store(true, Ordering::SeqCst);
-    std::thread::spawn(|| {
-        // Give active writers/DB checkpoints up to 2.5s to flush cleanly before force-exiting.
-        std::thread::sleep(std::time::Duration::from_millis(2500));
-        std::process::exit(0);
-    });
-
-    let task_handles = {
-        let tasks = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        tasks.values().cloned().collect::<Vec<_>>()
-    };
-    for h in task_handles {
-        h.cancelled.store(true, Ordering::SeqCst);
+    if IS_QUITTING.swap(true, Ordering::SeqCst) {
+        return;
     }
 
-    // Wait briefly for active download workers to flush buffers and persist segment positions.
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // Spawn graceful shutdown off the UI thread so active workers can flush and exit cleanly.
+    std::thread::spawn(move || {
+        let task_handles = {
+            let tasks = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            tasks.values().cloned().collect::<Vec<_>>()
+        };
+        for h in task_handles {
+            h.cancelled.store(true, Ordering::SeqCst);
+        }
 
-    if let Ok(records) = state.store.list_all_downloads() {
-        for r in records {
-            if matches!(
-                r.state,
-                DownloadState::Downloading | DownloadState::Probing | DownloadState::Verifying
-            ) {
-                let _ = state
-                    .store
-                    .update_download_state(r.id, DownloadState::Paused, None);
+        // Wait up to 4.5s for active workers to flush partial files and persist segment positions.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(4500);
+        while std::time::Instant::now() < deadline {
+            let remaining = state.tasks.lock().map(|m| m.len()).unwrap_or(0);
+            if remaining == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        match state.store.list_all_downloads() {
+            Ok(records) => {
+                for r in records {
+                    if matches!(
+                        r.state,
+                        DownloadState::Downloading
+                            | DownloadState::Probing
+                            | DownloadState::Verifying
+                    ) {
+                        if let Err(e) =
+                            state
+                                .store
+                                .update_download_state(r.id, DownloadState::Paused, None)
+                        {
+                            tracing::error!(
+                                "Failed to mark task {} Paused during graceful quit: {}",
+                                r.id,
+                                e
+                            );
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to enumerate downloads during graceful quit: {}", e);
             }
         }
-    }
-    let _ = state.store.checkpoint();
+        if let Err(e) = state.store.checkpoint() {
+            tracing::error!("SQLite WAL checkpoint failed during graceful quit: {}", e);
+        }
 
-    app_handle.exit(0);
+        app_handle.exit(0);
+        // Hard safety exit only if Tauri event loop stays wedged after cleanup completed.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::process::exit(0);
+    });
 }

@@ -15,10 +15,9 @@ pub async fn validate_and_refresh_link(
 ) -> Result<DownloadRecord, String> {
     crate::services::download_manager::validate_task_url(new_url)?;
 
-    let records = store.list_all_downloads().map_err(|e| e.to_string())?;
-    let task = records
-        .into_iter()
-        .find(|d| d.id == task_id)
+    let task = store
+        .get_download(task_id)
+        .map_err(|e| e.to_string())?
         .ok_or_else(|| "Task not found".to_string())?;
 
     let client = Client::builder()

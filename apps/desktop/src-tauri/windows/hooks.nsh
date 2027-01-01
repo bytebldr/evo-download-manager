@@ -151,30 +151,43 @@ done_apppath:
   WriteRegStr HKCU "Software\Classes\edm\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
 done_cmd:
 
-  ; Register BitTorrent magnet protocol
-  WriteRegStr HKCU "Software\Classes\magnet" "" "URL:BitTorrent Magnet URL"
-  WriteRegStr HKCU "Software\Classes\magnet" "URL Protocol" ""
-  WriteRegStr HKCU "Software\Classes\magnet\DefaultIcon" "" "$INSTDIR\EDM.exe,0"
-  IfFileExists "$INSTDIR\EDM.exe" 0 +3
+  ; Register BitTorrent magnet protocol only if no handler is currently registered
+  ReadRegStr $2 HKCU "Software\Classes\magnet\shell\open\command" ""
+  ReadRegStr $3 HKLM "Software\Classes\magnet\shell\open\command" ""
+  ${If} $2 == ""
+  ${AndIf} $3 == ""
+    WriteRegStr HKCU "Software\Classes\magnet" "" "URL:BitTorrent Magnet URL"
+    WriteRegStr HKCU "Software\Classes\magnet" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\magnet\DefaultIcon" "" "$INSTDIR\EDM.exe,0"
+    IfFileExists "$INSTDIR\EDM.exe" 0 +3
+      WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
+      Goto done_magnet_cmd
+    IfFileExists "$INSTDIR\edm-desktop-app.exe" 0 +3
+      WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\edm-desktop-app.exe" "%1"'
+      Goto done_magnet_cmd
     WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
-    Goto done_magnet_cmd
-  IfFileExists "$INSTDIR\edm-desktop-app.exe" 0 +3
-    WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\edm-desktop-app.exe" "%1"'
-    Goto done_magnet_cmd
-  WriteRegStr HKCU "Software\Classes\magnet\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
+  ${EndIf}
 done_magnet_cmd:
 
-  ; Register .torrent file association
-  WriteRegStr HKCU "Software\Classes\.torrent" "" "EDM.TorrentFile"
-  WriteRegStr HKCU "Software\Classes\EDM.TorrentFile" "" "BitTorrent Document"
-  WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\DefaultIcon" "" "$INSTDIR\EDM.exe,0"
-  IfFileExists "$INSTDIR\EDM.exe" 0 +3
-    WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
-    Goto done_torrent_cmd
-  IfFileExists "$INSTDIR\edm-desktop-app.exe" 0 +3
-    WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\edm-desktop-app.exe" "%1"'
-    Goto done_torrent_cmd
-  WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
+  ; Register .torrent file association only if unset or already owned by EDM
+  ReadRegStr $2 HKCU "Software\Classes\.torrent" ""
+  ReadRegStr $3 HKLM "Software\Classes\.torrent" ""
+  ${If} $2 == "EDM.TorrentFile"
+  ${OrIf} $2 == ""
+    ${If} $2 == "EDM.TorrentFile"
+    ${OrIf} $3 == ""
+      WriteRegStr HKCU "Software\Classes\.torrent" "" "EDM.TorrentFile"
+      WriteRegStr HKCU "Software\Classes\EDM.TorrentFile" "" "BitTorrent Document"
+      WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\DefaultIcon" "" "$INSTDIR\EDM.exe,0"
+      IfFileExists "$INSTDIR\EDM.exe" 0 +3
+        WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
+        Goto done_torrent_cmd
+      IfFileExists "$INSTDIR\edm-desktop-app.exe" 0 +3
+        WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\edm-desktop-app.exe" "%1"'
+        Goto done_torrent_cmd
+      WriteRegStr HKCU "Software\Classes\EDM.TorrentFile\shell\open\command" "" '"$INSTDIR\EDM.exe" "%1"'
+    ${EndIf}
+  ${EndIf}
 done_torrent_cmd:
 
   ; Provision extension files into %LOCALAPPDATA%\EDM\extension and %APPDATA%\EDM\extension
@@ -201,8 +214,14 @@ done_torrent_cmd:
 
   ; 3. Delete EDM app, autostart, and protocol handler registry keys
   DeleteRegKey HKCU "Software\Classes\edm"
-  DeleteRegKey HKCU "Software\Classes\magnet"
-  DeleteRegKey HKCU "Software\Classes\.torrent"
+  ReadRegStr $2 HKCU "Software\Classes\magnet\DefaultIcon" ""
+  ${If} $2 == "$INSTDIR\EDM.exe,0"
+    DeleteRegKey HKCU "Software\Classes\magnet"
+  ${EndIf}
+  ReadRegStr $2 HKCU "Software\Classes\.torrent" ""
+  ${If} $2 == "EDM.TorrentFile"
+    DeleteRegKey HKCU "Software\Classes\.torrent"
+  ${EndIf}
   DeleteRegKey HKCU "Software\Classes\EDM.TorrentFile"
   DeleteRegKey HKCU "Software\EDM"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "EDM"

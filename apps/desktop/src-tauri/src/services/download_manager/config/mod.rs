@@ -1,6 +1,7 @@
 mod conflicts;
 mod routing;
 
+pub(super) use conflicts::guard_restricted_system_dir;
 #[cfg(test)]
 pub(super) use routing::classify_category;
 pub(super) use routing::resolve_destination;
@@ -70,11 +71,24 @@ pub(super) fn read_max_active_downloads(settings_val: Option<&serde_json::Value>
         .max(1) as usize
 }
 
+/// Load persisted per-category routing policies from SQLite settings.
+pub(super) fn load_category_policies(state: &AppState) -> Vec<edm_core::routing::CategoryPolicy> {
+    state
+        .store
+        .get_setting("routing_category_policies")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Vec<edm_core::routing::CategoryPolicy>>(&raw).ok())
+        .map(edm_core::routing::merge_category_policies)
+        .unwrap_or_default()
+}
+
 /// Resolve `AdaptiveConfig`, proxy, and request timeout from `app_settings` and per-download overrides.
+/// Fails closed if manual proxy mode specifies an empty or invalid proxy URL.
 pub(super) fn resolve_adaptive_and_network(
     settings_val: Option<&serde_json::Value>,
     max_connections: Option<u32>,
-) -> (AdaptiveConfig, Option<reqwest::Proxy>, u64) {
+) -> Result<(AdaptiveConfig, Option<reqwest::Proxy>, u64), String> {
     let mut adaptive = AdaptiveConfig::default();
     let mut auto_adaptive_streams = true;
     let mut settings_ceiling = adaptive.max_connections.clamp(1, 64);
@@ -127,18 +141,29 @@ pub(super) fn resolve_adaptive_and_network(
                 let proto = net
                     .get("proxyProtocol")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("http");
-                let host = net.get("proxyHost").and_then(|v| v.as_str()).unwrap_or("");
+                    .unwrap_or("http")
+                    .trim();
+                let host = net
+                    .get("proxyHost")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
                 let port = net
                     .get("proxyPort")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(8080);
-                if !host.trim().is_empty() {
-                    let p_url = format!("{}://{}:{}", proto, host.trim(), port);
-                    if let Ok(p) = reqwest::Proxy::all(&p_url) {
-                        proxy = Some(p);
-                    }
+                if host.is_empty() {
+                    return Err("Manual proxy mode is enabled but proxy host is empty".into());
                 }
+                if port == 0 || port > 65535 {
+                    return Err(format!("Invalid manual proxy port: {}", port));
+                }
+                let p_url = format!("{}://{}:{}", proto, host, port);
+                edm_core::routing::validate_proxy_url(&p_url)
+                    .map_err(|e| format!("Invalid manual proxy configuration: {}", e))?;
+                let p = reqwest::Proxy::all(&p_url)
+                    .map_err(|e| format!("Failed to configure manual proxy '{}': {}", p_url, e))?;
+                proxy = Some(p);
             }
         }
     }
@@ -198,31 +223,44 @@ pub(super) fn resolve_adaptive_and_network(
     adaptive.max_connections_per_host = adaptive.max_connections;
     adaptive.tuning.max_connections_per_download = adaptive.max_connections;
     adaptive.request_timeout = std::time::Duration::from_secs(req_timeout_secs.max(5));
-    (adaptive, proxy, req_timeout_secs)
+    Ok((adaptive, proxy, req_timeout_secs))
 }
 
-fn resolve_proxy_url(settings_val: Option<&serde_json::Value>) -> Option<String> {
-    let net = settings_val?.get("network")?;
+fn resolve_proxy_url(settings_val: Option<&serde_json::Value>) -> Result<Option<String>, String> {
+    let Some(net) = settings_val.and_then(|v| v.get("network")) else {
+        return Ok(None);
+    };
     let proxy_mode = net
         .get("proxyMode")
         .and_then(|v| v.as_str())
         .unwrap_or("system");
     if proxy_mode != "manual" {
-        return None;
+        return Ok(None);
     }
     let proto = net
         .get("proxyProtocol")
         .and_then(|v| v.as_str())
-        .unwrap_or("http");
-    let host = net.get("proxyHost").and_then(|v| v.as_str()).unwrap_or("");
+        .unwrap_or("http")
+        .trim();
+    let host = net
+        .get("proxyHost")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     let port = net
         .get("proxyPort")
         .and_then(|v| v.as_u64())
         .unwrap_or(8080);
-    if host.trim().is_empty() {
-        return None;
+    if host.is_empty() {
+        return Err("Manual proxy mode is enabled but proxy host is empty".into());
     }
-    Some(format!("{}://{}:{}", proto, host.trim(), port))
+    if port == 0 || port > 65535 {
+        return Err(format!("Invalid manual proxy port: {}", port));
+    }
+    let p_url = format!("{}://{}:{}", proto, host, port);
+    edm_core::routing::validate_proxy_url(&p_url)
+        .map_err(|e| format!("Invalid manual proxy configuration: {}", e))?;
+    Ok(Some(p_url))
 }
 
 /// Resolve a matching domain proxy rule when no global manual proxy is configured.
@@ -236,15 +274,22 @@ pub(super) fn resolve_domain_proxy_rule(state: &AppState, url: &str) -> Option<S
     edm_core::routing::resolve_proxy_for_url(url, &rules)
 }
 
+/// Mutable request fields updated by a persisted `RequestOverride`.
+pub(super) struct TaskRequestFields<'a> {
+    pub url: &'a mut String,
+    pub cookies: &'a mut Option<String>,
+    pub referer: &'a mut Option<String>,
+    pub user_agent: &'a mut Option<String>,
+    pub proxy_url: &'a mut Option<String>,
+    pub extra_headers: &'a mut Vec<(String, String)>,
+}
+
 /// Apply a persisted per-task request override (`task_request_override_<id>`) if present and valid.
+/// Forwards arbitrary validated custom headers (including `Authorization`) via `extra_headers`.
 pub(super) fn apply_task_request_override(
     state: &AppState,
     id: uuid::Uuid,
-    url: &mut String,
-    cookies: &mut Option<String>,
-    referer: &mut Option<String>,
-    user_agent: &mut Option<String>,
-    proxy_url: &mut Option<String>,
+    fields: TaskRequestFields<'_>,
 ) {
     let key = format!("task_request_override_{}", id);
     let Some(raw) = state.store.get_setting(&key).ok().flatten() else {
@@ -260,21 +305,29 @@ pub(super) fn apply_task_request_override(
     if let Some(ref ov_url) = ov.url {
         let trimmed = ov_url.trim();
         if !trimmed.is_empty() {
-            *url = trimmed.to_string();
+            *fields.url = trimmed.to_string();
         }
     }
     if let Some(ref ov_proxy) = ov.proxy_url {
         let trimmed = ov_proxy.trim();
         if !trimmed.is_empty() {
-            *proxy_url = Some(trimmed.to_string());
+            *fields.proxy_url = Some(trimmed.to_string());
         }
     }
     for (name, value) in &ov.headers {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "cookie" => *cookies = Some(value.clone()),
-            "referer" => *referer = Some(value.clone()),
-            "user-agent" => *user_agent = Some(value.clone()),
-            _ => {}
+        let trimmed_name = name.trim();
+        match trimmed_name.to_ascii_lowercase().as_str() {
+            "cookie" => *fields.cookies = Some(value.clone()),
+            "referer" => *fields.referer = Some(value.clone()),
+            "user-agent" => *fields.user_agent = Some(value.clone()),
+            _ => {
+                fields
+                    .extra_headers
+                    .retain(|(k, _)| !k.eq_ignore_ascii_case(trimmed_name));
+                fields
+                    .extra_headers
+                    .push((trimmed_name.to_string(), value.clone()));
+            }
         }
     }
 }
@@ -285,18 +338,21 @@ pub(super) fn build_execution_config(
     settings_val: Option<&serde_json::Value>,
     max_connections: Option<u32>,
     is_p2p_or_torrent: bool,
-) -> ExecutionConfig {
+    torrent_power_override: Option<TorrentPowerConfig>,
+) -> Result<ExecutionConfig, String> {
     let (adaptive, proxy, req_timeout_secs) =
-        resolve_adaptive_and_network(settings_val, max_connections);
-    let proxy_url = resolve_proxy_url(settings_val);
+        resolve_adaptive_and_network(settings_val, max_connections)?;
+    let proxy_url = resolve_proxy_url(settings_val)?;
 
     let torrent_power = if is_p2p_or_torrent {
-        state
-            .store
-            .get_setting("torrent_power_defaults")
-            .ok()
-            .flatten()
-            .and_then(|s| serde_json::from_str::<TorrentPowerConfig>(&s).ok())
+        torrent_power_override.or_else(|| {
+            state
+                .store
+                .get_setting("torrent_power_defaults")
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str::<TorrentPowerConfig>(&s).ok())
+        })
     } else {
         None
     };
@@ -307,7 +363,7 @@ pub(super) fn build_execution_config(
         .and_then(|v| v.as_str())
         == Some("direct");
 
-    ExecutionConfig {
+    Ok(ExecutionConfig {
         adaptive,
         proxy,
         proxy_url,
@@ -315,7 +371,7 @@ pub(super) fn build_execution_config(
         req_timeout_secs,
         max_active_downloads: read_max_active_downloads(settings_val),
         torrent_power,
-    }
+    })
 }
 
 // Classify a download into a canonical category name from its filename and target flags.

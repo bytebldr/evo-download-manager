@@ -44,6 +44,38 @@ pub async fn handle_http_token_request(
 
     // Handle Firefox XPI direct install endpoint
     if request_str.starts_with("GET /firefox.xpi") {
+        let mut sec_fetch_site: Option<String> = None;
+        for line in request_str.lines() {
+            if line.to_ascii_lowercase().starts_with("sec-fetch-site:") {
+                sec_fetch_site = Some(line[15..].trim().to_ascii_lowercase());
+            }
+        }
+        let origin_allowed = match origin.as_deref() {
+            Some(o) => {
+                let trimmed = o.trim().trim_end_matches('/');
+                let is_chrome = trimmed
+                    .strip_prefix("chrome-extension://")
+                    .map(|rest| {
+                        let ext_id = rest.split('/').next().unwrap_or(rest);
+                        edm_ipc::extensions::CHROMIUM_ALLOWED_IDS.contains(&ext_id)
+                    })
+                    .unwrap_or(false);
+                let is_tauri = trimmed == "tauri://localhost"
+                    || trimmed == "http://tauri.localhost"
+                    || trimmed == "https://tauri.localhost";
+                is_chrome || is_tauri
+            }
+            None => sec_fetch_site.as_deref() != Some("cross-site"),
+        };
+        if !origin_allowed {
+            warn!(
+                "Forbidden origin '{:?}' (sec-fetch-site={:?}) on GET /firefox.xpi from {}",
+                origin, sec_fetch_site, peer_addr
+            );
+            let resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nForbidden Origin";
+            let _ = stream.write_all(resp.as_bytes()).await;
+            return;
+        }
         let xpi_candidates = [
             #[cfg(debug_assertions)]
             std::path::PathBuf::from("extension/dist/edm-firefox.xpi"),
@@ -122,7 +154,7 @@ pub async fn handle_http_token_request(
             );
         }
         let resp = format!(
-            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-EDM-Token, X-EDM-Extension-Id\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n",
             allow_preflight_origin.unwrap_or("null")
         );
         let _ = stream.write_all(resp.as_bytes()).await;

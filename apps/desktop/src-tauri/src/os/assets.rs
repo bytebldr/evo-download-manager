@@ -3,15 +3,9 @@
 
 use std::path::Path;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-pub const EMBEDDED_WEBVIEW2_LOADER: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../assets/vendor/win-x64/WebView2Loader.dll"
-));
-
 const PINNED_WV2_SHA256: &str = "86545B66CDB0603BC26B626FB9AD610CB6E71F28D468F5EA66DF23B03DDA96D5";
 
-/// Validates whether a file on disk is an authentic, non-corrupted WebView2Loader.dll
+/// Validates whether a file on disk is an authentic, non-corrupted WebView2Loader.dll (> 1000 bytes + SHA-256).
 pub fn is_valid_webview2_dll(path: &Path) -> bool {
     if let Ok(data) = std::fs::read(path) {
         if data.len() > 1000 {
@@ -25,29 +19,74 @@ pub fn is_valid_webview2_dll(path: &Path) -> bool {
     false
 }
 
-/// Atomically extracts the genuine embedded WebView2Loader.dll to `dir` if missing or corrupted
+/// Restores WebView2Loader.dll into `dir` from the verified bundled resource copy
+/// (avoiding duplicate `include_bytes!` embedding in the executable).
 pub fn self_heal_dll_in_dir(dir: &Path) {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         let dll_path = dir.join("WebView2Loader.dll");
-
         if is_valid_webview2_dll(&dll_path) {
-            return; // Fast path: 100% genuine and intact
+            return;
         }
+
+        let mut candidates = Vec::new();
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(exe_dir) = exe_path.parent() {
+                candidates.push(exe_dir.join("WebView2Loader.dll"));
+                candidates.push(exe_dir.join("resources").join("WebView2Loader.dll"));
+                candidates.push(
+                    exe_dir
+                        .join("resources")
+                        .join("assets")
+                        .join("vendor")
+                        .join("win-x64")
+                        .join("WebView2Loader.dll"),
+                );
+            }
+        }
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let edm_dir = std::path::PathBuf::from(local_app_data).join("EDM");
+            candidates.push(edm_dir.join("WebView2Loader.dll"));
+            candidates.push(edm_dir.join("resources").join("WebView2Loader.dll"));
+        }
+
+        let Some(source) = candidates
+            .into_iter()
+            .find(|c| c != &dll_path && is_valid_webview2_dll(c))
+        else {
+            tracing::warn!(
+                target = "edm::assets",
+                "No valid bundled WebView2Loader.dll (>1000 bytes + matching SHA-256) found to restore {}",
+                dir.display()
+            );
+            return;
+        };
 
         let _ = std::fs::create_dir_all(dir);
         let pid = std::process::id();
         let tmp_path = dir.join(format!("WebView2Loader.dll.tmp.{}", pid));
-
-        if std::fs::write(&tmp_path, EMBEDDED_WEBVIEW2_LOADER).is_ok() {
-            let _ = std::fs::rename(&tmp_path, &dll_path);
-            let _ = std::fs::remove_file(&tmp_path);
-            tracing::info!(
-                target = "edm::assets",
-                "Successfully self-healed authentic WebView2Loader.dll in {}",
-                dir.display()
-            );
+        if std::fs::copy(&source, &tmp_path).is_ok() {
+            if let Err(e) = std::fs::rename(&tmp_path, &dll_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                tracing::warn!(
+                    target = "edm::assets",
+                    "Failed to replace WebView2Loader.dll in {}: {}",
+                    dir.display(),
+                    e
+                );
+            } else {
+                tracing::info!(
+                    target = "edm::assets",
+                    "Restored verified WebView2Loader.dll in {} from {}",
+                    dir.display(),
+                    source.display()
+                );
+            }
         }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = dir;
     }
 }
 
@@ -83,29 +122,44 @@ pub fn ensure_runtime_environment() {
 }
 
 /// Ensures EDM's Windows 11 system tray icon is pinned visible in the taskbar
-/// (`HKCU\Control Panel\NotifyIconSettings\<id>\IsPromoted = 1`).
+/// (`HKCU\Control Panel\NotifyIconSettings\<id>\IsPromoted = 1`) via `windows-registry`.
 #[cfg(windows)]
 pub fn promote_windows_tray_icon() {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let ps = r#"
-$base = 'HKCU:\Control Panel\NotifyIconSettings'
-if (Test-Path $base) {
-  Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object {
-    $exe = (Get-ItemProperty $_.PSPath -Name ExecutablePath -ErrorAction SilentlyContinue).ExecutablePath
-    if ($exe -and ($exe -like '*\EDM.exe' -or $exe -like '*\edm-desktop-app.exe')) {
-      $cur = (Get-ItemProperty $_.PSPath -Name IsPromoted -ErrorAction SilentlyContinue).IsPromoted
-      if ($cur -ne 1) {
-        Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Value 1 -Type DWord -ErrorAction SilentlyContinue
-      }
+    use windows_registry::CURRENT_USER;
+    let base_path = r"Control Panel\NotifyIconSettings";
+    let Ok(base) = CURRENT_USER.open(base_path) else {
+        return;
+    };
+    let Ok(subkeys) = base.keys() else {
+        return;
+    };
+    for name in subkeys {
+        let Ok(entry) = CURRENT_USER
+            .options()
+            .read()
+            .write()
+            .open(format!(r"{}\{}", base_path, name))
+        else {
+            continue;
+        };
+        let Ok(exe) = entry.get_string("ExecutablePath") else {
+            continue;
+        };
+        let lower = exe.to_ascii_lowercase();
+        if lower.ends_with(r"\edm.exe") || lower.ends_with(r"\edm-desktop-app.exe") {
+            let cur = entry.get_u32("IsPromoted").unwrap_or(0);
+            if cur != 1 {
+                if let Err(e) = entry.set_u32("IsPromoted", 1) {
+                    tracing::debug!(
+                        target = "edm::assets",
+                        "Failed to promote tray icon {}: {}",
+                        name,
+                        e
+                    );
+                }
+            }
+        }
     }
-  }
-}
-"#;
-    let _ = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", ps])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
 }
 
 /// Schedules a delayed working-set trim on a background thread so transient
