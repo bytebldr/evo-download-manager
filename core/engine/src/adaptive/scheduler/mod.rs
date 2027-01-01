@@ -57,6 +57,8 @@ pub struct WorkScheduler {
     pub(super) pending_ranges: BTreeMap<u64, u64>,
     pub(super) worker_mirrors: HashMap<u32, usize>,
     pub(super) segment_cooldowns: HashMap<u64, Instant>,
+    pub(super) extra_headers: Vec<(String, String)>,
+    pub(super) extra_headers_origin: Option<(String, String, Option<u16>)>,
 }
 
 impl WorkScheduler {
@@ -84,7 +86,17 @@ impl WorkScheduler {
             pending_ranges: BTreeMap::new(),
             worker_mirrors: HashMap::new(),
             segment_cooldowns: HashMap::new(),
+            extra_headers: Vec::new(),
+            extra_headers_origin: None,
         }
+    }
+
+    /// Registers custom request headers scoped strictly to `origin_url`'s origin.
+    pub fn set_extra_headers(&mut self, origin_url: &str, headers: Vec<(String, String)>) {
+        self.extra_headers = headers;
+        self.extra_headers_origin = url::Url::parse(origin_url)
+            .ok()
+            .map(|u| super::worker::origin_key(&u));
     }
 
     /// Inserts `[start, end]` into the pending range queue, coalescing adjacent/overlapping ranges.
@@ -286,6 +298,18 @@ impl WorkScheduler {
         let idx = self.next_idx;
         self.next_idx = self.next_idx.saturating_add(1);
 
+        let worker_extra_headers = if !self.extra_headers.is_empty()
+            && self.extra_headers_origin.as_ref().is_some_and(|orig| {
+                url::Url::parse(&url)
+                    .ok()
+                    .map(|u| super::worker::origin_key(&u))
+                    .as_ref()
+                    == Some(orig)
+            }) {
+            self.extra_headers.clone()
+        } else {
+            Vec::new()
+        };
         let initial_pos = pos.clamp(start, end.saturating_add(1));
         let worker = Arc::new(
             AdaptiveWorker::new(
@@ -299,6 +323,7 @@ impl WorkScheduler {
                 referer,
                 user_agent,
             )
+            .with_extra_headers(worker_extra_headers)
             .with_last_modified(self.last_modified.clone())
             .with_total_size(self.total_size)
             .with_paused_until(self.paused_until_ms.clone())

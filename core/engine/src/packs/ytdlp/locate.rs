@@ -1,20 +1,45 @@
 use super::YtDlpPack;
 use std::path::PathBuf;
 
+pub const YT_DLP_PINNED_VERSION: &str = "2026.12.12";
+#[cfg(windows)]
+const YT_DLP_PINNED_SHA256: &str =
+    "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6";
+
 impl YtDlpPack {
+    pub fn pinned_version() -> &'static str {
+        YT_DLP_PINNED_VERSION
+    }
+
+    fn edm_tools_dir() -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            std::env::var("LOCALAPPDATA")
+                .ok()
+                .map(|d| PathBuf::from(d).join("EDM").join("tools"))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("XDG_DATA_HOME")
+                .ok()
+                .filter(|d| !d.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var("HOME")
+                        .ok()
+                        .map(|h| PathBuf::from(h).join(".local").join("share"))
+                })
+                .map(|base| base.join("edm").join("tools"))
+        }
+    }
+
     pub fn locate_node() -> Option<PathBuf> {
+        let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
         if let Ok(path_var) = std::env::var("PATH") {
             for entry in std::env::split_paths(&path_var) {
-                let candidate = entry.join("node.exe");
+                let candidate = entry.join(bin_name);
                 if candidate.exists() {
                     return Some(candidate);
-                }
-                #[cfg(not(windows))]
-                {
-                    let unix_candidate = entry.join("node");
-                    if unix_candidate.exists() {
-                        return Some(unix_candidate);
-                    }
                 }
             }
         }
@@ -34,18 +59,22 @@ impl YtDlpPack {
         None
     }
 
-    /// Detect yt-dlp binary location (prioritizing local Python/EDM tools directories)
+    /// Detect yt-dlp binary location across Windows and Unix tool directories and PATH.
     pub fn locate_binary() -> Option<PathBuf> {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            let p = PathBuf::from(&local_app_data)
-                .join("EDM")
-                .join("tools")
-                .join("yt-dlp.exe");
+        let bin_name = if cfg!(windows) {
+            "yt-dlp.exe"
+        } else {
+            "yt-dlp"
+        };
+        if let Some(tools_dir) = Self::edm_tools_dir() {
+            let p = tools_dir.join(bin_name);
             if p.exists() {
                 return Some(p);
             }
+        }
 
-            // Check standard Python Scripts directory
+        #[cfg(windows)]
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let py_dir = PathBuf::from(&local_app_data)
                 .join("Programs")
                 .join("Python");
@@ -61,18 +90,22 @@ impl YtDlpPack {
             }
         }
 
+        #[cfg(not(windows))]
+        if let Ok(home) = std::env::var("HOME") {
+            let candidate = PathBuf::from(home)
+                .join(".local")
+                .join("bin")
+                .join("yt-dlp");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+
         if let Ok(path_var) = std::env::var("PATH") {
             for entry in std::env::split_paths(&path_var) {
-                let candidate = entry.join("yt-dlp.exe");
+                let candidate = entry.join(bin_name);
                 if candidate.exists() {
                     return Some(candidate);
-                }
-                #[cfg(not(windows))]
-                {
-                    let unix_candidate = entry.join("yt-dlp");
-                    if unix_candidate.exists() {
-                        return Some(unix_candidate);
-                    }
                 }
             }
         }
@@ -80,7 +113,40 @@ impl YtDlpPack {
         None
     }
 
-    /// Ensure yt-dlp binary is available, auto-bootstrapping to %LOCALAPPDATA%\EDM\tools\yt-dlp.exe if missing
+    /// Opt-in check for the latest upstream yt-dlp release tag and SHA-256 asset checksum URL.
+    /// Does not modify application OTA keys or automatically install unverified binaries.
+    pub async fn check_latest_upstream_release(
+        client: &reqwest::Client,
+    ) -> Result<(String, Option<String>), String> {
+        let resp = client
+            .get("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
+            .header(reqwest::header::USER_AGENT, "EDM-Engine/1.0")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to query yt-dlp release API: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "yt-dlp release API returned HTTP {}",
+                resp.status()
+            ));
+        }
+        let body = crate::packs::executor::read_text_bounded(resp, 4 * 1024 * 1024).await?;
+        let val: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| format!("Failed to parse yt-dlp release JSON: {}", e))?;
+        let tag = val["tag_name"]
+            .as_str()
+            .ok_or_else(|| "yt-dlp release missing tag_name".to_string())?
+            .to_string();
+        let sums_url = val["assets"].as_array().and_then(|arr| {
+            arr.iter()
+                .find(|a| a["name"].as_str() == Some("SHA2-256SUMS"))
+                .and_then(|a| a["browser_download_url"].as_str())
+                .map(str::to_string)
+        });
+        Ok((tag, sums_url))
+    }
+
+    /// Ensure yt-dlp binary is available; on Windows auto-bootstraps the pinned, SHA-256 verified binary.
     pub async fn ensure_binary() -> Option<PathBuf> {
         if let Some(p) = Self::locate_binary() {
             return Some(p);
@@ -88,13 +154,9 @@ impl YtDlpPack {
 
         #[cfg(windows)]
         {
-            const YT_DLP_PINNED_VERSION: &str = "2026.12.12";
-            const YT_DLP_PINNED_SHA256: &str =
-                "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6";
             const MAX_YTDLP_BYTES: usize = 50 * 1024 * 1024;
 
-            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-                let tools_dir = PathBuf::from(&local_app_data).join("EDM").join("tools");
+            if let Some(tools_dir) = Self::edm_tools_dir() {
                 let target_exe = tools_dir.join("yt-dlp.exe");
                 if target_exe.exists() {
                     return Some(target_exe);
@@ -187,21 +249,32 @@ impl YtDlpPack {
             }
         }
 
+        #[cfg(not(windows))]
+        {
+            tracing::info!(
+                "yt-dlp binary not found on PATH or ~/.local/bin; automatic bootstrap is Windows-only"
+            );
+        }
+
         Self::locate_binary()
     }
 
-    /// Detect ffmpeg binary location (prioritizing local EDM tools, WinGet, and PATH)
+    /// Detect ffmpeg binary location across EDM tools, WinGet (Windows), and PATH.
     pub fn locate_ffmpeg() -> Option<PathBuf> {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            let p = PathBuf::from(&local_app_data)
-                .join("EDM")
-                .join("tools")
-                .join("ffmpeg.exe");
+        let bin_name = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
+        if let Some(tools_dir) = Self::edm_tools_dir() {
+            let p = tools_dir.join(bin_name);
             if p.exists() {
                 return Some(p);
             }
+        }
 
-            // Check WinGet Packages (e.g. Gyan.FFmpeg)
+        #[cfg(windows)]
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let winget_dir = PathBuf::from(&local_app_data)
                 .join("Microsoft")
                 .join("WinGet")
@@ -235,16 +308,9 @@ impl YtDlpPack {
 
         if let Ok(path_var) = std::env::var("PATH") {
             for entry in std::env::split_paths(&path_var) {
-                let candidate = entry.join("ffmpeg.exe");
+                let candidate = entry.join(bin_name);
                 if candidate.exists() {
                     return Some(candidate);
-                }
-                #[cfg(not(windows))]
-                {
-                    let unix_candidate = entry.join("ffmpeg");
-                    if unix_candidate.exists() {
-                        return Some(unix_candidate);
-                    }
                 }
             }
         }

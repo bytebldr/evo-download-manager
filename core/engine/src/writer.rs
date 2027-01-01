@@ -52,7 +52,12 @@ impl FileWriter {
         if let Some(size) = total_size {
             #[cfg(windows)]
             {
-                let _ = crate::security::set_windows_sparse(&file, &part_path);
+                if !crate::security::set_windows_sparse(&file, &part_path) {
+                    tracing::debug!(
+                        "Sparse allocation unavailable for {:?}; falling back to standard set_len",
+                        part_path
+                    );
+                }
             }
             file.set_len(size)?;
         }

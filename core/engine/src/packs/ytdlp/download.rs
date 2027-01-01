@@ -1,12 +1,84 @@
 use super::super::process::configure_hidden_command;
-use super::{parse_eta_secs, parse_speed_str, YtDlpPack};
+use super::{parse_eta_secs, parse_speed_str, TempCookieFile, YtDlpPack};
 use crate::adaptive::{
     AccelerationMode, AdaptiveDownloadTask, AdaptiveTelemetry, TelemetryCallback, WorkerStatus,
     WorkerTelemetry,
 };
 use chrono::Utc;
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+
+const MAX_PIPE_LINE_BYTES: usize = 64 * 1024;
+const MAX_STDERR_LINES: usize = 64;
+
+async fn read_line_bounded<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    use tokio::io::AsyncBufReadExt;
+    let mut buf = Vec::new();
+    let mut truncated = false;
+    loop {
+        let avail = reader.fill_buf().await?;
+        if avail.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(nl) = avail.iter().position(|&b| b == b'\n') {
+            let take = nl + 1;
+            if buf.len() < max_bytes {
+                let keep = take.min(max_bytes - buf.len());
+                buf.extend_from_slice(&avail[..keep]);
+            }
+            reader.consume(take);
+            break;
+        } else {
+            let len = avail.len();
+            if buf.len() < max_bytes {
+                let keep = len.min(max_bytes - buf.len());
+                buf.extend_from_slice(&avail[..keep]);
+                if keep < len {
+                    truncated = true;
+                }
+            } else {
+                truncated = true;
+            }
+            reader.consume(len);
+        }
+    }
+    if truncated {
+        tracing::warn!(
+            "Truncated oversized yt-dlp output line at {} bytes",
+            max_bytes
+        );
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn non_colliding_dest(save_dir: &Path, filename: &str) -> PathBuf {
+    let safe = crate::sanitizer::Sanitizer::sanitize_filename(filename);
+    let candidate = save_dir.join(&safe);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let p = Path::new(&safe);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("download");
+    let ext = p.extension().and_then(|s| s.to_str());
+    for i in 1..10_000u32 {
+        let name = match ext {
+            Some(e) if !e.is_empty() => format!("{} ({}).{}", stem, i, e),
+            _ => format!("{} ({})", stem, i),
+        };
+        let next = save_dir.join(name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    save_dir.join(format!("{}_{}", uuid::Uuid::new_v4(), safe))
+}
 
 impl YtDlpPack {
     pub async fn download_media(
@@ -16,6 +88,14 @@ impl YtDlpPack {
         let bin = Self::ensure_binary()
             .await
             .ok_or_else(|| "yt-dlp binary could not be located or downloaded".to_string())?;
+
+        tokio::fs::create_dir_all(&task.save_dir)
+            .await
+            .map_err(|e| format!("Failed to create save directory: {}", e))?;
+        let task_temp_dir = task.save_dir.join(format!(".edm_ytdlp_{}", task.id));
+        tokio::fs::create_dir_all(&task_temp_dir)
+            .await
+            .map_err(|e| format!("Failed to create yt-dlp task temp directory: {}", e))?;
 
         let is_generic = task.filename.trim().is_empty()
             || task.filename == "download"
@@ -43,13 +123,13 @@ impl YtDlpPack {
             "%(title)s.%(ext)s".to_string()
         };
 
-        let out_template = task.save_dir.join(target_name);
+        let out_template = task_temp_dir.join(target_name);
         let out_template_str = out_template.to_string_lossy().to_string();
 
         let mut args = vec![
             "--newline".to_string(),
             "--progress".to_string(),
-            "--force-overwrites".to_string(),
+            "--no-overwrites".to_string(),
             "--no-playlist".to_string(),
             "--concurrent-fragments".to_string(),
             task.config.max_connections.clamp(1, 32).to_string(),
@@ -90,8 +170,13 @@ impl YtDlpPack {
                 args.push("mp3".to_string());
             }
         } else {
-            // Check for specific height requested, e.g. 2160p (4k), 1440p (2k), 1080p, 720p, 480p, 360p, 240p, 144p
-            let height_pref = if task.url.contains("#2160p")
+            // Check for specific height requested, e.g. 4320p (8k), 2160p (4k), 1440p (2k), 1080p, 720p, 480p, 360p, 240p, 144p
+            let height_pref = if task.url.contains("#4320p")
+                || task.filename.contains("4320p")
+                || task.url.contains("#8k")
+            {
+                Some("4320")
+            } else if task.url.contains("#2160p")
                 || task.filename.contains("2160p")
                 || task.url.contains("#4k")
             {
@@ -143,12 +228,32 @@ impl YtDlpPack {
             args.push(format!("node:{}", node_path.to_string_lossy()));
         }
 
-        if let Some(ref cookies) = task.cookies {
-            if cookies.contains(['\r', '\n', '\0']) {
-                return Err("Rejected cookie header containing control characters".into());
+        if let Some(ref lim) = task.limiter {
+            let bps = lim.get_limit();
+            if bps > 0 {
+                args.push("--limit-rate".to_string());
+                args.push(bps.to_string());
             }
-            args.push("--add-header".to_string());
-            args.push(format!("Cookie: {}", cookies));
+        }
+
+        let _cookie_guard = match task.cookies.as_deref().filter(|c| !c.trim().is_empty()) {
+            Some(cookies) => {
+                let guard = TempCookieFile::from_header(cookies, &clean_url)?;
+                args.push("--cookies".to_string());
+                args.push(guard.path().to_string_lossy().to_string());
+                Some(guard)
+            }
+            None => None,
+        };
+
+        if let Some(ref referer) = task.referer {
+            if referer.contains(['\r', '\n', '\0']) {
+                return Err("Rejected referer header containing control characters".into());
+            }
+            if !referer.trim().is_empty() {
+                args.push("--referer".to_string());
+                args.push(referer.clone());
+            }
         }
 
         if let Some(ref ua) = task.user_agent {
@@ -160,7 +265,7 @@ impl YtDlpPack {
         }
 
         args.push("--".to_string());
-        args.push(clean_url);
+        args.push(clean_url.clone());
 
         let mut cmd = configure_hidden_command(bin, &args);
         cmd.env("PYTHONUNBUFFERED", "1");
@@ -169,9 +274,13 @@ impl YtDlpPack {
         cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to spawn yt-dlp: {}", e))?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
+                return Err(format!("Failed to spawn yt-dlp: {}", e));
+            }
+        };
         crate::packs::process::assign_child_to_job(&child);
         let stdout = child
             .stdout
@@ -185,7 +294,7 @@ impl YtDlpPack {
         let cancelled = task.cancelled.clone();
         let download_id = task.id.to_string();
         let mut final_path: Option<PathBuf> = None;
-        let mut stderr_lines = Vec::new();
+        let mut stderr_lines: VecDeque<String> = VecDeque::with_capacity(MAX_STDERR_LINES);
 
         if let Some(ref cb) = telemetry_cb {
             cb(AdaptiveTelemetry {
@@ -221,9 +330,9 @@ impl YtDlpPack {
             });
         }
 
-        use tokio::io::{AsyncBufReadExt, BufReader};
-        let mut stdout_reader = BufReader::new(stdout).lines();
-        let mut stderr_reader = BufReader::new(stderr).lines();
+        use tokio::io::BufReader;
+        let mut stdout_reader = BufReader::new(stdout);
+        let mut stderr_reader = BufReader::new(stderr);
 
         let mut highest_pct: f64 = 0.0;
         let mut current_stream: usize = 0;
@@ -236,35 +345,38 @@ impl YtDlpPack {
         let mut combined_total_reported: u64 = 0;
         let mut combined_done_reported: u64 = 0;
 
+        let contain_in_task_dir = |raw: &str| -> Option<PathBuf> {
+            let p = PathBuf::from(raw);
+            let abs_p = if p.is_absolute() {
+                p
+            } else {
+                task_temp_dir.join(p)
+            };
+            let canon_dir = task_temp_dir.canonicalize().ok()?;
+            let canon_target = abs_p.canonicalize().ok().unwrap_or_else(|| abs_p.clone());
+            if canon_target.starts_with(&canon_dir) {
+                Some(abs_p)
+            } else {
+                tracing::warn!(
+                    "Ignoring yt-dlp output path outside task temp dir: {}",
+                    abs_p.display()
+                );
+                None
+            }
+        };
+
         loop {
             if cancelled.load(Ordering::Relaxed) {
                 let _ = child.kill().await;
                 let _ = child.wait().await;
+                let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
                 return Err("Download cancelled by user".to_string());
             }
 
-            let contain_in_save_dir = |raw: &str| -> Option<PathBuf> {
-                let p = PathBuf::from(raw);
-                let abs_p = if p.is_absolute() {
-                    p
-                } else {
-                    task.save_dir.join(p)
-                };
-                let canon_dir = task.save_dir.canonicalize().ok()?;
-                let canon_target = abs_p.canonicalize().ok().unwrap_or_else(|| abs_p.clone());
-                if canon_target.starts_with(&canon_dir) {
-                    Some(abs_p)
-                } else {
-                    tracing::warn!(
-                        "Ignoring yt-dlp output path outside save_dir: {}",
-                        abs_p.display()
-                    );
-                    None
-                }
-            };
+            let contain_in_save_dir = contain_in_task_dir;
 
             tokio::select! {
-                line_res = stdout_reader.next_line() => {
+                line_res = read_line_bounded(&mut stdout_reader, MAX_PIPE_LINE_BYTES) => {
                     match line_res {
                         Ok(Some(line)) => {
                             let line = line.trim();
@@ -529,15 +641,15 @@ impl YtDlpPack {
                         Err(_) => break,
                     }
                 }
-                err_res = stderr_reader.next_line() => {
+                err_res = read_line_bounded(&mut stderr_reader, MAX_PIPE_LINE_BYTES) => {
                     if let Ok(Some(line)) = err_res {
                         let trimmed = line.trim();
                         if trimmed.starts_with("[download] Destination:") {
                             let path_str = trimmed.trim_start_matches("[download] Destination:").trim();
                             if !path_str.is_empty() {
-                                let p = PathBuf::from(path_str);
-                                let abs_p = if p.is_absolute() { p } else { task.save_dir.join(p) };
-                                final_path = Some(abs_p);
+                                if let Some(abs_p) = contain_in_save_dir(path_str) {
+                                    final_path = Some(abs_p);
+                                }
                             }
                             if is_dual_stream && stream0_done > 0 {
                                 current_stream = 1;
@@ -549,9 +661,9 @@ impl YtDlpPack {
                                 .trim_end_matches("has already been downloaded")
                                 .trim();
                             if !path_str.is_empty() {
-                                let p = PathBuf::from(path_str);
-                                let abs_p = if p.is_absolute() { p } else { task.save_dir.join(p) };
-                                final_path = Some(abs_p);
+                                if let Some(abs_p) = contain_in_save_dir(path_str) {
+                                    final_path = Some(abs_p);
+                                }
                             }
                         } else if trimmed.contains("[Merger]") || trimmed.contains("Merging formats") || trimmed.contains("[ffmpeg]") {
                             merge_ticks = merge_ticks.saturating_add(1);
@@ -592,7 +704,15 @@ impl YtDlpPack {
                             }
                         }
                         if !trimmed.is_empty() {
-                            stderr_lines.push(line);
+                            if stderr_lines.len() >= MAX_STDERR_LINES {
+                                stderr_lines.pop_front();
+                            }
+                            let capped = if trimmed.len() > 4096 {
+                                trimmed[..4096].to_string()
+                            } else {
+                                trimmed.to_string()
+                            };
+                            stderr_lines.push_back(capped);
                         }
                     }
                 }
@@ -604,74 +724,72 @@ impl YtDlpPack {
             .await
             .map_err(|e| format!("Failed to wait for yt-dlp: {}", e))?;
         if !status.success() {
-            let last_errs = stderr_lines.join("\n");
+            let last_errs = stderr_lines.make_contiguous().join("\n");
+            let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
             return Err(format!("yt-dlp download failed: {}", last_errs));
         }
 
-        // Strict Completion Gate: Verify target file exists and has size > 0
-        let target_file = if let Some(ref fp) = final_path {
-            if fp.exists() {
+        // Strict Completion Gate: locate output file strictly inside the per-task temp directory.
+        let staged_file = if let Some(ref fp) = final_path {
+            if fp.exists() && fp.starts_with(&task_temp_dir) {
                 Some(fp.clone())
             } else {
                 None
             }
         } else {
-            let fallback = task.save_dir.join(&task.filename);
-            if fallback.exists() {
-                Some(fallback)
-            } else {
-                None
-            }
+            None
         };
 
-        let target_file = match target_file {
+        let staged_file = match staged_file {
             Some(tf) => tf,
             None => {
                 let mut found = None;
-                if let Ok(entries) = std::fs::read_dir(&task.save_dir) {
-                    let stem = std::path::Path::new(&task.filename)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("");
-                    let mut latest_time = std::time::SystemTime::UNIX_EPOCH;
-                    let mut newest_file = None;
-
+                if let Ok(entries) = std::fs::read_dir(&task_temp_dir) {
                     for entry in entries.flatten() {
                         let p = entry.path();
                         if p.is_file() {
                             if let Some(file_name) = p.file_name().and_then(|n| n.to_str()) {
-                                if file_name.ends_with(".part") || file_name.ends_with(".ytdl") {
+                                if file_name.ends_with(".part")
+                                    || file_name.ends_with(".ytdl")
+                                    || file_name.ends_with(".temp")
+                                {
                                     continue;
                                 }
-                                if !stem.is_empty() && !is_generic && file_name.starts_with(stem) {
-                                    found = Some(p.clone());
-                                    break;
-                                }
-                                if let Ok(m) = std::fs::metadata(&p) {
-                                    if let Ok(mod_time) = m.modified() {
-                                        if mod_time > latest_time {
-                                            latest_time = mod_time;
-                                            newest_file = Some(p);
-                                        }
-                                    }
-                                }
+                                found = Some(p);
+                                break;
                             }
                         }
                     }
-                    if found.is_none() && is_generic {
-                        found = newest_file;
+                }
+                match found {
+                    Some(p) => p,
+                    None => {
+                        let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
+                        return Err("Download failed: output file not found on disk".to_string());
                     }
                 }
-                found.ok_or_else(|| "Download failed: output file not found on disk".to_string())?
             }
         };
 
-        let file_size = std::fs::metadata(&target_file)
+        let file_size = std::fs::metadata(&staged_file)
             .map(|m| m.len())
             .unwrap_or(0);
         if file_size == 0 {
+            let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
             return Err("Download failed: 0 bytes received or merge failed".to_string());
         }
+
+        let staged_name = staged_file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("media.mp4");
+        let target_file = non_colliding_dest(&task.save_dir, staged_name);
+        if let Err(e) = tokio::fs::rename(&staged_file, &target_file).await {
+            let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
+            return Err(format!("Failed to move yt-dlp output into save_dir: {}", e));
+        }
+        let _ = tokio::fs::remove_dir_all(&task_temp_dir).await;
+        let _ = crate::security::apply_mark_of_the_web(&target_file, Some(&clean_url));
 
         // Emit final 100% telemetry only after verified on disk with size > 0
         if let Some(ref cb) = telemetry_cb {

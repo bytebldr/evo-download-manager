@@ -69,15 +69,38 @@ pub async fn fetch_public_trackers() -> Vec<String> {
         }
     }
 
+    const MAX_TRACKER_LIST_BYTES: usize = 2 * 1024 * 1024;
     let fetched = match reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
+        .dns_resolver(std::sync::Arc::new(crate::security::SafeDnsResolver {
+            allow_loopback: false,
+        }))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many tracker list redirects");
+            }
+            if attempt.url().scheme() != "https" {
+                return attempt.error("Blocked non-HTTPS tracker list redirect");
+            }
+            if let Some(prev) = attempt.previous().last() {
+                if let Err(msg) =
+                    crate::security::validate_redirect_target(prev, attempt.url(), false)
+                {
+                    return attempt.error(msg);
+                }
+            }
+            attempt.follow()
+        }))
         .build()
     {
         Ok(client) => match client.get(DAILY_TRACKERS_URL).send().await {
-            Ok(resp) if resp.status().is_success() => match resp.text().await {
-                Ok(body) => parse_tracker_list(&body),
-                Err(_) => Vec::new(),
-            },
+            Ok(resp) if resp.status().is_success() => {
+                match crate::packs::executor::read_text_bounded(resp, MAX_TRACKER_LIST_BYTES).await
+                {
+                    Ok(body) => parse_tracker_list(&body),
+                    Err(_) => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         },
         Err(_) => Vec::new(),

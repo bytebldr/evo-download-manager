@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::process::Child;
 use uuid::Uuid;
 
-pub const ARIA2_VERSION_BADGE: &str = "1.37.0 (External GPL-2.0 Process)";
+pub const ARIA2_VERSION_BADGE: &str = "Auto-detected (External GPL-2.0 Process)";
 pub const ARIA2_MAX_CONNS_PER_SERVER: u32 = 16;
 pub const ARIA2_LICENSE_NOTICE: &str = "aria2 is licensed under the GNU General Public License v2.0 (GPL-2.0). EDM invokes aria2c strictly as a separate external process over localhost JSON-RPC and does not link aria2 code.";
 
@@ -97,9 +97,17 @@ impl Drop for WinJobGuard {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Aria2VersionInfo {
+    pub version: String,
+    #[serde(rename = "enabledFeatures", default)]
+    pub enabled_features: Vec<String>,
+}
+
 pub struct Aria2Daemon {
     binary_path: PathBuf,
     session_file: PathBuf,
+    conf_file: Option<PathBuf>,
     port: u16,
     secret: String,
     child: Option<Child>,
@@ -112,6 +120,7 @@ impl Aria2Daemon {
         Self {
             binary_path,
             session_file,
+            conf_file: None,
             port: 0,
             secret: Uuid::new_v4().to_string(),
             child: None,
@@ -136,59 +145,123 @@ impl Aria2Daemon {
         }
     }
 
+    fn write_secret_conf(&self) -> Result<PathBuf, String> {
+        if self.secret.contains(['\r', '\n', '\0']) {
+            return Err("Refusing to write aria2 rpc-secret containing control characters".into());
+        }
+        let dir = self
+            .session_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Failed to create aria2 conf dir {:?}: {}", dir, e))?;
+        let conf_path = dir.join(format!(".edm_aria2_{}.conf", Uuid::new_v4()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = opts
+            .open(&conf_path)
+            .map_err(|e| format!("Failed to create aria2 secret conf: {}", e))?;
+        writeln!(file, "rpc-secret={}", self.secret)
+            .map_err(|e| format!("Failed to write aria2 secret conf: {}", e))?;
+        Ok(conf_path)
+    }
+
+    pub fn cleanup_secret_conf(&mut self) {
+        if let Some(path) = self.conf_file.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     pub fn ensure_running(&mut self) -> Result<(), String> {
         if self.is_running() {
             return Ok(());
         }
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|e| format!("Failed to bind ephemeral port for aria2c: {}", e))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| format!("Failed to read ephemeral port: {}", e))?
-            .port();
-        drop(listener);
+        self.cleanup_secret_conf();
+        let conf_path = self.write_secret_conf()?;
 
-        let mut args = vec![
-            "--enable-rpc=true".to_string(),
-            "--rpc-listen-all=false".to_string(),
-            format!("--rpc-listen-port={}", port),
-            format!("--rpc-secret={}", self.secret),
-            "--continue=true".to_string(),
-            format!("--save-session={}", self.session_file.to_string_lossy()),
-            format!("--max-connection-per-server={}", ARIA2_MAX_CONNS_PER_SERVER),
-            "--file-allocation=none".to_string(),
-        ];
+        // Windows aria2c lacks listener fd inheritance or stdout port reporting, so retry ephemeral
+        // port binding on immediate spawn/exit races.
+        let mut last_err = String::new();
+        for _attempt in 0..3 {
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .map_err(|e| format!("Failed to bind ephemeral port for aria2c: {}", e))?;
+            let port = listener
+                .local_addr()
+                .map_err(|e| format!("Failed to read ephemeral port: {}", e))?
+                .port();
+            drop(listener);
 
-        if self.session_file.exists() {
-            args.push(format!(
-                "--input-file={}",
-                self.session_file.to_string_lossy()
-            ));
+            let mut args = vec![
+                format!("--conf-path={}", conf_path.to_string_lossy()),
+                "--enable-rpc=true".to_string(),
+                "--rpc-listen-all=false".to_string(),
+                format!("--rpc-listen-port={}", port),
+                "--continue=true".to_string(),
+                format!("--save-session={}", self.session_file.to_string_lossy()),
+                format!("--max-connection-per-server={}", ARIA2_MAX_CONNS_PER_SERVER),
+                "--file-allocation=none".to_string(),
+            ];
+
+            if self.session_file.exists() {
+                args.push(format!(
+                    "--input-file={}",
+                    self.session_file.to_string_lossy()
+                ));
+            }
+
+            let mut cmd = super::process::configure_hidden_command(&self.binary_path, &args);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+
+            match cmd.spawn() {
+                Ok(mut child) => {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        last_err = format!("aria2c exited immediately with status {}", status);
+                        continue;
+                    }
+                    #[cfg(windows)]
+                    {
+                        self._job = WinJobGuard::attach(&child);
+                    }
+                    self.port = port;
+                    self.conf_file = Some(conf_path);
+                    self.child = Some(child);
+                    return Ok(());
+                }
+                Err(e) => {
+                    last_err = format!("Failed to spawn aria2c ({:?}): {}", self.binary_path, e);
+                }
+            }
         }
+        let _ = std::fs::remove_file(&conf_path);
+        Err(last_err)
+    }
 
-        let mut cmd = super::process::configure_hidden_command(&self.binary_path, &args);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to spawn aria2c ({:?}): {}", self.binary_path, e))?;
-
-        #[cfg(windows)]
-        {
-            self._job = WinJobGuard::attach(&child);
+    pub async fn shutdown_graceful(&mut self, rpc: &Aria2RpcClient) {
+        if self.is_running() && self.port != 0 {
+            let _ = rpc.save_session().await;
+            let _ = rpc.shutdown().await;
+            if let Some(ref mut ch) = self.child {
+                let _ = tokio::time::timeout(Duration::from_secs(2), ch.wait()).await;
+            }
         }
-
-        self.port = port;
-        self.child = Some(child);
-        Ok(())
+        self.shutdown();
     }
 
     pub fn shutdown(&mut self) {
         if let Some(mut ch) = self.child.take() {
             let _ = ch.start_kill();
         }
+        self.cleanup_secret_conf();
         #[cfg(windows)]
         {
             self._job = None;
@@ -265,6 +338,10 @@ impl Aria2RpcClient {
             .map_err(|e| format!("aria2 RPC result decode failed ({}): {}", method, e))
     }
 
+    pub async fn get_version(&self) -> Result<Aria2VersionInfo, String> {
+        self.call("aria2.getVersion", Vec::new()).await
+    }
+
     pub async fn add_uri(
         &self,
         uris: &[String],
@@ -272,6 +349,26 @@ impl Aria2RpcClient {
     ) -> Result<String, String> {
         self.call("aria2.addUri", vec![serde_json::json!(uris), options])
             .await
+    }
+
+    pub async fn add_metalink(
+        &self,
+        metalink_base64: &str,
+        options: serde_json::Value,
+    ) -> Result<Vec<String>, String> {
+        self.call(
+            "aria2.addMetalink",
+            vec![serde_json::json!(metalink_base64), options],
+        )
+        .await
+    }
+
+    pub async fn save_session(&self) -> Result<String, String> {
+        self.call("aria2.saveSession", Vec::new()).await
+    }
+
+    pub async fn shutdown(&self) -> Result<String, String> {
+        self.call("aria2.shutdown", Vec::new()).await
     }
 
     pub async fn tell_status(&self, gid: &str) -> Result<Aria2Status, String> {

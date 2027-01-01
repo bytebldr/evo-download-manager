@@ -125,6 +125,11 @@ impl AdaptiveWrapper {
                 (path, Vec::new())
             }
             PreFlightExecution::DualParallelStream(mut bundle) => {
+                let ffmpeg_bin =
+                    crate::packs::ytdlp::YtDlpPack::locate_ffmpeg().ok_or_else(|| {
+                        "ffmpeg binary not found to mux dual video+audio streams".to_string()
+                    })?;
+
                 Self::apply_chunk_strategy(&mut bundle.video_task, &chunk_strategy);
                 Self::apply_chunk_strategy(&mut bundle.audio_task, &chunk_strategy);
                 // Use distinct SQLite IDs for dual streams; GlobalBudgetAllocator arbitrates concurrency
@@ -144,12 +149,29 @@ impl AdaptiveWrapper {
                     tokio::spawn(async move { a_engine.download(a_task, None).await })
                 );
 
-                let video_path = v_res
-                    .map_err(|e| format!("Video task join error: {}", e))?
-                    .map_err(|e| format!("Video download failed: {}", e))?;
-                let audio_path = a_res
-                    .map_err(|e| format!("Audio task join error: {}", e))?
-                    .map_err(|e| format!("Audio download failed: {}", e))?;
+                let v_out = v_res
+                    .map_err(|e| format!("Video task join error: {}", e))
+                    .and_then(|r| r.map_err(|e| format!("Video download failed: {}", e)));
+                let a_out = a_res
+                    .map_err(|e| format!("Audio task join error: {}", e))
+                    .and_then(|r| r.map_err(|e| format!("Audio download failed: {}", e)));
+
+                let (video_path, audio_path) = match (v_out, a_out) {
+                    (Ok(vp), Ok(ap)) => (vp, ap),
+                    (v, a) => {
+                        if let Ok(ref vp) = v {
+                            let _ = tokio::fs::remove_file(vp).await;
+                        }
+                        if let Ok(ref ap) = a {
+                            let _ = tokio::fs::remove_file(ap).await;
+                        }
+                        let err = v
+                            .err()
+                            .or_else(|| a.err())
+                            .unwrap_or_else(|| "Dual-stream download failed".to_string());
+                        return Err(err);
+                    }
+                };
 
                 let ext = bundle.output_container;
                 let final_name = if task
@@ -162,34 +184,31 @@ impl AdaptiveWrapper {
                     format!("{}.{}", task.filename, ext)
                 };
                 let final_target = task.save_dir.join(final_name);
-                if let Some(ffmpeg_bin) = crate::packs::ytdlp::YtDlpPack::locate_ffmpeg() {
-                    let v_str = video_path.to_string_lossy().to_string();
-                    let a_str = audio_path.to_string_lossy().to_string();
-                    let out_str = final_target.to_string_lossy().to_string();
-                    let args: Vec<String> = vec![
-                        "-y".into(),
-                        "-i".into(),
-                        v_str,
-                        "-i".into(),
-                        a_str,
-                        "-c".into(),
-                        "copy".into(),
-                        "-progress".into(),
-                        "pipe:1".into(),
-                        out_str,
-                    ];
-                    FfmpegSupervisor::transmux_with_telemetry(
-                        &ffmpeg_bin,
-                        &args,
-                        &task.id.to_string(),
-                        telemetry_cb.clone(),
-                    )
-                    .await?;
-                    let _ = tokio::fs::remove_file(&video_path).await;
-                    let _ = tokio::fs::remove_file(&audio_path).await;
-                } else {
-                    return Err("ffmpeg binary not found to mux dual video+audio streams".into());
-                }
+                let v_str = video_path.to_string_lossy().to_string();
+                let a_str = audio_path.to_string_lossy().to_string();
+                let out_str = final_target.to_string_lossy().to_string();
+                let args: Vec<String> = vec![
+                    "-y".into(),
+                    "-i".into(),
+                    v_str,
+                    "-i".into(),
+                    a_str,
+                    "-c".into(),
+                    "copy".into(),
+                    "-progress".into(),
+                    "pipe:1".into(),
+                    out_str,
+                ];
+                let mux_res = FfmpegSupervisor::transmux_with_telemetry(
+                    &ffmpeg_bin,
+                    &args,
+                    &task.id.to_string(),
+                    telemetry_cb.clone(),
+                )
+                .await;
+                let _ = tokio::fs::remove_file(&video_path).await;
+                let _ = tokio::fs::remove_file(&audio_path).await;
+                mux_res?;
                 (final_target, vec![video_path, audio_path])
             }
             PreFlightExecution::DirectProtocol {

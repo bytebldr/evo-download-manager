@@ -72,9 +72,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
     let len = a.len().min(b.len());
     for i in 0..len {
-        diff |= (a[i] ^ b[i]) as usize;
+        diff |= std::hint::black_box((a[i] ^ b[i]) as usize);
     }
-    diff == 0
+    std::hint::black_box(diff) == 0
 }
 
 fn strip_and_verify_token<'a>(

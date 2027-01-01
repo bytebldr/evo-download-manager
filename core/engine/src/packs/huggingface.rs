@@ -39,21 +39,34 @@ impl HuggingFacePack {
         let parsed = url::Url::parse(clean).ok()?;
         let host = parsed.host_str()?;
 
-        if !host.contains("huggingface.co")
-            && !host.contains("hf.co")
-            && !host.contains("hf-mirror.com")
+        let host_l = host.to_ascii_lowercase();
+        if host_l != "huggingface.co"
+            && !host_l.ends_with(".huggingface.co")
+            && host_l != "hf.co"
+            && host_l != "hf-mirror.com"
         {
             return None;
         }
 
         let segments: Vec<&str> = parsed.path_segments()?.collect();
-        // Format: /<owner>/<repo>/resolve/<revision>/<file_path...> or /<owner>/<repo>/raw/<revision>/<file_path...>
-        if segments.len() >= 4
+        // Format: /<owner>/<repo>/(resolve|raw|blob)/<revision>/<file_path...>
+        // Branches containing '/' are encoded as %2F (preserved by path_segments()) or use refs/<kind>/<name>.
+        if segments.len() >= 5
             && (segments[2] == "resolve" || segments[2] == "raw" || segments[2] == "blob")
         {
             let repo_id = format!("{}/{}", segments[0], segments[1]);
-            let revision = segments[3].to_string();
-            let file_path = segments[4..].join("/");
+            let (revision, file_start) = if segments[3] == "refs"
+                && segments.len() >= 7
+                && matches!(segments[4], "pr" | "heads" | "tags" | "convert")
+            {
+                (segments[3..6].join("/"), 6)
+            } else {
+                (segments[3].to_string(), 4)
+            };
+            let file_path = segments[file_start..].join("/");
+            if file_path.is_empty() {
+                return None;
+            }
 
             let direct_download_url = format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
@@ -134,16 +147,68 @@ impl HuggingFacePack {
             .any(|inc| !inc.is_empty() && lower.contains(&inc.to_ascii_lowercase()))
     }
 
-    /// Returns true if `local_path` already exists and matches `expected_sha256`.
+    /// Returns true if `local_path` already exists and matches `expected_sha256` (streaming 64 KiB MultiHasher).
     pub fn should_skip_cached_file(local_path: &std::path::Path, expected_sha256: &str) -> bool {
-        use sha2::{Digest, Sha256};
         if !local_path.exists() {
             return false;
         }
-        let Ok(bytes) = std::fs::read(local_path) else {
+        let Ok(checksums) = crate::verify::MultiHasher::compute_file(local_path) else {
             return false;
         };
-        let got = hex::encode(Sha256::digest(&bytes));
-        got.eq_ignore_ascii_case(expected_sha256.trim())
+        checksums
+            .sha256
+            .eq_ignore_ascii_case(expected_sha256.trim())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_targets_including_slash_branches_and_rejects_bad_hosts() {
+        let std_target = HuggingFacePack::parse_target(
+            "https://huggingface.co/meta-llama/Llama-3-8B/resolve/main/model.safetensors",
+        )
+        .unwrap();
+        assert_eq!(std_target.revision, "main");
+        assert_eq!(std_target.file_path, "model.safetensors");
+
+        let enc_branch = HuggingFacePack::parse_target(
+            "https://huggingface.co/org/repo/resolve/feature%2Fv2/sub/model.gguf",
+        )
+        .unwrap();
+        assert_eq!(enc_branch.revision, "feature%2Fv2");
+        assert_eq!(enc_branch.file_path, "sub/model.gguf");
+
+        let pr_branch = HuggingFacePack::parse_target(
+            "https://huggingface.co/org/repo/resolve/refs/pr/42/weights/model.safetensors",
+        )
+        .unwrap();
+        assert_eq!(pr_branch.revision, "refs/pr/42");
+        assert_eq!(pr_branch.file_path, "weights/model.safetensors");
+
+        assert!(HuggingFacePack::parse_target(
+            "https://evil-huggingface.co/org/repo/resolve/main/model.bin"
+        )
+        .is_none());
+        assert!(
+            HuggingFacePack::parse_target("https://huggingface.co/org/repo/resolve/main").is_none()
+        );
+    }
+
+    #[test]
+    fn skips_cached_file_via_streaming_multihasher() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("model.bin");
+        std::fs::write(&file, b"123456789").unwrap();
+        assert!(HuggingFacePack::should_skip_cached_file(
+            &file,
+            "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225"
+        ));
+        assert!(!HuggingFacePack::should_skip_cached_file(
+            &file,
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        ));
     }
 }

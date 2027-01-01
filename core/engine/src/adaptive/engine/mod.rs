@@ -203,11 +203,51 @@ pub struct AdaptiveDownloadTask {
     pub cookies: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
+    /// Arbitrary request headers (e.g., `Authorization`). Validated CRLF-free; stripped on cross-origin redirects/mirrors.
+    pub extra_headers: Vec<(String, String)>,
     pub selected_files: Option<Vec<usize>>,
     pub torrent_power: Option<crate::adaptive::types::TorrentPowerConfig>,
     pub proxy_url: Option<String>,
     pub expected_hash: Option<(String, String)>,
     pub mirror_urls: Vec<String>,
+}
+
+pub(super) struct RedirectRequestHeaders<'a> {
+    pub(super) cookies: Option<&'a str>,
+    pub(super) referer: Option<&'a str>,
+    pub(super) user_agent: Option<&'a str>,
+    pub(super) extra_headers: &'a [(String, String)],
+}
+
+/// Validate a custom `(name, value)` request header, rejecting control characters and
+/// hop-by-hop/range/encoding headers that would break adaptive framing.
+pub(crate) fn parse_safe_extra_header(
+    name: &str,
+    value: &str,
+) -> Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty()
+        || trimmed_name.contains(['\r', '\n', '\0'])
+        || value.contains(['\r', '\n', '\0'])
+    {
+        return None;
+    }
+    let lower = trimmed_name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "host"
+            | "content-length"
+            | "transfer-encoding"
+            | "connection"
+            | "range"
+            | "if-range"
+            | "accept-encoding"
+    ) {
+        return None;
+    }
+    let h_name = reqwest::header::HeaderName::from_bytes(trimmed_name.as_bytes()).ok()?;
+    let h_val = reqwest::header::HeaderValue::from_str(value).ok()?;
+    Some((h_name, h_val))
 }
 
 pub struct AdaptiveEngine {
@@ -255,73 +295,49 @@ impl AdaptiveEngine {
         self
     }
 
-    /// Resolves HTTP redirects manually with `Policy::none()`, stripping `Cookie`/`Referer`
-    /// on cross-origin hops and detecting the negotiated HTTP transport protocol.
+    /// Resolves HTTP redirects manually with `Policy::none()`, permanently stripping
+    /// `Cookie`/`Referer`/`extra_headers` after any cross-origin hop, and detects the HTTP protocol.
     pub(super) async fn resolve_safe_redirects_with_client(
         &self,
         client: &Client,
         url_str: &str,
-        cookies: Option<&str>,
-        referer: Option<&str>,
-        user_agent: Option<&str>,
+        req_headers: RedirectRequestHeaders<'_>,
         request_timeout: Duration,
-    ) -> Result<(String, Option<String>, Option<String>, TransportProtocol), String> {
+    ) -> Result<
+        (
+            String,
+            Option<String>,
+            Option<String>,
+            Vec<(String, String)>,
+            TransportProtocol,
+        ),
+        String,
+    > {
+        let RedirectRequestHeaders {
+            cookies,
+            referer,
+            user_agent,
+            extra_headers,
+        } = req_headers;
         let Ok(initial_url) = Url::parse(url_str) else {
             return Ok((
                 url_str.to_string(),
                 cookies.map(str::to_string),
                 referer.map(str::to_string),
+                extra_headers.to_vec(),
                 TransportProtocol::Http1,
             ));
         };
         let initial_origin = origin_key(&initial_url);
-        let initial_host = initial_url
-            .host_str()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let initial_scheme = initial_url.scheme().to_string();
         let mut current_url = initial_url;
         let mut detected_proto = TransportProtocol::Http1;
         let mut use_get_range = false;
-
-        let is_same_site = |u: &Url| -> bool {
-            if u.scheme() != initial_scheme && initial_scheme == "https" {
-                return false;
-            }
-            let h = u.host_str().unwrap_or_default().to_ascii_lowercase();
-            if h == initial_host {
-                return true;
-            }
-            // Allow subdomain <-> apex CDN hops while blocking unrelated domains under multi-part TLDs (e.g. *.co.uk).
-            const MULTIPART_SUFFIXES: &[&str] = &[
-                "co.uk", "org.uk", "gov.uk", "ac.uk", "net.uk", "com.au", "net.au", "org.au",
-                "co.jp", "ne.jp", "or.jp", "co.nz", "co.za", "co.in", "net.in", "org.in", "com.br",
-                "com.cn", "co.kr", "com.mx", "com.sg", "com.hk", "com.tw", "co.id",
-            ];
-            let registrable = |host: &str| -> Option<String> {
-                let parts: Vec<&str> = host.split('.').collect();
-                if parts.len() < 2 {
-                    return None;
-                }
-                let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-                if MULTIPART_SUFFIXES.contains(&last2.as_str()) {
-                    if parts.len() < 3 {
-                        return None;
-                    }
-                    Some(format!("{}.{}", parts[parts.len() - 3], last2))
-                } else {
-                    Some(last2)
-                }
-            };
-            match (registrable(&initial_host), registrable(&h)) {
-                (Some(a), Some(b)) => a == b,
-                _ => false,
-            }
-        };
+        let mut crossed_origin = false;
 
         for _ in 0..MAX_REDIRECT_HOPS {
-            let same_origin = origin_key(&current_url) == initial_origin;
-            let same_site = is_same_site(&current_url);
+            if origin_key(&current_url) != initial_origin {
+                crossed_origin = true;
+            }
             let mut req = if use_get_range {
                 client.get(current_url.as_str()).header(RANGE, "bytes=0-0")
             } else {
@@ -332,14 +348,17 @@ impl AdaptiveEngine {
                 .header(reqwest::header::ACCEPT, "*/*")
                 .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9");
 
-            if same_origin {
+            if !crossed_origin {
                 if let Some(c) = cookies {
                     req = req.header(COOKIE, c);
                 }
-            }
-            if same_site {
                 if let Some(r) = referer {
                     req = req.header(REFERER, r);
+                }
+                for (name, value) in extra_headers {
+                    if let Some((hn, hv)) = parse_safe_extra_header(name, value) {
+                        req = req.header(hn, hv);
+                    }
                 }
             }
             if let Some(ua) = user_agent {
@@ -382,19 +401,25 @@ impl AdaptiveEngine {
             break;
         }
 
-        let same_final_origin = origin_key(&current_url) == initial_origin;
-        let same_final_site = is_same_site(&current_url);
+        if origin_key(&current_url) != initial_origin {
+            crossed_origin = true;
+        }
         Ok((
             current_url.to_string(),
-            if same_final_origin {
+            if !crossed_origin {
                 cookies.map(str::to_string)
             } else {
                 None
             },
-            if same_final_site {
+            if !crossed_origin {
                 referer.map(str::to_string)
             } else {
                 None
+            },
+            if !crossed_origin {
+                extra_headers.to_vec()
+            } else {
+                Vec::new()
             },
             detected_proto,
         ))

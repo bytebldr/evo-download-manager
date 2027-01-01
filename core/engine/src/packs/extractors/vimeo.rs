@@ -1,4 +1,5 @@
-//! Native Vimeo Extractor (In-Process)
+//! Best-Effort Vimeo Config Extractor (In-Process Fallback)
+//! Queries the public player config endpoint. Upstream changes may break extraction; prefer external `yt-dlp`.
 
 use async_trait::async_trait;
 use reqwest::Client;
@@ -92,7 +93,15 @@ impl SiteExtractor for VimeoExtractor {
             }
         }
 
-        let best_stream_url = formats.last().map(|f| f.url.clone());
+        let parse_height = |res: Option<&str>| -> u64 {
+            res.map(|s| s.trim().trim_end_matches('p'))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let best_stream_url = formats
+            .iter()
+            .max_by_key(|f| parse_height(f.resolution.as_deref()))
+            .map(|f| f.url.clone());
 
         if formats.is_empty() {
             return Err("No direct stream files found for Vimeo video".to_string());

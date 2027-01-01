@@ -1,5 +1,5 @@
-//! eDonkey2000 (eD2k) Feature Pack (Native Rust Implementation)
-//! Features: eD2k/P2P link parsing, pure Rust MD4 chunk hashset verification, Kad peer discovery
+//! eDonkey2000 (eD2k) Link Parser & MD4 Hash Utility (Unsupported for transfer)
+//! Parses `ed2k://` file links and computes MD4 chunk hashes only. No eD2k/Kad networking is implemented.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl Ed2kPack {
             .map_err(|e| format!("Invalid eD2k file size: {}", e))?;
 
         let hash_hex = parts[4].to_ascii_lowercase();
-        if hash_hex.len() != 32 {
+        if hash_hex.len() != 32 || !hash_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("eD2k hash must be a 32-character hexadecimal string".to_string());
         }
 
@@ -54,19 +54,22 @@ impl Ed2kPack {
         })
     }
 
-    /// Compute pure Rust eD2k hash from raw byte slices
+    /// Compute pure Rust eD2k hash from raw byte slices.
+    /// Exact non-zero multiples of `ED2K_CHUNK_SIZE` (9,728,000 bytes) append `MD4("")`
+    /// before computing the root hash, per the classic eD2k specification.
     pub fn compute_ed2k_hash(data: &[u8]) -> String {
-        if data.len() <= ED2K_CHUNK_SIZE {
-            let digest = Md4::digest(data);
-            hex::encode(digest)
+        if data.len() < ED2K_CHUNK_SIZE {
+            hex::encode(Md4::digest(data))
         } else {
             let mut chunk_hashes = Vec::new();
             for chunk in data.chunks(ED2K_CHUNK_SIZE) {
                 let digest = Md4::digest(chunk);
                 chunk_hashes.extend_from_slice(&digest);
             }
-            let master_digest = Md4::digest(&chunk_hashes);
-            hex::encode(master_digest)
+            if data.len().is_multiple_of(ED2K_CHUNK_SIZE) {
+                chunk_hashes.extend_from_slice(&Md4::digest(&[]));
+            }
+            hex::encode(Md4::digest(&chunk_hashes))
         }
     }
 }

@@ -17,10 +17,18 @@ pub struct MetalinkUrl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetalinkPieces {
+    pub length: u64,
+    pub hash_type: String,
+    pub hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetalinkFile {
     pub filename: String,
     pub size: Option<u64>,
     pub hashes: Vec<MetalinkHash>,
+    pub pieces: Option<MetalinkPieces>,
     pub urls: Vec<MetalinkUrl>,
 }
 
@@ -48,7 +56,7 @@ pub fn parse_metalink(xml: &str) -> Result<Vec<MetalinkFile>, String> {
 
         let size = extract_element_text(&inner, "size").and_then(|s| s.trim().parse::<u64>().ok());
 
-        let hashes = parse_hashes(&inner);
+        let (hashes, pieces) = parse_hashes_and_pieces(&inner);
         let mut urls = parse_urls(&inner);
         urls.sort_by_key(|u| std::cmp::Reverse(u.priority));
 
@@ -56,6 +64,7 @@ pub fn parse_metalink(xml: &str) -> Result<Vec<MetalinkFile>, String> {
             filename,
             size,
             hashes,
+            pieces,
             urls,
         });
     }
@@ -67,12 +76,51 @@ pub fn parse_metalink(xml: &str) -> Result<Vec<MetalinkFile>, String> {
     Ok(files)
 }
 
-fn parse_hashes(file_inner: &str) -> Vec<MetalinkHash> {
+fn parse_hashes_and_pieces(file_inner: &str) -> (Vec<MetalinkHash>, Option<MetalinkPieces>) {
     let mut hashes = Vec::new();
+    let mut pieces = None;
+    let mut without_pieces = String::with_capacity(file_inner.len());
     let mut cursor = 0;
 
-    while let Some((attrs, inner, next_pos)) = find_next_element(file_inner, "hash", cursor) {
+    while let Some((attrs, inner, next_pos)) = find_next_element(file_inner, "pieces", cursor) {
+        let open_pos = file_inner[cursor..]
+            .find("<pieces")
+            .map(|r| cursor + r)
+            .unwrap_or(cursor);
+        without_pieces.push_str(&file_inner[cursor..open_pos]);
         cursor = next_pos;
+
+        if pieces.is_none() {
+            let length = extract_attr(&attrs, "length")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let hash_type = extract_attr(&attrs, "type")
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let mut piece_hashes = Vec::new();
+            let mut p_cursor = 0;
+            while let Some((_, h_inner, p_next)) = find_next_element(&inner, "hash", p_cursor) {
+                p_cursor = p_next;
+                let value = decode_xml_entities(&h_inner).trim().to_string();
+                if !value.is_empty() {
+                    piece_hashes.push(value);
+                }
+            }
+            if length > 0 && !hash_type.is_empty() && !piece_hashes.is_empty() {
+                pieces = Some(MetalinkPieces {
+                    length,
+                    hash_type,
+                    hashes: piece_hashes,
+                });
+            }
+        }
+    }
+    without_pieces.push_str(&file_inner[cursor..]);
+
+    let mut h_cursor = 0;
+    while let Some((attrs, inner, next_pos)) = find_next_element(&without_pieces, "hash", h_cursor)
+    {
+        h_cursor = next_pos;
         let Some(hash_type) = extract_attr(&attrs, "type")
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
@@ -85,7 +133,7 @@ fn parse_hashes(file_inner: &str) -> Vec<MetalinkHash> {
         }
     }
 
-    hashes
+    (hashes, pieces)
 }
 
 fn parse_urls(file_inner: &str) -> Vec<MetalinkUrl> {
@@ -188,29 +236,48 @@ fn extract_element_text(xml: &str, tag: &str) -> Option<String> {
 }
 
 fn extract_attr(attrs: &str, name: &str) -> Option<String> {
-    let mut rest = attrs;
-    while let Some(idx) = rest.find(name) {
-        // Check word boundary before attribute name
-        if idx > 0 {
-            let prev = rest[..idx].chars().next_back()?;
-            if !prev.is_whitespace() {
-                rest = &rest[idx + name.len()..];
-                continue;
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key_start = i;
+        while i < bytes.len() && bytes[i] != b'=' && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if key_start == i || i >= bytes.len() {
+            break;
+        }
+        let key = &attrs[key_start..i];
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'=') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        let val = if quote == b'"' || quote == b'\'' {
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
             }
+            let slice = &attrs[val_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            slice
+        } else {
+            let val_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            &attrs[val_start..i]
+        };
+        if key == name {
+            return Some(val.to_string());
         }
-        let after_name = rest[idx + name.len()..].trim_start();
-        if !after_name.starts_with('=') {
-            rest = &rest[idx + name.len()..];
-            continue;
-        }
-        let after_eq = after_name[1..].trim_start();
-        let quote = after_eq.chars().next()?;
-        if quote != '"' && quote != '\'' {
-            return None;
-        }
-        let val_start = 1;
-        let val_end = after_eq[val_start..].find(quote)?;
-        return Some(after_eq[val_start..val_start + val_end].to_string());
     }
     None
 }
@@ -313,5 +380,29 @@ mod tests {
         assert!(parse_metalink("").is_err());
         assert!(parse_metalink("<metalink></metalink>").is_err());
         assert!(parse_metalink("<metalink><file><size>10</size></file></metalink>").is_err());
+    }
+
+    #[test]
+    fn separates_pieces_hashes_and_avoids_attr_substring_collision() {
+        let meta4 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="linux.iso">
+    <size>2097152</size>
+    <hash mytype="md5" data="type='bogus'" type="sha-256">wholefilehash</hash>
+    <pieces length="1048576" type="sha-1">
+      <hash>piece0</hash>
+      <hash>piece1</hash>
+    </pieces>
+    <url priority="10">https://mirror.example.org/linux.iso</url>
+  </file>
+</metalink>"#;
+        let files = parse_metalink(meta4).unwrap();
+        assert_eq!(files[0].hashes.len(), 1);
+        assert_eq!(files[0].hashes[0].hash_type, "sha-256");
+        assert_eq!(files[0].hashes[0].value, "wholefilehash");
+        let pieces = files[0].pieces.as_ref().unwrap();
+        assert_eq!(pieces.length, 1_048_576);
+        assert_eq!(pieces.hash_type, "sha-1");
+        assert_eq!(pieces.hashes, vec!["piece0", "piece1"]);
     }
 }

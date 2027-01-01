@@ -1,5 +1,5 @@
 //! EDM Modular Feature Packs - Native Rust Implementation
-//! Unifying all 9 protocol packs: HTTP, BitTorrent, FTP, eD2k, M3U8, FFmpeg, yt-dlp, GitHub, Hugging Face
+//! Unifying protocol packs: HTTP, BitTorrent, FTP/FTPS/SFTP, M3U8/DASH, FFmpeg bridge, yt-dlp bridge, GitHub, Hugging Face, aria2
 
 pub mod aria2;
 pub mod bittorrent;
@@ -156,8 +156,20 @@ pub struct ParsedPackTarget {
 pub struct FeaturePackManager;
 
 impl FeaturePackManager {
-    /// Return all 9 feature packs status and capability descriptors
+    /// Return advertised feature packs status and honest capability descriptors.
+    /// Note: eD2k/Kad is intentionally excluded because no transfer engine is implemented.
     pub fn list_all_packs() -> Vec<FeaturePackStatus> {
+        let ffmpeg_installed = ffmpeg::FfmpegPack::locate_binary().is_some();
+        let ytdlp_installed = ytdlp::YtDlpPack::locate_binary().is_some();
+        let aria2_installed = aria2::Aria2Pack::find_aria2c_binary().is_some();
+        let aria2_version = if aria2_installed {
+            aria2::Aria2Pack::detect_version_cached()
+                .map(|v| format!("{} (External GPL-2.0 Process)", v))
+                .unwrap_or_else(|| aria2::ARIA2_VERSION_BADGE.to_string())
+        } else {
+            aria2::ARIA2_VERSION_BADGE.to_string()
+        };
+
         vec![
             FeaturePackStatus {
                 id: "http_pack".to_string(),
@@ -165,7 +177,8 @@ impl FeaturePackManager {
                 version: "2.1.0 (Native Adaptive Core)".to_string(),
                 active: true,
                 installed: true,
-                description: "HTTP downloads, smart chunking, resumable transfers".to_string(),
+                description: "HTTP/1.1 & HTTP/2 downloads, smart chunking, resumable transfers"
+                    .to_string(),
                 capabilities: vec![
                     "Dynamic Chunking".into(),
                     "Byte-Range Resumption".into(),
@@ -180,98 +193,85 @@ impl FeaturePackManager {
                 version: "9.1.0 (Built-in librqbit)".to_string(),
                 active: true,
                 installed: true,
-                description: "Native peer wire, DHT, and magnet swarm engine".to_string(),
+                description: "Per-task peer wire, DHT, and magnet swarm engine".to_string(),
                 capabilities: vec![
                     "Magnet Link & .torrent Resolver".into(),
-                    "DHT (Kademlia) & PEX Swarm".into(),
+                    "DHT (Kademlia)".into(),
                     "uTP & TCP Peer Wire".into(),
                     "Tier-1 Public Tracker Injection".into(),
-                    "Sequential Media Playback Bias".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "ftp_pack".to_string(),
-                name: "FTP / FTPS Protocol Pack".to_string(),
+                name: "FTP / FTPS / SFTP Protocol Pack".to_string(),
                 version: "1.1.0 (Built-in Rust)".to_string(),
                 active: true,
                 installed: true,
-                description: "FTP file downloads".to_string(),
+                description: "Plain FTP with REST resume; FTPS/SFTP via external curl/sftp"
+                    .to_string(),
                 capabilities: vec![
                     "PASV Mode Socket Transfer".into(),
                     "Anonymous & Authenticated".into(),
-                    "Stream Resumption".into(),
-                    "Anti-Lockout Socket Clamping".into(),
-                ],
-            },
-            FeaturePackStatus {
-                id: "ed2k_pack".to_string(),
-                name: "eDonkey2000 (eD2k) Pack (Experimental)".to_string(),
-                version: "0.2.0 (Experimental)".to_string(),
-                active: false,
-                installed: false,
-                description: "eD2k link parsing and chunk hash verification (Experimental)"
-                    .to_string(),
-                capabilities: vec![
-                    "eD2k Link Parsing".into(),
-                    "RFC 1320 MD4 Chunk Verification".into(),
-                    "Fixed Boundary 9.28MB Parting".into(),
+                    "FTP REST Stream Resumption".into(),
+                    "Anti-Bounce PASV Verification".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "m3u8_pack".to_string(),
-                name: "M3U8 / HLS Stream Pack".to_string(),
+                name: "M3U8 / HLS & DASH Stream Pack".to_string(),
                 version: "2.1.0 (Built-in Rust)".to_string(),
                 active: true,
                 installed: true,
-                description: "In-process HLS segment fetching and native MP4 remuxing".to_string(),
+                description: "Concurrent HLS/DASH segment fetching with AES-128 decryption"
+                    .to_string(),
                 capabilities: vec![
                     "Concurrent TS & fMP4 Fetcher".into(),
                     "In-Process AES-128 Decryption".into(),
                     "Master Variant Selector".into(),
-                    "Zero-FFmpeg Native Remuxing".into(),
+                    "Raw Segment Concatenation (FFmpeg for full mux)".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "ffmpeg_pack".to_string(),
-                name: "Native Media Remux Pack".to_string(),
-                version: "9.1.0 (Toolchain Bridge)".to_string(),
-                active: true,
-                installed: true,
-                description: "In-process container synthesis and stream concatenation".to_string(),
+                name: "FFmpeg Media Bridge Pack".to_string(),
+                version: "External Toolchain Bridge".to_string(),
+                active: ffmpeg_installed,
+                installed: ffmpeg_installed,
+                description: "External FFmpeg CLI wrapper for stream-copy container remuxing"
+                    .to_string(),
                 capabilities: vec![
-                    "In-Process Stream Remuxing".into(),
-                    "Container Stitching (MP4/MKV)".into(),
-                    "Hardware Acceleration (NVENC/QSV/AMF)".into(),
-                    "Pipe Deadlock Prevention (Async Stderr Drain)".into(),
+                    "Stream-Copy Container Remuxing (MP4/MKV)".into(),
+                    "Lossless Audio Extraction".into(),
+                    "Async Stderr Drain".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "yt_dlp_pack".to_string(),
-                name: "Media Site Extractor Pack".to_string(),
-                version: "2026.11.23 (Dual-Pipeline Engine)".to_string(),
-                active: true,
-                installed: true,
-                description: "In-process video & audio extraction for YouTube and Vimeo"
+                name: "yt-dlp Media Extractor Pack".to_string(),
+                version: format!("{} (External CLI)", ytdlp::YT_DLP_PINNED_VERSION),
+                active: ytdlp_installed,
+                installed: ytdlp_installed,
+                description: "External yt-dlp video & audio extraction (Windows pinned bootstrap)"
                     .to_string(),
                 capabilities: vec![
-                    "YouTube InnerTube In-Process".into(),
-                    "Vimeo Config In-Process".into(),
-                    "Dual-Stream Parallel Pipelining".into(),
-                    "Zero-Copy In-Process Stitching".into(),
+                    "External yt-dlp CLI Bridge".into(),
+                    "Best-Effort YouTube/Vimeo Fallback".into(),
+                    "Temp-File Cookie Scoping".into(),
+                    "Per-Task Isolated Staging".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "github_pack".to_string(),
-                name: "GitHub Releases & Accelerators Pack".to_string(),
+                name: "GitHub Releases Pack".to_string(),
                 version: "1.2.0 (Native Rust)".to_string(),
                 active: true,
                 installed: true,
-                description: "GitHub releases and accelerated mirror downloads".to_string(),
+                description: "Direct official GitHub release API resolution and downloads"
+                    .to_string(),
                 capabilities: vec![
                     "Release Tag Resolution".into(),
-                    "Speculative TTFB Mirror Racing (<600ms)".into(),
+                    "Direct Official Origin Only".into(),
                     "Credential Isolation & Header Stripping".into(),
-                    "Asset Checksum Auto-Verify".into(),
                 ],
             },
             FeaturePackStatus {
@@ -280,26 +280,29 @@ impl FeaturePackManager {
                 version: "1.1.0 (Native Rust)".to_string(),
                 active: true,
                 installed: true,
-                description: "Hugging Face model and file downloads".to_string(),
+                description: "Hugging Face model and file downloads with bounded LFS probe"
+                    .to_string(),
                 capabilities: vec![
                     "Git-LFS Pointer Resolution".into(),
                     "Safetensors & GGUF Shards".into(),
                     "Gated Token Isolation Protection".into(),
-                    "Speculative Mirror Racing".into(),
+                    "Streaming SHA-256 Cache Check".into(),
                 ],
             },
             FeaturePackStatus {
                 id: "aria2_pack".to_string(),
                 name: "aria2 Mirror & Metalink Pack".to_string(),
-                version: aria2::ARIA2_VERSION_BADGE.to_string(),
-                active: true,
-                installed: aria2::Aria2Pack::find_aria2c_binary().is_some(),
-                description: "Multi-mirror and Metalink (.meta4/.metalink) downloader via isolated aria2c RPC daemon".to_string(),
+                version: aria2_version,
+                active: aria2_installed,
+                installed: aria2_installed,
+                description:
+                    "Multi-mirror and Metalink (.meta4/.metalink) via isolated aria2c RPC process"
+                        .to_string(),
                 capabilities: vec![
-                    "Metalink & .meta4 Support".into(),
-                    "Multi-Mirror Aggregation".into(),
-                    "Isolated JSON-RPC Daemon".into(),
-                    "Session Resume (.aria2)".into(),
+                    "Metalink & .meta4 (addMetalink)".into(),
+                    "Same-Origin Mirror Isolation".into(),
+                    "Ephemeral Secret Conf RPC".into(),
+                    "Graceful Session Save".into(),
                 ],
             },
         ]
@@ -546,9 +549,22 @@ mod tests {
         assert_eq!(info.size, 12345678);
         assert_eq!(info.hash_hex, "a1b2c3d4e5f60718293a4b5c6d7e8f90");
 
-        // Test pure Rust MD4 computation
+        // Reject non-hex characters of length 32
+        let bad_hex = "ed2k://|file|bad.avi|100|zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz|/";
+        assert!(Ed2kPack::parse_link(bad_hex).is_err());
+
+        // Test pure Rust MD4 computation + exact 9,728,000-byte multiple rule
+        assert_eq!(
+            Ed2kPack::compute_ed2k_hash(b""),
+            "31d6cfe0d16ae931b73c59d7e0c089c0"
+        );
         let hash = Ed2kPack::compute_ed2k_hash(b"The quick brown fox jumps over the lazy dog");
         assert_eq!(hash.len(), 32);
+
+        let exact_chunk = vec![0u8; ED2K_CHUNK_SIZE];
+        let exact_hash = Ed2kPack::compute_ed2k_hash(&exact_chunk);
+        // Classic eD2k appends MD4("") for exact non-zero multiples of 9,728,000 bytes.
+        assert_eq!(exact_hash, "fc21d9af828f92a8df64beac3357425d");
     }
 
     #[test]
@@ -591,12 +607,28 @@ mod tests {
                 .unwrap();
         assert_eq!(owner, "rust-lang");
         assert_eq!(repo, "cargo");
+        assert!(GithubPack::MIRRORS.is_empty());
 
-        let accelerated = GithubPack::accelerate_url(
-            "https://github.com/rust-lang/cargo/releases/download/0.80.0/cargo.tar.gz",
-            "ghproxy",
-        );
-        assert!(accelerated.starts_with("https://ghproxy.net/"));
+        let url = "https://github.com/rust-lang/cargo/releases/download/0.80.0/cargo.tar.gz";
+        let resolved = GithubPack::accelerate_url(url, "ghproxy");
+        assert_eq!(resolved, url);
+    }
+
+    #[test]
+    fn test_list_all_packs_is_honest() {
+        let packs = FeaturePackManager::list_all_packs();
+        assert!(packs.iter().all(|p| p.id != "ed2k_pack"));
+        let ytdlp = packs.iter().find(|p| p.id == "yt_dlp_pack").unwrap();
+        assert!(ytdlp.version.contains(ytdlp::YT_DLP_PINNED_VERSION));
+        for p in &packs {
+            for cap in &p.capabilities {
+                assert!(!cap.contains("PEX"));
+                assert!(!cap.contains("Sequential"));
+                assert!(!cap.contains("NVENC"));
+                assert!(!cap.contains("Zero-FFmpeg Native Remuxing"));
+                assert!(!cap.contains("Asset Checksum Auto-Verify"));
+            }
+        }
     }
 
     #[test]

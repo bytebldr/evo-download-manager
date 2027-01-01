@@ -58,20 +58,27 @@ pub fn parse_sftp_or_ftps_url(url_str: &str) -> Result<RemoteTransferSpec, Strin
     let username = if parsed.username().is_empty() {
         None
     } else {
-        let u = parsed.username().to_string();
+        let u = urlencoding::decode(parsed.username())
+            .map_err(|e| format!("Invalid percent-encoding in username: {}", e))?
+            .into_owned();
         reject_control_chars(&u, "username")?;
         Some(u)
     };
 
     let password = match parsed.password() {
         Some(p) => {
-            reject_control_chars(p, "password")?;
-            Some(p.to_string())
+            let decoded = urlencoding::decode(p)
+                .map_err(|e| format!("Invalid percent-encoding in password: {}", e))?
+                .into_owned();
+            reject_control_chars(&decoded, "password")?;
+            Some(decoded)
         }
         None => None,
     };
 
-    let remote_path = parsed.path().to_string();
+    let remote_path = urlencoding::decode(parsed.path())
+        .map_err(|e| format!("Invalid percent-encoding in remote_path: {}", e))?
+        .into_owned();
     if remote_path.is_empty() || remote_path == "/" {
         return Err("Remote URL missing file path".to_string());
     }
@@ -114,13 +121,19 @@ pub fn build_transfer_plan(
     match spec.protocol {
         RemoteProtocol::Ftps => {
             let program = if cfg!(windows) { "curl.exe" } else { "curl" }.to_string();
+            // Port 21 uses explicit FTPS (AUTH TLS over ftp:// with --ssl-reqd); other ports default to implicit ftps://.
+            let is_explicit = spec.port == 21;
             let mut args = vec![
                 "--fail".to_string(),
                 "--silent".to_string(),
                 "--show-error".to_string(),
                 "--location".to_string(),
                 "--proto".to_string(),
-                "=ftps".to_string(),
+                if is_explicit {
+                    "=ftp,ftps".to_string()
+                } else {
+                    "=ftps".to_string()
+                },
                 "--proto-redir".to_string(),
                 "=ftps".to_string(),
                 "--ssl-reqd".to_string(),
@@ -135,9 +148,10 @@ pub fn build_transfer_plan(
             }
             args.push("-o".to_string());
             args.push(dest_str.to_string());
+            let scheme = if is_explicit { "ftp" } else { "ftps" };
             args.push(format!(
-                "ftps://{}:{}{}",
-                spec.host, spec.port, spec.remote_path
+                "{}://{}:{}{}",
+                scheme, spec.host, spec.port, spec.remote_path
             ));
             Ok(TransferPlan { program, args })
         }
@@ -177,11 +191,13 @@ pub fn build_transfer_plan(
 }
 
 /// Execute a remote SFTP/FTPS download using a hidden subprocess (`CREATE_NO_WINDOW` on Windows).
+/// Writes to a `.edmpart` sibling file and atomically renames to `local_dest` only on exit status 0.
 pub async fn execute_remote_transfer(
     spec: &RemoteTransferSpec,
     local_dest: &Path,
 ) -> Result<(), String> {
-    let plan = build_transfer_plan(spec, local_dest)?;
+    let part_dest = std::path::PathBuf::from(format!("{}.edmpart", local_dest.to_string_lossy()));
+    let plan = build_transfer_plan(spec, &part_dest)?;
 
     let mut cmd = crate::packs::process::configure_hidden_command(&plan.program, &plan.args);
     let has_ftps_creds = matches!(spec.protocol, RemoteProtocol::Ftps)
@@ -213,8 +229,23 @@ pub async fn execute_remote_transfer(
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"");
             let cfg = format!("user = \"{}\"\n", escaped);
-            let _ = stdin.write_all(cfg.as_bytes()).await;
-            let _ = stdin.shutdown().await;
+            if let Err(e) = stdin.write_all(cfg.as_bytes()).await {
+                let _ = child.kill().await;
+                let _ = tokio::fs::remove_file(&part_dest).await;
+                return Err(format!(
+                    "Failed writing FTPS credentials to curl stdin: {}",
+                    e
+                ));
+            }
+            if let Err(e) = stdin.shutdown().await {
+                let _ = child.kill().await;
+                let _ = tokio::fs::remove_file(&part_dest).await;
+                return Err(format!("Failed closing curl stdin: {}", e));
+            }
+        } else {
+            let _ = child.kill().await;
+            let _ = tokio::fs::remove_file(&part_dest).await;
+            return Err("Failed to capture curl stdin for FTPS credentials".to_string());
         }
     }
 
@@ -228,6 +259,7 @@ pub async fn execute_remote_transfer(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let _ = tokio::fs::remove_file(&part_dest).await;
         return Err(format!(
             "{} exited with {:?}: {}",
             plan.program,
@@ -235,6 +267,10 @@ pub async fn execute_remote_transfer(
             stderr.trim()
         ));
     }
+
+    tokio::fs::rename(&part_dest, local_dest)
+        .await
+        .map_err(|e| format!("Failed finalizing transferred file {:?}: {}", local_dest, e))?;
 
     Ok(())
 }
@@ -313,5 +349,24 @@ mod tests {
         let mut spec = parse_sftp_or_ftps_url("sftp://host.local/file.txt").unwrap();
         spec.host = "host.local\n--evil".to_string();
         assert!(build_transfer_plan(&spec, Path::new("out.txt")).is_err());
+    }
+
+    #[test]
+    fn percent_decodes_credentials_and_blocks_encoded_crlf() {
+        let spec = parse_sftp_or_ftps_url(
+            "ftps://alice%40corp:p%3Ass%2F1@ftp.example.com:21/dir/my%20file.zip",
+        )
+        .unwrap();
+        assert_eq!(spec.username.as_deref(), Some("alice@corp"));
+        assert_eq!(spec.password.as_deref(), Some("p:ss/1"));
+        assert_eq!(spec.remote_path, "/dir/my file.zip");
+        let plan = build_transfer_plan(&spec, Path::new("out.zip")).unwrap();
+        assert!(plan
+            .args
+            .iter()
+            .any(|a| a.starts_with("ftp://ftp.example.com:21")));
+        assert!(plan.args.contains(&"--ssl-reqd".to_string()));
+
+        assert!(parse_sftp_or_ftps_url("sftp://user%0d%0aevil@host.local/file.txt").is_err());
     }
 }

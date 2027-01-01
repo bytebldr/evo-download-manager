@@ -25,8 +25,8 @@ fn clean_optional(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Validates that a URL uses an allowed download scheme (`http://`, `https://`, or `magnet:`)
-/// and contains no whitespace or control characters.
+/// Validates that a URL uses an allowed download scheme (`http://`, `https://`, `ftp://`, `ftps://`, `sftp://`, or `magnet:`)
+/// and contains no whitespace or control characters. Never allows `file:` or `javascript:`.
 pub fn is_valid_link_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -34,11 +34,10 @@ pub fn is_valid_link_url(raw: &str) -> bool {
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(rest) = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"))
-    {
-        return !rest.is_empty() && !rest.starts_with('/');
+    for scheme in ["http://", "https://", "ftp://", "ftps://", "sftp://"] {
+        if let Some(rest) = lower.strip_prefix(scheme) {
+            return !rest.is_empty() && !rest.starts_with('/');
+        }
     }
     if let Some(rest) = lower.strip_prefix("magnet:") {
         return !rest.is_empty();
@@ -185,8 +184,15 @@ fn parse_csv_rows(content: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// Extracts `href` and `src` HTTP/HTTPS/magnet links from HTML markup.
+/// Extracts `href` and `src` links from HTML markup (with optional relative URL base resolution).
 pub fn parse_html(content: &str) -> Vec<ImportedLink> {
+    parse_html_with_base(content, None)
+}
+
+/// Extracts `href` and `src` links from HTML markup, decoding common HTML entities and resolving
+/// relative links against `base_url` when supplied.
+pub fn parse_html_with_base(content: &str, base_url: Option<&str>) -> Vec<ImportedLink> {
+    let parsed_base = base_url.and_then(|b| url::Url::parse(b.trim()).ok());
     let mut links = Vec::new();
     let lower = content.to_ascii_lowercase();
     let bytes = content.as_bytes();
@@ -236,7 +242,16 @@ pub fn parse_html(content: &str) -> Vec<ImportedLink> {
         };
 
         let decoded = decode_html_attr(raw_val.trim());
-        links.push(ImportedLink::new(decoded, None, None));
+        let resolved = if !decoded.contains("://") && !decoded.starts_with("magnet:") {
+            parsed_base
+                .as_ref()
+                .and_then(|base| base.join(&decoded).ok())
+                .map(|u| u.to_string())
+                .unwrap_or(decoded)
+        } else {
+            decoded
+        };
+        links.push(ImportedLink::new(resolved, None, None));
         i = next_pos;
     }
 
@@ -260,6 +275,13 @@ fn decode_html_attr(raw: &str) -> String {
     raw.replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&#x2F;", "/")
+        .replace("&#x2f;", "/")
+        .replace("&#47;", "/")
+        .replace("&#x3D;", "=")
+        .replace("&#x3d;", "=")
+        .replace("&#61;", "=")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 }
@@ -270,14 +292,30 @@ mod tests {
 
     #[test]
     fn parses_txt_ignoring_comments_blanks_and_duplicates() {
-        let input = "\n# Comment line\n  https://example.com/a.zip  \n\nftp://ignored.com/x\nhttps://example.com/a.zip\nhttp://example.com/b.iso\nmagnet:?xt=urn:btih:123456\n";
+        let input = "\n# Comment line\n  https://example.com/a.zip  \n\nftp://files.example.com/x\nftps://files.example.com/y\nsftp://files.example.com/z\nfile:///C:/secret.txt\nhttps://example.com/a.zip\nhttp://example.com/b.iso\nmagnet:?xt=urn:btih:123456\n";
         let links = parse_txt(input);
         assert_eq!(
             links,
             vec![
                 ImportedLink::new("https://example.com/a.zip".into(), None, None),
+                ImportedLink::new("ftp://files.example.com/x".into(), None, None),
+                ImportedLink::new("ftps://files.example.com/y".into(), None, None),
+                ImportedLink::new("sftp://files.example.com/z".into(), None, None),
                 ImportedLink::new("http://example.com/b.iso".into(), None, None),
                 ImportedLink::new("magnet:?xt=urn:btih:123456".into(), None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_html_entities_and_resolves_relative_urls() {
+        let html = r#"<a href="https:&#x2F;&#x2F;example.com&#x2F;dl?a=1&amp;b=2">One</a><a href="/files/app.zip">Rel</a><a href="file:///etc/passwd">No</a>"#;
+        let links = parse_html_with_base(html, Some("https://cdn.example.org/dir/index.html"));
+        assert_eq!(
+            links,
+            vec![
+                ImportedLink::new("https://example.com/dl?a=1&b=2".into(), None, None),
+                ImportedLink::new("https://cdn.example.org/files/app.zip".into(), None, None),
             ]
         );
     }

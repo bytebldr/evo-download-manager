@@ -76,11 +76,27 @@ enum TrackKind {
     Subtitle,
 }
 
+/// Detect if an MPD manifest declares DRM protection via `<ContentProtection>`.
+pub fn is_drm_protected(xml: &str) -> bool {
+    let lower = xml.to_ascii_lowercase();
+    lower.contains("<contentprotection")
+        || lower.contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") // Widevine
+        || lower.contains("9a04f079-9840-4286-ab92-e65be0885f95") // PlayReady
+        || lower.contains("94ce86fb-07ff-4f43-adb8-93d2fa968ca2") // FairPlay
+        || lower.contains("1077efec-c0b2-4d02-ace3-3c1e52e2fb4b") // Common Encryption / ClearKey
+}
+
 /// Parse an MPEG-DASH `.mpd` XML manifest into a structured `DashManifest`.
 pub fn parse_mpd(xml: &str, manifest_url: &str) -> Result<DashManifest, String> {
     let trimmed = xml.trim();
     if !trimmed.contains("<MPD") {
         return Err("Invalid MPD manifest: missing <MPD> root element".into());
+    }
+    if is_drm_protected(trimmed) {
+        return Err(
+            "DRM-protected DASH manifest detected (<ContentProtection>): EDM does not download DRM encrypted media"
+                .into(),
+        );
     }
 
     let mpd_attrs = extract_tag_attrs(trimmed, "MPD").unwrap_or_default();
@@ -534,5 +550,13 @@ mod tests {
         assert_eq!(parse_iso_duration("PT1H2M3.5S"), Some(3723.5));
         assert_eq!(parse_iso_duration("PT45S"), Some(45.0));
         assert!(parse_mpd("<html>not mpd</html>", "https://example.com").is_err());
+    }
+
+    #[test]
+    fn rejects_drm_content_protection_mpd() {
+        let drm_mpd = r#"<MPD type="static"><Period><AdaptationSet mimeType="video/mp4"><ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/><Representation id="v1" bandwidth="1000000"/></AdaptationSet></Period></MPD>"#;
+        assert!(is_drm_protected(drm_mpd));
+        let err = parse_mpd(drm_mpd, "https://example.com/manifest.mpd").unwrap_err();
+        assert!(err.contains("DRM-protected"));
     }
 }

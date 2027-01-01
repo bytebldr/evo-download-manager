@@ -1,5 +1,6 @@
-//! Native YouTube Extractor (In-Process)
-//! Uses the InnerTube WEB / ANDROID API client with zero external binaries.
+//! Best-Effort YouTube InnerTube Extractor (In-Process Fallback)
+//! Uses the InnerTube ANDROID_VR API client. Upstream client checks may change without notice;
+//! prefer external `yt-dlp` when available.
 
 use async_trait::async_trait;
 use reqwest::Client;
@@ -209,10 +210,30 @@ impl SiteExtractor for YouTubeExtractor {
             );
         }
 
-        // Pick best muxed stream or first available
+        let parse_height = |res: Option<&str>| -> u64 {
+            res.map(|s| s.trim().trim_end_matches('p'))
+                .and_then(|s| s.split('p').next())
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        // Pick highest-resolution muxed stream first, then highest-resolution video stream.
         let best_stream_url = formats
             .iter()
-            .find(|f| f.is_video && f.is_audio)
+            .filter(|f| f.is_video && f.is_audio)
+            .max_by_key(|f| {
+                (
+                    parse_height(f.resolution.as_deref()),
+                    f.filesize.unwrap_or(0),
+                )
+            })
+            .or_else(|| {
+                formats.iter().filter(|f| f.is_video).max_by_key(|f| {
+                    (
+                        parse_height(f.resolution.as_deref()),
+                        f.filesize.unwrap_or(0),
+                    )
+                })
+            })
             .or_else(|| formats.first())
             .map(|f| f.url.clone());
 

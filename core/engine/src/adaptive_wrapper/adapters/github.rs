@@ -1,11 +1,9 @@
 use crate::adaptive::AdaptiveDownloadTask;
 use crate::adaptive::TelemetryCallback;
-use crate::adaptive_wrapper::scout::Scout;
 use crate::adaptive_wrapper::traits::AdaptiveWrapperAdapter;
 use crate::adaptive_wrapper::types::{
-    ChunkingStrategy, EndpointCandidate, PostFlightContext, PreFlightExecution, PreFlightPlan,
+    ChunkingStrategy, PostFlightContext, PreFlightExecution, PreFlightPlan,
 };
-use crate::packs::github::GithubPack;
 use async_trait::async_trait;
 use reqwest::Client;
 use std::path::PathBuf;
@@ -17,47 +15,16 @@ impl AdaptiveWrapperAdapter for GithubAdapter {
     async fn pre_flight(
         &self,
         task: &AdaptiveDownloadTask,
-        client: &Client,
+        _client: &Client,
     ) -> Result<PreFlightPlan, String> {
         let clean_url = task.url.trim().to_string();
-        // Never send cookies or signed query tokens through third-party proxy mirrors.
-        let has_sensitive_auth = task
-            .cookies
-            .as_deref()
-            .is_some_and(|c| !c.trim().is_empty())
-            || crate::adaptive::engine::has_expiry_query_params(&clean_url);
 
-        let mut candidates = vec![EndpointCandidate {
-            name: "origin".to_string(),
-            url: clean_url.clone(),
-            priority: 1,
-        }];
-        if !has_sensitive_auth {
-            candidates.push(EndpointCandidate {
-                name: "ghproxy".to_string(),
-                url: GithubPack::accelerate_url(&clean_url, "ghproxy"),
-                priority: 2,
-            });
-            candidates.push(EndpointCandidate {
-                name: "kgithub".to_string(),
-                url: GithubPack::accelerate_url(&clean_url, "kgithub"),
-                priority: 3,
-            });
-        }
+        let mut direct_task = task.clone();
+        direct_task.url = clean_url;
 
-        let winning_url = Scout::race_endpoints(&candidates, &clean_url, client).await;
-
-        let mut accelerated_task = task.clone();
-        accelerated_task.url = winning_url.clone();
-
-        let fallbacks: Vec<String> = candidates
-            .into_iter()
-            .map(|c| c.url)
-            .filter(|u| u != &winning_url)
-            .collect();
-
+        // Always download directly from official GitHub origins (no untrusted third-party proxy racing).
         Ok(PreFlightPlan {
-            execution: PreFlightExecution::SingleStream(accelerated_task),
+            execution: PreFlightExecution::SingleStream(direct_task),
             chunk_strategy: ChunkingStrategy::StandardAdaptive {
                 initial_chunk_size: task.config.min_chunk_size,
                 max_connections: task.config.max_connections.clamp(1, 64) as usize,
@@ -65,7 +32,7 @@ impl AdaptiveWrapperAdapter for GithubAdapter {
             expected_size: None,
             expected_hash: None,
             suggested_filename: None,
-            fallback_urls: fallbacks,
+            fallback_urls: Vec::new(),
         })
     }
 

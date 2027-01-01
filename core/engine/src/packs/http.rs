@@ -19,30 +19,52 @@ pub struct HttpProbeInfo {
 pub struct HttpPack;
 
 impl HttpPack {
-    /// Probe HTTP endpoint for byte-range support, total file size, and optimal chunking
+    /// Probe HTTP endpoint for byte-range support, total file size, and optimal chunking.
+    /// Falls back to `GET Range: bytes=0-0` when `HEAD` returns 400/403/405/501 and validates redirects.
     pub async fn probe(client: &Client, url: &str) -> Result<HttpProbeInfo, String> {
-        let resp = client
+        let base_url = url::Url::parse(url).map_err(|e| format!("Invalid HTTP URL: {}", e))?;
+        let mut resp = client
             .head(url)
             .send()
             .await
             .map_err(|e| format!("HTTP HEAD probe failed: {}", e))?;
+        crate::security::validate_redirect_target(&base_url, resp.url(), false)?;
 
-        if !resp.status().is_success() {
-            return Err(format!("HTTP HEAD probe returned status {}", resp.status()));
+        if matches!(resp.status().as_u16(), 400 | 403 | 405 | 501) {
+            resp = client
+                .get(resp.url().as_str())
+                .header(RANGE, "bytes=0-0")
+                .send()
+                .await
+                .map_err(|e| format!("HTTP GET fallback probe failed: {}", e))?;
+            crate::security::validate_redirect_target(&base_url, resp.url(), false)?;
         }
 
+        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(format!("HTTP probe returned status {}", resp.status()));
+        }
+
+        let is_partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
         let headers = resp.headers();
 
         let content_length = headers
-            .get(CONTENT_LENGTH)
+            .get(reqwest::header::CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse::<u64>().ok());
+            .and_then(crate::adaptive::worker::parse_content_range)
+            .and_then(|(_, _, total)| total)
+            .or_else(|| {
+                headers
+                    .get(CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+            });
 
-        let supports_ranges = headers
-            .get(ACCEPT_RANGES)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.to_ascii_lowercase().contains("bytes"))
-            .unwrap_or(false);
+        let supports_ranges = is_partial
+            || headers
+                .get(ACCEPT_RANGES)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.to_ascii_lowercase().contains("bytes"))
+                .unwrap_or(false);
 
         let etag = headers
             .get("etag")

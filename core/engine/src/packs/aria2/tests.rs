@@ -33,9 +33,34 @@ fn test_aria2_state_and_error_mapping() {
         DownloadState::Completed
     );
     assert_eq!(Aria2Pack::map_aria2_state("error"), DownloadState::Failed);
+    assert_eq!(
+        Aria2Pack::map_aria2_state("removed"),
+        DownloadState::Cancelled
+    );
 
     assert!(Aria2Pack::translate_aria2_error(Some("9"), None).contains("disk space"));
     assert!(Aria2Pack::translate_aria2_error(Some("3"), None).contains("404"));
+}
+
+#[test]
+fn test_aria2_mirror_cookie_isolation() {
+    let mirrors = vec![
+        "https://cdn.example.com/same-origin.bin".to_string(),
+        "https://other.example.org/cross-origin.bin".to_string(),
+    ];
+    let isolated =
+        Aria2Pack::filter_mirrors_for_auth("https://cdn.example.com/file.bin", &mirrors, true);
+    assert_eq!(
+        isolated,
+        vec![
+            "https://cdn.example.com/file.bin",
+            "https://cdn.example.com/same-origin.bin"
+        ]
+    );
+
+    let public =
+        Aria2Pack::filter_mirrors_for_auth("https://cdn.example.com/file.bin", &mirrors, false);
+    assert_eq!(public.len(), 3);
 }
 
 #[tokio::test]

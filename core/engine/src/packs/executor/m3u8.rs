@@ -28,10 +28,15 @@ impl PackExecutor {
         {
             let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
             let target_file = task.save_dir.join(&safe_name);
-            let recorder = crate::packs::dash::DashLiveRecorder::with_client(
-                crate::packs::dash::LiveRecordConfig::new(task.url.clone(), target_file.clone()),
-                client,
-            );
+            let mut rec_cfg =
+                crate::packs::dash::LiveRecordConfig::new(task.url.clone(), target_file.clone());
+            rec_cfg.cookies = task.cookies.clone();
+            rec_cfg.referer = task.referer.clone();
+            rec_cfg.user_agent = task.user_agent.clone();
+            let recorder = crate::packs::dash::DashLiveRecorder::with_client(rec_cfg, client)
+                .with_extra_headers(task.extra_headers.clone())
+                .with_limiter(task.limiter.clone())
+                .with_telemetry(task.id.to_string(), telemetry_cb.clone());
             let cancel_handle = recorder.cancel_handle();
             let task_cancelled = task.cancelled.clone();
             let watcher = tokio::spawn(async move {
@@ -42,7 +47,10 @@ impl PackExecutor {
             });
             let res = recorder.record().await;
             watcher.abort();
-            return res.map(|p| p.output_path);
+            return res.map(|p| {
+                let _ = crate::security::apply_mark_of_the_web(&p.output_path, Some(&task.url));
+                p.output_path
+            });
         }
 
         const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
@@ -63,6 +71,13 @@ impl PackExecutor {
         let manifest_text = read_text_bounded(resp, MAX_MANIFEST_BYTES).await?;
 
         let playlist = if manifest_text.contains("#EXT-X-STREAM-INF") {
+            if manifest_text.contains("#EXT-X-MEDIA:")
+                && manifest_text.to_ascii_uppercase().contains("TYPE=AUDIO")
+            {
+                tracing::warn!(
+                    "HLS master playlist declares separate #EXT-X-MEDIA:TYPE=AUDIO renditions; EDM currently fetches the selected video variant only and does not mux separate audio tracks"
+                );
+            }
             let variants = M3u8Pack::parse_master_playlist(&manifest_text, &task.url)?;
             let best_variant = variants
                 .into_iter()
@@ -116,42 +131,37 @@ impl PackExecutor {
         let mut segment_files = Vec::new();
         let key_cache: Arc<tokio::sync::Mutex<std::collections::HashMap<String, [u8; 16]>>> =
             Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
+        let key_locks: Arc<
+            tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+        > = Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
 
         // 1. Download initialization segment if present (#EXT-X-MAP)
         if let Some(ref init_url) = playlist.init_segment_url {
-            if let Err(e) = validate_nested_http_url(&task.url, init_url) {
-                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                return Err(e);
-            }
-            let init_resp = match apply_task_headers_for_url(client.get(init_url), &task, init_url)
-                .send()
-                .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                    return Err(format!("Init segment download failed: {}", e));
-                }
-            };
-            if !init_resp.status().is_success() {
-                let code = init_resp.status().as_u16();
-                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                return Err(format!("M3U8 init segment returned HTTP {}", code));
-            }
-            let init_bytes =
-                match read_bytes_bounded(init_resp, MAX_INIT_SEGMENT_BYTES, "M3U8 init segment")
-                    .await
-                {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                        return Err(e);
-                    }
-                };
             let init_path = temp_dir.join("init.mp4");
-            if let Err(e) = tokio::fs::write(&init_path, init_bytes).await {
-                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                return Err(e.to_string());
+            let init_exists = tokio::fs::metadata(&init_path)
+                .await
+                .is_ok_and(|m| m.len() > 0);
+            if !init_exists {
+                validate_nested_http_url(&task.url, init_url)?;
+                let init_resp = apply_task_headers_for_url(client.get(init_url), &task, init_url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Init segment download failed: {}", e))?;
+                if !init_resp.status().is_success() {
+                    return Err(format!(
+                        "M3U8 init segment returned HTTP {}",
+                        init_resp.status().as_u16()
+                    ));
+                }
+                if let Ok(base) = url::Url::parse(init_url) {
+                    crate::security::validate_redirect_target(&base, init_resp.url(), false)?;
+                }
+                let init_bytes =
+                    read_bytes_bounded(init_resp, MAX_INIT_SEGMENT_BYTES, "M3U8 init segment")
+                        .await?;
+                tokio::fs::write(&init_path, init_bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             segment_files.push(init_path);
         }
@@ -159,10 +169,18 @@ impl PackExecutor {
         // 2. Download all media segments in parallel (up to 32 concurrent connections)
         use futures_util::stream::{self, StreamExt};
         let concurrency = (task.config.max_connections.clamp(1, 32)) as usize;
+        let active_conns = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let total_downloaded = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let completed_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let last_telem_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let start_inst = std::time::Instant::now();
+
+        struct ActiveConnGuard(Arc<std::sync::atomic::AtomicU32>);
+        impl Drop for ActiveConnGuard {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
 
         let results: Vec<Result<(usize, PathBuf), String>> =
             stream::iter(playlist.segments.iter().cloned().enumerate())
@@ -171,6 +189,8 @@ impl PackExecutor {
                     let task = task.clone();
                     let temp_dir = temp_dir.clone();
                     let key_cache = key_cache.clone();
+                    let key_locks = key_locks.clone();
+                    let active_conns = active_conns.clone();
                     let total_downloaded = total_downloaded.clone();
                     let completed_count = completed_count.clone();
                     let last_telem_ms = last_telem_ms.clone();
@@ -179,6 +199,17 @@ impl PackExecutor {
                         if task.cancelled.load(Ordering::Relaxed) {
                             return Err("Download cancelled by user".to_string());
                         }
+                        let seg_file_path = temp_dir.join(format!("seg_{:05}.chunk", i));
+                        if let Ok(meta) = tokio::fs::metadata(&seg_file_path).await {
+                            if meta.len() > 0 {
+                                total_downloaded.fetch_add(meta.len(), Ordering::Relaxed);
+                                completed_count.fetch_add(1, Ordering::Relaxed);
+                                return Ok((i, seg_file_path));
+                            }
+                        }
+
+                        active_conns.fetch_add(1, Ordering::AcqRel);
+                        let _active_guard = ActiveConnGuard(active_conns.clone());
 
                         let mut last_err = String::new();
                         let mut raw_bytes_opt = None;
@@ -191,24 +222,34 @@ impl PackExecutor {
                                 apply_task_headers_for_url(client.get(&seg.url), &task, &seg.url);
 
                             match req.send().await {
-                                Ok(resp) if resp.status().is_success() => match read_bytes_bounded(
-                                    resp,
-                                    MAX_MEDIA_SEGMENT_BYTES,
-                                    "M3U8 media segment",
-                                )
-                                .await
-                                {
-                                    Ok(b) => {
-                                        raw_bytes_opt = Some(b);
-                                        break;
+                                Ok(resp) if resp.status().is_success() => {
+                                    if let Ok(base) = url::Url::parse(&seg.url) {
+                                        crate::security::validate_redirect_target(
+                                            &base,
+                                            resp.url(),
+                                            false,
+                                        )?;
                                     }
-                                    Err(e) if e.contains("exceeded") => {
-                                        return Err(format!("Segment #{}: {}", i + 1, e));
+                                    match read_bytes_bounded(
+                                        resp,
+                                        MAX_MEDIA_SEGMENT_BYTES,
+                                        "M3U8 media segment",
+                                    )
+                                    .await
+                                    {
+                                        Ok(b) => {
+                                            raw_bytes_opt = Some(b);
+                                            break;
+                                        }
+                                        Err(e) if e.contains("exceeded") => {
+                                            return Err(format!("Segment #{}: {}", i + 1, e));
+                                        }
+                                        Err(e) => {
+                                            last_err =
+                                                format!("Segment #{} read error: {}", i + 1, e);
+                                        }
                                     }
-                                    Err(e) => {
-                                        last_err = format!("Segment #{} read error: {}", i + 1, e);
-                                    }
-                                },
+                                }
                                 Ok(resp) => {
                                     last_err = format!(
                                         "Segment #{} returned HTTP {}",
@@ -234,6 +275,15 @@ impl PackExecutor {
                         }
 
                         let final_bytes = if let Some(ref key_url) = seg.key_url {
+                            // Deduplicate concurrent AES key fetches per URL with retry/backoff.
+                            let per_key_lock = {
+                                let mut locks = key_locks.lock().await;
+                                locks
+                                    .entry(key_url.clone())
+                                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                                    .clone()
+                            };
+                            let _key_guard = per_key_lock.lock().await;
                             let cached_key = {
                                 let guard = key_cache.lock().await;
                                 guard.get(key_url).copied()
@@ -243,38 +293,70 @@ impl PackExecutor {
                             } else {
                                 validate_nested_http_url(&task.url, key_url)?;
                                 let safe_key_url = crate::observability::redact_secrets(key_url);
-                                let k_resp =
-                                    apply_task_headers_for_url(client.get(key_url), &task, key_url)
-                                        .send()
-                                        .await
-                                        .map_err(|e| {
-                                            format!(
+                                let mut key_err = String::new();
+                                let mut fetched_key = None;
+                                for attempt in 0..3u32 {
+                                    match apply_task_headers_for_url(
+                                        client.get(key_url),
+                                        &task,
+                                        key_url,
+                                    )
+                                    .send()
+                                    .await
+                                    {
+                                        Ok(k_resp) if k_resp.status().is_success() => {
+                                            if let Ok(base) = url::Url::parse(key_url) {
+                                                crate::security::validate_redirect_target(
+                                                    &base,
+                                                    k_resp.url(),
+                                                    false,
+                                                )?;
+                                            }
+                                            match read_bytes_bounded(
+                                                k_resp,
+                                                MAX_AES_KEY_BYTES,
+                                                "HLS AES-128 key",
+                                            )
+                                            .await
+                                            {
+                                                Ok(k_data) if k_data.len() == 16 => {
+                                                    let mut arr = [0u8; 16];
+                                                    arr.copy_from_slice(&k_data);
+                                                    fetched_key = Some(arr);
+                                                    break;
+                                                }
+                                                Ok(k_data) => {
+                                                    return Err(format!(
+                                                        "Invalid AES-128 key length {} from {}",
+                                                        k_data.len(),
+                                                        safe_key_url
+                                                    ));
+                                                }
+                                                Err(e) => key_err = e,
+                                            }
+                                        }
+                                        Ok(k_resp) => {
+                                            key_err = format!(
+                                                "HLS key {} returned HTTP {}",
+                                                safe_key_url,
+                                                k_resp.status().as_u16()
+                                            );
+                                        }
+                                        Err(e) => {
+                                            key_err = format!(
                                                 "Failed to fetch HLS key from {}: {}",
                                                 safe_key_url, e
-                                            )
-                                        })?;
-                                if !k_resp.status().is_success() {
-                                    return Err(format!(
-                                        "HLS key {} returned HTTP {}",
-                                        safe_key_url,
-                                        k_resp.status().as_u16()
-                                    ));
+                                            );
+                                        }
+                                    }
+                                    if attempt < 2 {
+                                        tokio::time::sleep(std::time::Duration::from_millis(
+                                            250 * (attempt as u64 + 1),
+                                        ))
+                                        .await;
+                                    }
                                 }
-                                let k_data = read_bytes_bounded(
-                                    k_resp,
-                                    MAX_AES_KEY_BYTES,
-                                    "HLS AES-128 key",
-                                )
-                                .await?;
-                                if k_data.len() != 16 {
-                                    return Err(format!(
-                                        "Invalid AES-128 key length {} from {}",
-                                        k_data.len(),
-                                        safe_key_url
-                                    ));
-                                }
-                                let mut arr = [0u8; 16];
-                                arr.copy_from_slice(&k_data);
+                                let arr = fetched_key.ok_or(key_err)?;
                                 let mut guard = key_cache.lock().await;
                                 guard.insert(key_url.clone(), arr);
                                 arr
@@ -291,7 +373,6 @@ impl PackExecutor {
                         };
 
                         let part_seg_path = temp_dir.join(format!("seg_{:05}.part", i));
-                        let seg_file_path = temp_dir.join(format!("seg_{:05}.chunk", i));
                         tokio::fs::write(&part_seg_path, &final_bytes)
                             .await
                             .map_err(|e| format!("Write error on segment #{}: {}", i + 1, e))?;
@@ -318,6 +399,7 @@ impl PackExecutor {
                                         )
                                         .is_ok())
                             {
+                                let live = active_conns.load(Ordering::Acquire);
                                 let elapsed_secs = start_inst.elapsed().as_secs_f64().max(0.1);
                                 let bps = ((dl_now as f64 / elapsed_secs) * 8.0) as u64;
                                 let pct = (done_now as f64 / total_segments as f64) * 100.0;
@@ -340,15 +422,15 @@ impl PackExecutor {
                                     rolling_throughput_bps: bps,
                                     upload_throughput_bps: 0,
                                     uploaded_bytes: 0,
-                                    active_connections: concurrency as u32,
+                                    active_connections: live,
                                     target_connections: concurrency as u32,
-                                    live_workers: concurrency as u32,
+                                    live_workers: live,
                                     max_allowed_connections: 32,
                                     mode: AccelerationMode::Optimizing,
                                     eta_seconds: eta,
                                     decision_reason: format!(
                                         "M3U8 {}-way Parallel Chunk {}/{}",
-                                        concurrency, done_now, total_segments
+                                        live, done_now, total_segments
                                     ),
                                     phase: Some("Downloading".to_string()),
                                     workers: Vec::new(),
@@ -370,7 +452,7 @@ impl PackExecutor {
             match res {
                 Ok(pair) => indexed_paths.push(pair),
                 Err(e) => {
-                    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                    // Keep partial segment chunks in temp_dir for resume on retry.
                     return Err(e);
                 }
             }

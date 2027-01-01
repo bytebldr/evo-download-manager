@@ -97,22 +97,91 @@ pub struct MediaMetadata {
     pub best_audio_url: Option<String>,
 }
 
+/// Short-lived Netscape cookie file for passing cookies to `yt-dlp --cookies` without leaking them on argv.
+pub(super) struct TempCookieFile {
+    path: std::path::PathBuf,
+}
+
+impl TempCookieFile {
+    pub(super) fn from_header(cookie_header: &str, target_url: &str) -> Result<Self, String> {
+        if cookie_header.contains(['\r', '\n', '\0']) {
+            return Err("Rejected cookie header containing control characters".into());
+        }
+        let parsed = url::Url::parse(target_url)
+            .map_err(|e| format!("Invalid URL for cookie scoping: {}", e))?;
+        let domain = parsed
+            .host_str()
+            .ok_or_else(|| "Target URL missing host for cookie scoping".to_string())?;
+        let is_secure = if parsed.scheme().eq_ignore_ascii_case("https") {
+            "TRUE"
+        } else {
+            "FALSE"
+        };
+        let path =
+            std::env::temp_dir().join(format!(".edm_ytdlp_{}.cookies", uuid::Uuid::new_v4()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = opts
+            .open(&path)
+            .map_err(|e| format!("Failed to create temporary cookie file: {}", e))?;
+        writeln!(file, "# Netscape HTTP Cookie File")
+            .map_err(|e| format!("Failed to write temporary cookie file: {}", e))?;
+        for pair in cookie_header.split(';') {
+            let trimmed = pair.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((name, value)) = trimmed.split_once('=') {
+                let n = name.trim();
+                let v = value.trim();
+                if !n.is_empty() && !n.contains('\t') && !v.contains('\t') {
+                    writeln!(file, "{}\tFALSE\t/\t{}\t0\t{}\t{}", domain, is_secure, n, v)
+                        .map_err(|e| format!("Failed to write cookie entry: {}", e))?;
+                }
+            }
+        }
+        Ok(Self { path })
+    }
+
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TempCookieFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 pub struct YtDlpPack;
 
 impl YtDlpPack {
     /// Re-extract a fresh direct media URL when an upstream signed stream URL expires (HTTP 403/410).
-    pub async fn refresh_url(source_url: &str, _cookies: Option<&str>) -> Result<String, String> {
-        let meta = Self::extract_info(source_url).await?;
-        if let Some(_best) = meta.formats.into_iter().find(|f| !f.format_id.is_empty()) {
-            return Ok(source_url.to_string());
-        }
-        Err("yt-dlp refresh returned no playable stream URLs".to_string())
+    pub async fn refresh_url(source_url: &str, cookies: Option<&str>) -> Result<String, String> {
+        let meta = Self::extract_info_with_cookies(source_url, cookies).await?;
+        meta.best_video_url
+            .or(meta.best_audio_url)
+            .or_else(|| {
+                meta.formats
+                    .into_iter()
+                    .find_map(|f| f.url.filter(|u| !u.trim().is_empty()))
+            })
+            .ok_or_else(|| "yt-dlp refresh returned no playable stream URLs".to_string())
     }
 }
 
 mod download;
 mod extract;
 mod locate;
+
+pub use locate::YT_DLP_PINNED_VERSION;
 
 #[cfg(test)]
 mod tests {
@@ -141,5 +210,20 @@ mod tests {
         assert_eq!(parse_eta_secs("42"), Some(42));
         assert_eq!(parse_eta_secs("02:15"), Some(135));
         assert_eq!(parse_eta_secs("01:02:03"), Some(3723));
+    }
+
+    #[test]
+    fn temp_cookie_file_scopes_domain_and_cleans_up_on_drop() {
+        let guard = TempCookieFile::from_header("sid=abc; pref=1", "https://example.com/watch")
+            .expect("cookie file created");
+        let path = guard.path().to_path_buf();
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert!(contents.starts_with("# Netscape HTTP Cookie File"));
+        assert!(contents.contains("example.com\tFALSE\t/\tTRUE\t0\tsid\tabc"));
+        assert!(contents.contains("example.com\tFALSE\t/\tTRUE\t0\tpref\t1"));
+        drop(guard);
+        assert!(!path.exists());
+
+        assert!(TempCookieFile::from_header("sid=abc\r\nEvil: 1", "https://example.com").is_err());
     }
 }

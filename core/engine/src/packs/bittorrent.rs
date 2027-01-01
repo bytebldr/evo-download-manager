@@ -43,7 +43,6 @@ pub const TIER1_TRACKERS: &[&str] = &[
     "udp://open.stealth.si:80/announce",
     "udp://tracker.torrent.eu.org:451/announce",
     "udp://explodie.org:6969/announce",
-    "udp://tracker.coppersurfer.tk:6969/announce",
     "udp://tracker.moeking.me:6969/announce",
 ];
 
@@ -195,7 +194,11 @@ fn validate_torrent_bytes(bytes: &[u8], html_msg: &str) -> Result<(), String> {
     if head.contains("<html") || head.contains("<!doctype") {
         return Err(format!("Invalid .torrent file: {}", html_msg));
     }
-    Ok(())
+    match BitTorrentPack::decode_bencode(bytes) {
+        Ok(BencodeValue::Dict(dict)) if dict.contains_key(b"info".as_ref()) => Ok(()),
+        Ok(_) => Err("Invalid .torrent file: missing bencode root dict or 'info' key".into()),
+        Err(e) => Err(format!("Invalid .torrent bencode data: {}", e)),
+    }
 }
 
 impl BitTorrentPack {
@@ -602,76 +605,25 @@ impl BitTorrentPack {
                 }
             };
 
-            // 3. Multi-Stream Adaptive Worker Telemetry Synthesis
-            let num_workers = live_conns.clamp(1, task.config.max_connections).min(32);
-            let worker_speed = if num_workers > 0 {
-                instant_bps / num_workers as u64
-            } else {
-                0
-            };
-            let mut workers = Vec::with_capacity(num_workers as usize);
-
-            if stats.total_bytes > 0 {
-                let chunk_size = stats.total_bytes / num_workers as u64;
-                for i in 0..num_workers {
-                    let start = i as u64 * chunk_size;
-                    let end = if i == num_workers - 1 {
-                        stats.total_bytes
-                    } else {
-                        (i as u64 + 1) * chunk_size
-                    };
-                    let worker_total = end.saturating_sub(start);
-                    let worker_downloaded = if stats.total_bytes > 0 {
-                        ((stats.progress_bytes as f64
-                            * (worker_total as f64 / stats.total_bytes as f64))
-                            as u64)
-                            .min(worker_total)
-                    } else {
-                        0
-                    };
-                    let status = if stats.finished || worker_downloaded >= worker_total {
-                        WorkerStatus::Completed
-                    } else if instant_bps > 0 {
-                        WorkerStatus::Downloading
-                    } else {
-                        WorkerStatus::Connecting
-                    };
-                    workers.push(WorkerTelemetry {
-                        idx: i,
-                        start,
-                        end,
-                        pos: start + worker_downloaded,
-                        bytes_downloaded: worker_downloaded,
-                        speed_bps: worker_speed,
-                        status,
-                        retry_count: 0,
-                        ..Default::default()
-                    });
-                }
-            } else {
-                let fallback_end = if stats.total_bytes > 0 {
-                    stats.total_bytes
+            // Report one aggregate swarm row instead of fabricating linear per-peer slices.
+            let num_workers = if live_conns > 0 { 1u32 } else { 0u32 };
+            let workers = vec![WorkerTelemetry {
+                idx: 0,
+                start: 0,
+                end: stats.total_bytes,
+                pos: stats.progress_bytes,
+                bytes_downloaded: stats.progress_bytes,
+                speed_bps: instant_bps,
+                status: if stats.finished {
+                    WorkerStatus::Completed
+                } else if instant_bps > 0 {
+                    WorkerStatus::Downloading
                 } else {
-                    stats.progress_bytes
-                };
-                workers.push(WorkerTelemetry {
-                    idx: 0,
-                    start: 0,
-                    end: fallback_end,
-                    pos: stats.progress_bytes,
-                    bytes_downloaded: stats.progress_bytes,
-                    speed_bps: instant_bps,
-                    status: if stats.finished {
-                        WorkerStatus::Completed
-                    } else if instant_bps > 0 {
-                        WorkerStatus::Downloading
-                    } else {
-                        WorkerStatus::Connecting
-                    },
-                    retry_count: 0,
-                    ..Default::default()
-                });
-            }
+                    WorkerStatus::Connecting
+                },
+                retry_count: 0,
+                ..Default::default()
+            }];
 
             let eff_speed = if is_initializing {
                 0
@@ -710,6 +662,7 @@ impl BitTorrentPack {
                 false
             };
 
+            let is_completing = is_download_complete && (!has_seed_policy || should_stop_seed);
             let current_phase = if is_initializing {
                 Some("Verifying".to_string())
             } else if stats.total_bytes == 0 {
@@ -727,8 +680,10 @@ impl BitTorrentPack {
                     "Seeding Swarm (ratio {:.2}, {}s elapsed)",
                     current_ratio, seeding_elapsed_secs
                 )
+            } else if is_completing {
+                "Torrent Download Complete (session stopping)".to_string()
             } else {
-                // shortcut: librqbit 9.1 AddTorrentOptions lacks sequential piece ordering; avoid misleading prefix.
+                // shortcut: librqbit 9.1 exposes neither a PEX toggle nor sequential piece ordering.
                 decision_reason
             };
 
@@ -779,12 +734,39 @@ impl BitTorrentPack {
             }
 
             // Complete when metadata is resolved, download finished, and any seeding policy is satisfied
-            if is_download_complete && (!has_seed_policy || should_stop_seed) {
+            if is_completing {
                 break;
             }
         }
 
         let _ = session.stop().await;
+
+        let final_size = std::fs::metadata(&target_file_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if let Some(ref cb) = telemetry_cb {
+            cb(AdaptiveTelemetry {
+                download_id: task.id.to_string(),
+                total_bytes: if final_size > 0 {
+                    Some(final_size)
+                } else {
+                    None
+                },
+                downloaded_bytes: final_size,
+                progress_pct: 100.0,
+                active_connections: 0,
+                target_connections: 0,
+                live_workers: 0,
+                max_allowed_connections: task.config.max_connections.max(32),
+                mode: AccelerationMode::Stable,
+                eta_seconds: Some(0),
+                decision_reason: "BitTorrent download complete (session stopped)".to_string(),
+                phase: Some("Completed".to_string()),
+                workers: Vec::new(),
+                updated_at: Utc::now(),
+                ..Default::default()
+            });
+        }
 
         let _ = crate::security::apply_mark_of_the_web(&target_file_path, Some(&task.url));
         Ok(target_file_path)
@@ -926,5 +908,18 @@ impl BitTorrentPack {
             }
             other => Err(format!("Unexpected byte in bencode stream: {:#x}", other)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_bencode_and_drops_dead_coppersurfer_tracker() {
+        assert!(!TIER1_TRACKERS.iter().any(|t| t.contains("coppersurfer.tk")));
+        assert!(validate_torrent_bytes(b"not bencode", "html").is_err());
+        assert!(validate_torrent_bytes(b"d4:spami1ee", "html").is_err());
+        assert!(validate_torrent_bytes(b"d4:infod4:name4:testee", "html").is_ok());
     }
 }

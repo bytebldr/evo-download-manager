@@ -90,6 +90,7 @@ pub(crate) fn origin_key(url: &Url) -> (String, String, Option<u16>) {
 pub(crate) fn protocol_from_version(version: Version) -> TransportProtocol {
     match version {
         Version::HTTP_2 => TransportProtocol::Http2,
+        // Note: reqwest `http3`/`quinn` is not enabled in Cargo.toml, so HTTP/3 is currently unreachable.
         Version::HTTP_3 => TransportProtocol::Http3,
         _ => TransportProtocol::Http1,
     }

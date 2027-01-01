@@ -94,7 +94,7 @@ pub fn encrypt_dpapi(data: &[u8]) -> Result<Vec<u8>, String> {
     #[cfg(not(windows))]
     {
         let _ = data;
-        Err("DPAPI secret encryption is only supported on Windows".into())
+        Err("DPAPI secret encryption is only supported on Windows; no OS keychain backend is configured on this platform".into())
     }
 }
 
@@ -138,7 +138,7 @@ pub fn decrypt_dpapi(cipher: &[u8]) -> Result<Vec<u8>, String> {
     #[cfg(not(windows))]
     {
         let _ = cipher;
-        Err("DPAPI secret decryption is only supported on Windows".into())
+        Err("DPAPI secret decryption is only supported on Windows; no OS keychain backend is configured on this platform".into())
     }
 }
 

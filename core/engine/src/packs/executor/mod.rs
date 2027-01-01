@@ -53,6 +53,11 @@ pub(super) fn apply_task_headers_for_url(
         if let Some(ref referer) = task.referer {
             req = req.header("Referer", referer);
         }
+        for (name, value) in &task.extra_headers {
+            if let Some((hn, hv)) = crate::adaptive::engine::parse_safe_extra_header(name, value) {
+                req = req.header(hn, hv);
+            }
+        }
     }
     req
 }

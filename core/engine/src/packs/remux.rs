@@ -1,5 +1,6 @@
-//! Native HLS & In-Process Remuxing Engine
-//! Provides in-process AES-128-CBC decryption, TS parsing, and zero-external-binary transmuxing.
+//! Native HLS AES-128 Decryption & Segment Concatenation Helper
+//! Provides in-process AES-128-CBC decryption and raw sequential segment concatenation.
+//! Note: This module does NOT perform TS-to-MP4 container synthesis, seek-table rewriting, or A/V muxing; use FFmpeg for container remuxing.
 
 use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
 use aes::Aes128;
@@ -55,9 +56,9 @@ pub fn parse_hex_iv(hex_str: &str) -> Option<[u8; 16]> {
     None
 }
 
-/// Native Remuxer: Handles fast in-process container synthesis.
-/// Merges segmented MPEG-TS or fragmented MP4 (fMP4) chunks into a clean, seekable MP4 or MKV container
-/// without re-encoding and without spawning external FFmpeg processes.
+/// Raw Segment Concatenator (not a full container muxer).
+/// Sequentially concatenates pre-aligned MPEG-TS or fMP4 (init + moof/mdat) chunks.
+/// Does NOT synthesize MP4/MKV moov seek tables or mux separate audio/video streams; use FFmpeg for that.
 pub struct NativeRemuxer;
 
 impl NativeRemuxer {
@@ -72,10 +73,7 @@ impl NativeRemuxer {
         false
     }
 
-    /// Lossless concat and container finalize:
-    /// If chunks are fragmented MP4 (fMP4 / EXT-X-MAP init segment + moof/mdat media), concatenating
-    /// init.mp4 + media chunks creates a fully standard ISO BMFF stream.
-    /// If chunks are MPEG Transport Stream (.ts with 0x47 sync bytes), writes a clean unified TS or MP4 container.
+    /// Sequentially concatenate segment files into `output_path` and verify `total_written > 0`.
     pub async fn remux_segments(
         segment_files: &[PathBuf],
         output_path: &Path,
@@ -87,7 +85,7 @@ impl NativeRemuxer {
             .await
             .map_err(|e| format!("Failed to create output media file: {}", e))?;
 
-        let mut _total_written = 0u64;
+        let mut total_written = 0u64;
 
         for seg_path in segment_files {
             let mut seg_file = File::open(seg_path)
@@ -107,7 +105,7 @@ impl NativeRemuxer {
                     .write_all(&buf[..n])
                     .await
                     .map_err(|e| format!("Failed to write to destination container: {}", e))?;
-                _total_written += n as u64;
+                total_written += n as u64;
             }
         }
 
@@ -115,7 +113,31 @@ impl NativeRemuxer {
             .flush()
             .await
             .map_err(|e| format!("Failed to flush output container: {}", e))?;
+        drop(out_file);
+
+        if total_written == 0 {
+            let _ = tokio::fs::remove_file(output_path).await;
+            return Err("Segment concatenation produced 0 bytes".to_string());
+        }
 
         Ok(output_path.to_path_buf())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remux_segments_rejects_zero_byte_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty_seg = dir.path().join("seg0.ts");
+        std::fs::write(&empty_seg, b"").unwrap();
+        let out = dir.path().join("out.ts");
+        let err = NativeRemuxer::remux_segments(&[empty_seg], &out)
+            .await
+            .unwrap_err();
+        assert!(err.contains("0 bytes"));
+        assert!(!out.exists());
     }
 }

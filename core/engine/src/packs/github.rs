@@ -1,5 +1,5 @@
-//! GitHub Releases & Accelerators Feature Pack (Native Rust Implementation)
-//! Features: GitHub releases and accelerated mirror downloads, CDN proxy routing, asset checksums
+//! GitHub Releases Feature Pack (Native Rust Implementation)
+//! Features: Direct GitHub release API resolution and official download URLs (no third-party proxy rewrites)
 
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use reqwest::Client;
@@ -27,33 +27,25 @@ pub struct GithubRelease {
 pub struct GithubPack;
 
 impl GithubPack {
-    /// Accelerated CDN mirror prefixes for GitHub raw and release downloads
-    pub const MIRRORS: &'static [(&'static str, &'static str)] = &[
-        ("ghproxy", "https://ghproxy.net/"),
-        ("kgithub", "https://kgithub.com/"),
-        ("gitclone", "https://gitclone.com/github.com/"),
-    ];
+    /// Third-party proxy mirrors are disabled to prevent untrusted supply-chain MITM exposure.
+    pub const MIRRORS: &'static [(&'static str, &'static str)] = &[];
 
-    /// Rewrite a standard GitHub URL to an accelerated CDN mirror
-    pub fn accelerate_url(url: &str, mirror_id: &str) -> String {
-        let trimmed = url.trim();
-        match mirror_id {
-            "ghproxy" => format!("https://ghproxy.net/{}", trimmed),
-            "kgithub" => trimmed.replace("github.com", "kgithub.com"),
-            _ => trimmed.to_string(),
-        }
+    /// Returns the trimmed canonical URL without routing through untrusted third-party proxies.
+    pub fn accelerate_url(url: &str, _mirror_id: &str) -> String {
+        url.trim().to_string()
     }
 
-    /// Re-resolve an expired GitHub release/raw URL (e.g., falling back from CDN mirror to canonical GitHub or vice versa).
+    /// Re-validate and return the canonical official GitHub URL.
     pub async fn refresh_url(url: &str) -> Result<String, String> {
         let trimmed = url.trim();
-        if trimmed.starts_with("https://ghproxy.net/") {
-            return Ok(trimmed
-                .trim_start_matches("https://ghproxy.net/")
-                .to_string());
-        }
-        if trimmed.contains("github.com") {
-            return Ok(Self::accelerate_url(trimmed, "ghproxy"));
+        let parsed = url::Url::parse(trimmed).map_err(|e| format!("Invalid GitHub URL: {}", e))?;
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if host == "github.com"
+            || host.ends_with(".github.com")
+            || host.ends_with(".githubusercontent.com")
+            || host == "githubusercontent.com"
+        {
+            return Ok(trimmed.to_string());
         }
         Err("Unable to refresh non-GitHub URL".to_string())
     }
@@ -61,8 +53,8 @@ impl GithubPack {
     /// Extract (owner, repo) from a GitHub URL
     pub fn parse_repo(url: &str) -> Option<(String, String)> {
         let parsed = url::Url::parse(url).ok()?;
-        let host = parsed.host_str()?;
-        if !host.contains("github.com") {
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        if host != "github.com" && !host.ends_with(".github.com") {
             return None;
         }
 
@@ -99,10 +91,7 @@ impl GithubPack {
             return Err(format!("GitHub API returned HTTP status {}", resp.status()));
         }
 
-        let body_text = resp
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read GitHub API response: {}", e))?;
+        let body_text = crate::packs::executor::read_text_bounded(resp, 4 * 1024 * 1024).await?;
 
         let val: serde_json::Value = serde_json::from_str(&body_text)
             .map_err(|e| format!("Failed to parse GitHub release JSON: {}", e))?;

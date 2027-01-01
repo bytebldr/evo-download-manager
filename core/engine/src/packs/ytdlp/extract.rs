@@ -1,8 +1,45 @@
 use super::super::process::configure_hidden_command;
-use super::{MediaFormat, MediaMetadata, YtDlpPack};
+use super::{MediaFormat, MediaMetadata, TempCookieFile, YtDlpPack};
+
+fn parse_height(resolution: Option<&str>, height_field: Option<u64>) -> u64 {
+    if let Some(h) = height_field {
+        return h;
+    }
+    let Some(res) = resolution else {
+        return 0;
+    };
+    if let Some((_, h_str)) = res.split_once('x') {
+        if let Ok(h) = h_str.trim().parse::<u64>() {
+            return h;
+        }
+    }
+    res.trim_end_matches('p').trim().parse::<u64>().unwrap_or(0)
+}
+
+fn codec_rank(codec: Option<&str>) -> u8 {
+    let Some(c) = codec.map(|s| s.to_ascii_lowercase()) else {
+        return 0;
+    };
+    if c.starts_with("av01") || c.starts_with("av1") || c.starts_with("opus") {
+        3
+    } else if c.starts_with("vp9") || c.starts_with("vp09") || c.starts_with("mp4a") {
+        2
+    } else if c.starts_with("avc1") || c.starts_with("h264") {
+        1
+    } else {
+        0
+    }
+}
 
 impl YtDlpPack {
     pub async fn extract_info(url: &str) -> Result<MediaMetadata, String> {
+        Self::extract_info_with_cookies(url, None).await
+    }
+
+    pub async fn extract_info_with_cookies(
+        url: &str,
+        cookies: Option<&str>,
+    ) -> Result<MediaMetadata, String> {
         let bin =
             Self::locate_binary().ok_or_else(|| "yt-dlp binary not found on system".to_string())?;
 
@@ -25,6 +62,16 @@ impl YtDlpPack {
                 .unwrap_or_else(|| ffmpeg_path.to_string_lossy().to_string());
             args.push(loc);
         }
+
+        let _cookie_guard = match cookies.filter(|c| !c.trim().is_empty()) {
+            Some(raw) => {
+                let guard = TempCookieFile::from_header(raw, url)?;
+                args.push("--cookies".to_string());
+                args.push(guard.path().to_string_lossy().to_string());
+                Some(guard)
+            }
+            None => None,
+        };
 
         if url.contains("youtube.com") || url.contains("youtu.be") {
             args.push("--extractor-args".to_string());
@@ -60,9 +107,11 @@ impl YtDlpPack {
         let thumbnail = val["thumbnail"].as_str().map(|s| s.to_string());
         let webpage_url = val["webpage_url"].as_str().unwrap_or(url).to_string();
 
+        type VideoRankKey = (u64, u64, u64, u64, u8);
+        type AudioRankKey = (bool, u64, u64, u64, u8);
         let mut formats = Vec::new();
-        let mut best_video_url = None;
-        let mut best_audio_url = None;
+        let mut ranked_video: Vec<(VideoRankKey, String)> = Vec::new();
+        let mut ranked_audio: Vec<(AudioRankKey, String)> = Vec::new();
 
         if let Some(arr) = val["formats"].as_array() {
             for item in arr {
@@ -77,11 +126,41 @@ impl YtDlpPack {
                 let vcodec = item["vcodec"].as_str().map(|s| s.to_string());
                 let acodec = item["acodec"].as_str().map(|s| s.to_string());
 
-                if vcodec.as_deref() != Some("none") && item_url.is_some() {
-                    best_video_url = item_url.clone();
-                }
-                if acodec.as_deref() != Some("none") && item_url.is_some() {
-                    best_audio_url = item_url.clone();
+                if let Some(ref u) = item_url {
+                    if !u.trim().is_empty() {
+                        let height = parse_height(resolution.as_deref(), item["height"].as_u64());
+                        let fps_scaled = (fps.unwrap_or(0.0) * 100.0) as u64;
+                        let tbr_kbps = item["tbr"].as_f64().unwrap_or(0.0) as u64;
+                        let abr_kbps = item["abr"].as_f64().unwrap_or(0.0) as u64;
+                        let sz = filesize.unwrap_or(0);
+                        let is_video = vcodec.as_deref().is_some_and(|v| v != "none");
+                        let is_audio = acodec.as_deref().is_some_and(|a| a != "none");
+                        if is_video {
+                            ranked_video.push((
+                                (
+                                    height,
+                                    fps_scaled,
+                                    tbr_kbps,
+                                    sz,
+                                    codec_rank(vcodec.as_deref()),
+                                ),
+                                u.clone(),
+                            ));
+                        }
+                        if is_audio {
+                            let audio_only = !is_video;
+                            ranked_audio.push((
+                                (
+                                    audio_only,
+                                    abr_kbps,
+                                    tbr_kbps,
+                                    sz,
+                                    codec_rank(acodec.as_deref()),
+                                ),
+                                u.clone(),
+                            ));
+                        }
+                    }
                 }
 
                 formats.push(MediaFormat {
@@ -96,6 +175,11 @@ impl YtDlpPack {
                 });
             }
         }
+
+        ranked_video.sort_by_key(|(k, _)| *k);
+        ranked_audio.sort_by_key(|(k, _)| *k);
+        let best_video_url = ranked_video.pop().map(|(_, u)| u);
+        let best_audio_url = ranked_audio.pop().map(|(_, u)| u);
 
         Ok(MediaMetadata {
             title,

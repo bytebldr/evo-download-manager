@@ -12,6 +12,25 @@ use std::path::PathBuf;
 
 pub struct HuggingFaceAdapter;
 
+fn has_auth_context(task: &AdaptiveDownloadTask, url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    task.cookies
+        .as_deref()
+        .is_some_and(|c| !c.trim().is_empty())
+        || task.extra_headers.iter().any(|(k, v)| {
+            let kl = k.trim().to_ascii_lowercase();
+            !v.trim().is_empty()
+                && matches!(
+                    kl.as_str(),
+                    "authorization" | "proxy-authorization" | "cookie"
+                )
+        })
+        || lower.contains("token=")
+        || lower.contains("access_token=")
+        || lower.contains("authorization=")
+        || crate::adaptive::engine::has_expiry_query_params(url)
+}
+
 #[async_trait]
 impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
     async fn pre_flight(
@@ -22,7 +41,7 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
         let mut download_url = task.url.clone();
         let mut expected_hash = None;
 
-        // 1. Probe for Git-LFS pointer stub in the first 1024 bytes (preserving user headers)
+        // 1. Probe for Git-LFS pointer stub in the first 1025 bytes (bounded stream; never OOM on 200 OK).
         let mut lfs_req = client.get(&task.url).header("Range", "bytes=0-1024");
         if let Some(ref ua) = task.user_agent {
             lfs_req = lfs_req.header("User-Agent", ua);
@@ -33,19 +52,33 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
         if let Some(ref referer) = task.referer {
             lfs_req = lfs_req.header("Referer", referer);
         }
+        for (name, value) in &task.extra_headers {
+            if let Some((hn, hv)) = crate::adaptive::engine::parse_safe_extra_header(name, value) {
+                lfs_req = lfs_req.header(hn, hv);
+            }
+        }
         if let Ok(resp) = lfs_req.send().await {
-            if let Ok(text) = resp.text().await {
-                if let Some(pointer) = HuggingFacePack::parse_git_lfs_pointer(&text) {
-                    expected_hash = Some(("sha256".to_string(), pointer.oid));
-                    if !download_url.contains("/resolve/") && download_url.contains("/raw/") {
-                        download_url = download_url.replace("/raw/", "/resolve/");
+            let same_target_ok = url::Url::parse(&task.url).ok().is_none_or(|base| {
+                crate::security::validate_redirect_target(&base, resp.url(), false).is_ok()
+            });
+            if same_target_ok && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                if let Ok(bytes) =
+                    crate::packs::executor::read_bytes_bounded(resp, 1025, "HuggingFace LFS probe")
+                        .await
+                {
+                    let text = String::from_utf8_lossy(&bytes);
+                    if let Some(pointer) = HuggingFacePack::parse_git_lfs_pointer(&text) {
+                        expected_hash = Some(("sha256".to_string(), pointer.oid));
+                        if !download_url.contains("/resolve/") && download_url.contains("/raw/") {
+                            download_url = download_url.replace("/raw/", "/resolve/");
+                        }
                     }
                 }
             }
         }
 
-        // 2. Determine if user token is present (security isolation: never leak tokens to third-party mirrors)
-        let has_auth = task.cookies.is_some() || task.url.contains("token=");
+        // 2. Security isolation: never send authenticated or signed requests to third-party mirrors.
+        let has_auth = has_auth_context(task, &task.url) || has_auth_context(task, &download_url);
 
         let (winning_url, fallback_urls) = if has_auth {
             // Strictly stay on official origin when authenticated
@@ -114,5 +147,89 @@ impl AdaptiveWrapperAdapter for HuggingFaceAdapter {
         }
 
         Ok(ctx.final_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::StatusCode, routing::get, Router};
+
+    #[test]
+    fn has_auth_context_detects_authorization_header_and_tokens() {
+        let mut task = AdaptiveDownloadTask::default();
+        assert!(!has_auth_context(
+            &task,
+            "https://huggingface.co/org/repo/resolve/main/model.bin"
+        ));
+        task.extra_headers = vec![("Authorization".into(), "Bearer hf_test".into())];
+        assert!(has_auth_context(
+            &task,
+            "https://huggingface.co/org/repo/resolve/main/model.bin"
+        ));
+        task.extra_headers.clear();
+        assert!(has_auth_context(
+            &task,
+            "https://huggingface.co/org/repo/resolve/main/model.bin?X-Amz-Signature=abc"
+        ));
+    }
+
+    #[tokio::test]
+    async fn pre_flight_ignores_200_and_parses_bounded_206_lfs_pointer() {
+        let lfs_body = "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 999999\n";
+        let big_200 = vec![b'A'; 4096];
+        let app = Router::new()
+            .route(
+                "/raw/main/big",
+                get(move || {
+                    let body = big_200.clone();
+                    async move { (StatusCode::OK, body) }
+                }),
+            )
+            .route(
+                "/raw/main/lfs",
+                get(move || async move { (StatusCode::PARTIAL_CONTENT, lfs_body) }),
+            )
+            .route(
+                "/raw/main/oversized206",
+                get(|| async move { (StatusCode::PARTIAL_CONTENT, vec![b'B'; 2048]) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = Client::new();
+        let adapter = HuggingFaceAdapter;
+
+        let t_200 = AdaptiveDownloadTask {
+            url: format!("http://{}/raw/main/big", addr),
+            ..Default::default()
+        };
+        let p_200 = adapter.pre_flight(&t_200, &client).await.unwrap();
+        assert!(p_200.expected_hash.is_none());
+
+        let t_206 = AdaptiveDownloadTask {
+            url: format!("http://{}/raw/main/lfs", addr),
+            ..Default::default()
+        };
+        let p_206 = adapter.pre_flight(&t_206, &client).await.unwrap();
+        assert_eq!(
+            p_206.expected_hash,
+            Some((
+                "sha256".into(),
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into()
+            ))
+        );
+
+        let t_over = AdaptiveDownloadTask {
+            url: format!("http://{}/raw/main/oversized206", addr),
+            ..Default::default()
+        };
+        let p_over = adapter.pre_flight(&t_over, &client).await.unwrap();
+        assert!(p_over.expected_hash.is_none());
+
+        srv.abort();
     }
 }

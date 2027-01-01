@@ -40,7 +40,7 @@ impl Aria2Pack {
             "paused" => DownloadState::Paused,
             "complete" => DownloadState::Completed,
             "error" => DownloadState::Failed,
-            "removed" => DownloadState::Paused,
+            "removed" => DownloadState::Cancelled,
             _ => DownloadState::Queued,
         }
     }
@@ -97,6 +97,182 @@ impl Aria2Pack {
         None
     }
 
+    pub fn detect_version() -> Option<String> {
+        let bin = Self::find_aria2c_binary()?;
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let output = cmd.output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let first = text.lines().next()?.trim();
+        let ver = first
+            .strip_prefix("aria2 version ")
+            .unwrap_or(first)
+            .split_whitespace()
+            .next()?;
+        if ver.is_empty() {
+            None
+        } else {
+            Some(ver.to_string())
+        }
+    }
+
+    pub fn detect_version_cached() -> Option<String> {
+        type VersionCache = (PathBuf, Option<std::time::SystemTime>, Option<String>);
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<VersionCache>>> =
+            std::sync::OnceLock::new();
+        let bin = Self::find_aria2c_binary()?;
+        let mtime = std::fs::metadata(&bin).ok().and_then(|m| m.modified().ok());
+        let lock = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = lock.lock() {
+            if let Some((ref cached_bin, cached_mtime, ref ver)) = *guard {
+                if cached_bin == &bin && cached_mtime == mtime {
+                    return ver.clone();
+                }
+            }
+        }
+        let detected = Self::detect_version();
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some((bin, mtime, detected.clone()));
+        }
+        detected
+    }
+
+    /// Filter mirrors so origin `Cookie`/`Referer` headers are never leaked across origins.
+    pub(crate) fn filter_mirrors_for_auth(
+        primary_url: &str,
+        mirror_urls: &[String],
+        has_origin_auth: bool,
+    ) -> Vec<String> {
+        let mut uris = vec![primary_url.to_string()];
+        for m in mirror_urls {
+            let trimmed = m.trim();
+            if trimmed.is_empty() || trimmed == primary_url {
+                continue;
+            }
+            if has_origin_auth && !crate::packs::executor::is_same_origin(primary_url, trimmed) {
+                tracing::warn!(
+                    "Omitting cross-origin aria2 mirror {} because Cookie/Referer headers are set",
+                    crate::observability::redact_secrets(trimmed)
+                );
+                continue;
+            }
+            uris.push(trimmed.to_string());
+        }
+        uris
+    }
+
+    fn base64_encode(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((triple >> 6) & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(triple & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    async fn load_metalink_bytes(task: &AdaptiveDownloadTask) -> Result<Vec<u8>, String> {
+        const MAX_METALINK_BYTES: usize = 4 * 1024 * 1024;
+        let trimmed = task.url.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .dns_resolver(Arc::new(crate::security::SafeDnsResolver {
+                    allow_loopback: false,
+                }))
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() >= 10 {
+                        return attempt.error("Too many redirects");
+                    }
+                    let next = attempt.url();
+                    if next.scheme() != "http" && next.scheme() != "https" {
+                        return attempt.error("Blocked non-HTTP Metalink redirect");
+                    }
+                    if let Some(prev) = attempt.previous().last() {
+                        if let Err(msg) =
+                            crate::security::validate_redirect_target(prev, next, false)
+                        {
+                            return attempt.error(msg);
+                        }
+                    }
+                    attempt.follow()
+                }))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client for Metalink fetch: {}", e))?;
+            let mut req = client.get(trimmed);
+            if let Some(ref ua) = task.user_agent {
+                if !ua.contains(['\r', '\n', '\0']) {
+                    req = req.header("User-Agent", ua);
+                }
+            }
+            if let Some(ref c) = task.cookies {
+                if !c.contains(['\r', '\n', '\0']) {
+                    req = req.header("Cookie", c);
+                }
+            }
+            if let Some(ref r) = task.referer {
+                if !r.contains(['\r', '\n', '\0']) {
+                    req = req.header("Referer", r);
+                }
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("Failed to fetch Metalink manifest: {}", e))?;
+            if !resp.status().is_success() {
+                return Err(format!("Metalink fetch returned HTTP {}", resp.status()));
+            }
+            if let Ok(base) = url::Url::parse(trimmed) {
+                crate::security::validate_redirect_target(&base, resp.url(), false)?;
+            }
+            crate::packs::executor::read_bytes_bounded(resp, MAX_METALINK_BYTES, "Metalink").await
+        } else {
+            let path = if trimmed.starts_with("file://") {
+                url::Url::parse(trimmed)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                    .ok_or_else(|| "Invalid Metalink file:// URL".to_string())?
+            } else {
+                PathBuf::from(trimmed)
+            };
+            let meta = tokio::fs::metadata(&path)
+                .await
+                .map_err(|e| format!("Failed to stat Metalink file {:?}: {}", path, e))?;
+            if meta.len() > MAX_METALINK_BYTES as u64 {
+                return Err("Metalink file exceeded 4 MiB limit".into());
+            }
+            tokio::fs::read(&path)
+                .await
+                .map_err(|e| format!("Failed to read Metalink file {:?}: {}", path, e))
+        }
+    }
+
     pub async fn execute(
         task: AdaptiveDownloadTask,
         store: Option<Store>,
@@ -105,40 +281,78 @@ impl Aria2Pack {
         let bin = Self::find_aria2c_binary().ok_or_else(|| {
             "aria2c binary not found in application directory or PATH".to_string()
         })?;
+        let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
         let session_file = task
             .save_dir
             .join(format!(".edm_aria2_{}.session", task.id));
-        let daemon = Arc::new(Mutex::new(Aria2Daemon::new(bin, session_file)));
+        let daemon = Arc::new(Mutex::new(Aria2Daemon::new(bin, session_file.clone())));
         let (endpoint, secret) = {
             let mut guard = daemon.lock().await;
             guard.ensure_running()?;
             (guard.rpc_endpoint(), guard.secret().to_string())
         };
 
-        // Brief wait for RPC socket readiness
-        tokio::time::sleep(Duration::from_millis(250)).await;
         let rpc = Aria2RpcClient::new(endpoint, secret);
 
-        let mut uris = vec![task.url.clone()];
-        for m in &task.mirror_urls {
-            if !m.trim().is_empty() {
-                uris.push(m.clone());
+        // Poll aria2.getVersion for RPC readiness instead of a blind sleep.
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        let mut rpc_ready = false;
+        while Instant::now() < ready_deadline {
+            if task.cancelled.load(Ordering::Relaxed) {
+                daemon.lock().await.shutdown_graceful(&rpc).await;
+                let _ = std::fs::remove_file(&session_file);
+                return Err("Download paused/cancelled by user".to_string());
             }
+            if !daemon.lock().await.is_running() {
+                daemon.lock().await.shutdown();
+                let _ = std::fs::remove_file(&session_file);
+                return Err("aria2c exited before RPC became ready".to_string());
+            }
+            if rpc.get_version().await.is_ok() {
+                rpc_ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        // Delete temp secret conf as soon as startup/readiness concludes.
+        daemon.lock().await.cleanup_secret_conf();
+        if !rpc_ready {
+            daemon.lock().await.shutdown();
+            let _ = std::fs::remove_file(&session_file);
+            return Err("Timed out waiting for aria2c JSON-RPC readiness".to_string());
+        }
+
+        let clean_path = task
+            .url
+            .trim()
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_metalink = clean_path.ends_with(".meta4") || clean_path.ends_with(".metalink");
+
+        let has_origin_auth = task
+            .cookies
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty())
+            || task
+                .referer
+                .as_deref()
+                .is_some_and(|r| !r.trim().is_empty());
 
         let mut headers = Vec::new();
         if let Some(ref c) = task.cookies {
-            if !c.contains('\r') && !c.contains('\n') {
+            if !c.contains(['\r', '\n', '\0']) {
                 headers.push(format!("Cookie: {}", c));
             }
         }
         if let Some(ref r) = task.referer {
-            if !r.contains('\r') && !r.contains('\n') {
+            if !r.contains(['\r', '\n', '\0']) {
                 headers.push(format!("Referer: {}", r));
             }
         }
         if let Some(ref ua) = task.user_agent {
-            if !ua.contains('\r') && !ua.contains('\n') {
+            if !ua.contains(['\r', '\n', '\0']) {
                 headers.push(format!("User-Agent: {}", ua));
             }
         }
@@ -149,26 +363,56 @@ impl Aria2Pack {
             .clamp(1, ARIA2_MAX_CONNS_PER_SERVER);
         let mut opts = serde_json::json!({
             "dir": task.save_dir.to_string_lossy(),
-            "out": task.filename,
             "max-connection-per-server": max_conns.to_string(),
             "split": max_conns.to_string(),
         });
-        if !headers.is_empty() {
+        if !is_metalink {
+            opts["out"] = serde_json::json!(safe_name);
+        }
+        if !headers.is_empty() && !is_metalink {
             opts["header"] = serde_json::json!(headers);
         }
 
-        let gid = rpc.add_uri(&uris, opts).await?;
+        let gid_res = if is_metalink {
+            match Self::load_metalink_bytes(&task).await {
+                Ok(bytes) => {
+                    let b64 = Self::base64_encode(&bytes);
+                    rpc.add_metalink(&b64, opts).await.and_then(|gids| {
+                        gids.into_iter()
+                            .next()
+                            .ok_or_else(|| "aria2.addMetalink returned no GID".to_string())
+                    })
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            let uris = Self::filter_mirrors_for_auth(&task.url, &task.mirror_urls, has_origin_auth);
+            rpc.add_uri(&uris, opts).await
+        };
+
+        let gid = match gid_res {
+            Ok(g) => g,
+            Err(e) => {
+                daemon.lock().await.shutdown_graceful(&rpc).await;
+                let _ = std::fs::remove_file(&session_file);
+                return Err(e);
+            }
+        };
         if let Some(ref s) = store {
             let _ = s.set_aria2_gid(task.id, &gid);
         }
 
-        loop {
+        let result: Result<PathBuf, String> = loop {
             if task.cancelled.load(Ordering::Relaxed) {
                 let _ = rpc.pause(&gid).await;
-                return Err("Download paused/cancelled by user".to_string());
+                let _ = rpc.save_session().await;
+                break Err("Download paused/cancelled by user".to_string());
             }
 
-            let st = rpc.tell_status(&gid).await?;
+            let st = match rpc.tell_status(&gid).await {
+                Ok(s) => s,
+                Err(e) => break Err(e),
+            };
             let total: u64 = st.total_length.parse().unwrap_or(0);
             let done: u64 = st.completed_length.parse().unwrap_or(0);
             let speed_bytes: u64 = st.download_speed.parse().unwrap_or(0);
@@ -220,22 +464,31 @@ impl Aria2Pack {
 
             match Self::map_aria2_state(&st.status) {
                 DownloadState::Completed => {
-                    let safe_name = crate::sanitizer::Sanitizer::sanitize_filename(&task.filename);
-                    let out = task.save_dir.join(safe_name);
+                    let out = task.save_dir.join(&safe_name);
                     let _ = crate::security::apply_mark_of_the_web(&out, Some(&task.url));
-                    return Ok(out);
+                    break Ok(out);
                 }
                 DownloadState::Failed => {
-                    return Err(Self::translate_aria2_error(
+                    break Err(Self::translate_aria2_error(
                         st.error_code.as_deref(),
                         st.error_message.as_deref(),
                     ));
+                }
+                DownloadState::Cancelled => {
+                    break Err("aria2 download was removed".to_string());
                 }
                 _ => {}
             }
 
             tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+
+        daemon.lock().await.shutdown_graceful(&rpc).await;
+        // Remove ephemeral per-task session file once completed/failed; keep only on pause/cancel.
+        if !task.cancelled.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(&session_file);
         }
+        result
     }
 
     /// Side-by-side benchmark comparing EDM's AdaptiveEngine against Aria2Pack on the same URL.

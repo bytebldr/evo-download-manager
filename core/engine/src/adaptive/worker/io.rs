@@ -210,6 +210,13 @@ impl AdaptiveWorker {
                         req = req.header(REFERER, ref_str.as_str());
                     }
                 }
+                for (name, value) in &self.extra_headers {
+                    if let Some((hn, hv)) =
+                        crate::adaptive::engine::parse_safe_extra_header(name, value)
+                    {
+                        req = req.header(hn, hv);
+                    }
+                }
             }
 
             if let Some(ref ua_str) = self.user_agent {
@@ -251,5 +258,162 @@ impl AdaptiveWorker {
         }
 
         Err(format!("Exceeded {} redirect hops", MAX_REDIRECTS))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::HeaderMap, http::StatusCode, routing::get, Router};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn extra_headers_stripped_stickily_on_cross_origin_redirect_bounce() {
+        type RedirectLogEntry = (String, Option<String>, Option<String>, Option<String>);
+        let log: Arc<Mutex<Vec<RedirectLogEntry>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+
+        let log_a1 = log.clone();
+        let log_a2 = log.clone();
+        let app_a = Router::new()
+            .route(
+                "/start",
+                get(move |headers: HeaderMap| {
+                    let log = log_a1.clone();
+                    async move {
+                        log.lock().unwrap().push((
+                            "A:/start".into(),
+                            headers
+                                .get("authorization")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                            headers
+                                .get("x-custom-secret")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                            headers
+                                .get("cookie")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                        ));
+                        (
+                            StatusCode::FOUND,
+                            [(LOCATION, format!("http://{}/bounce", addr_b))],
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/final",
+                get(move |headers: HeaderMap| {
+                    let log = log_a2.clone();
+                    async move {
+                        log.lock().unwrap().push((
+                            "A:/final".into(),
+                            headers
+                                .get("authorization")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                            headers
+                                .get("x-custom-secret")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                            headers
+                                .get("cookie")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string),
+                        ));
+                        (StatusCode::OK, "done")
+                    }
+                }),
+            );
+
+        let log_b = log.clone();
+        let app_b = Router::new().route(
+            "/bounce",
+            get(move |headers: HeaderMap| {
+                let log = log_b.clone();
+                async move {
+                    log.lock().unwrap().push((
+                        "B:/bounce".into(),
+                        headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string),
+                        headers
+                            .get("x-custom-secret")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string),
+                        headers
+                            .get("cookie")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string),
+                    ));
+                    (
+                        StatusCode::FOUND,
+                        [(LOCATION, format!("http://{}/final", addr_a))],
+                    )
+                }
+            }),
+        );
+
+        let srv_a = tokio::spawn(async move {
+            let _ = axum::serve(listener_a, app_a).await;
+        });
+        let srv_b = tokio::spawn(async move {
+            let _ = axum::serve(listener_b, app_b).await;
+        });
+
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let worker = AdaptiveWorker::new(
+            0,
+            format!("http://{}/start", addr_a),
+            0,
+            10,
+            0,
+            None,
+            Some("sid=secret".into()),
+            Some(format!("http://{}/page", addr_a)),
+            None,
+        )
+        .with_extra_headers(vec![
+            ("Authorization".into(), "Bearer top-secret".into()),
+            ("X-Custom-Secret".into(), "xyz".into()),
+            ("Bad-Header\r\nInjected".into(), "evil".into()),
+        ]);
+
+        let resp = worker
+            .send_request_with_safe_redirects(&client, "bytes=0-10", None, Duration::from_secs(5))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let recorded = log.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(recorded[0].0, "A:/start");
+        assert_eq!(recorded[0].1.as_deref(), Some("Bearer top-secret"));
+        assert_eq!(recorded[0].2.as_deref(), Some("xyz"));
+        assert_eq!(recorded[0].3.as_deref(), Some("sid=secret"));
+
+        assert_eq!(recorded[1].0, "B:/bounce");
+        assert_eq!(recorded[1].1, None);
+        assert_eq!(recorded[1].2, None);
+        assert_eq!(recorded[1].3, None);
+
+        assert_eq!(recorded[2].0, "A:/final");
+        assert_eq!(recorded[2].1, None);
+        assert_eq!(recorded[2].2, None);
+        assert_eq!(recorded[2].3, None);
+
+        srv_a.abort();
+        srv_b.abort();
     }
 }

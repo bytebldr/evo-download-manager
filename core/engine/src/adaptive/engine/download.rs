@@ -51,17 +51,33 @@ impl AdaptiveEngine {
 
         let mut probe_attempt = 0u32;
         let max_probe_retries = 3u32;
-        let (_resolved_url, effective_cookies, effective_referer, initial_proto, probe) = loop {
+        let (
+            resolved_url,
+            effective_cookies,
+            effective_referer,
+            effective_extra_headers,
+            initial_proto,
+            probe,
+        ) = loop {
             if probe_attempt > 0 && task.cancelled.load(Ordering::Relaxed) {
                 return Err("Download cancelled by user".into());
             }
-            let (resolved_url, effective_cookies, effective_referer, initial_proto) = self
+            let (
+                resolved_url,
+                effective_cookies,
+                effective_referer,
+                effective_extra_headers,
+                initial_proto,
+            ) = self
                 .resolve_safe_redirects_with_client(
                     &probe_client,
                     &task.url,
-                    task.cookies.as_deref(),
-                    task.referer.as_deref(),
-                    task.user_agent.as_deref(),
+                    super::RedirectRequestHeaders {
+                        cookies: task.cookies.as_deref(),
+                        referer: task.referer.as_deref(),
+                        user_agent: task.user_agent.as_deref(),
+                        extra_headers: &task.extra_headers,
+                    },
                     task.config.request_timeout,
                 )
                 .await?;
@@ -95,6 +111,7 @@ impl AdaptiveEngine {
                         resolved_url,
                         effective_cookies,
                         effective_referer,
+                        effective_extra_headers,
                         initial_proto,
                         p,
                     );
@@ -529,6 +546,7 @@ impl AdaptiveEngine {
             task.config.max_hedged_workers,
         );
         scheduler.set_target_connections(controller.current_connections());
+        scheduler.set_extra_headers(&resolved_url, effective_extra_headers);
 
         let (event_tx, mut event_rx) = mpsc::channel::<AdaptiveWorkerEvent>(512);
 

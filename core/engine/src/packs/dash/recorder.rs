@@ -1,16 +1,22 @@
 //! Bounded & Cancellable Live Stream Recorder (.m3u8 / .mpd)
 //! Streams live segments to disk and optionally remuxes with FFmpeg when available.
 
-use super::mpd::{parse_mpd, resolve_url, DashSegmentTemplate};
+use super::mpd::{is_drm_protected, parse_mpd, resolve_url, DashSegmentTemplate};
+use crate::adaptive::{AccelerationMode, AdaptiveTelemetry, TelemetryCallback};
+use crate::limiter::TokenBucketLimiter;
 use crate::packs::{configure_hidden_command, FfmpegPack, M3u8Pack};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
+
+const MAX_SEEN_URLS: usize = 4096;
+const MAX_FETCH_RETRIES: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveRecordConfig {
@@ -20,6 +26,12 @@ pub struct LiveRecordConfig {
     pub max_segments: Option<usize>,
     pub poll_interval_ms: u64,
     pub remux_with_ffmpeg: bool,
+    #[serde(default)]
+    pub cookies: Option<String>,
+    #[serde(default)]
+    pub referer: Option<String>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 impl LiveRecordConfig {
@@ -31,6 +43,9 @@ impl LiveRecordConfig {
             max_segments: Some(25_000),
             poll_interval_ms: 2000,
             remux_with_ffmpeg: true,
+            cookies: None,
+            referer: None,
+            user_agent: None,
         }
     }
 }
@@ -63,6 +78,10 @@ pub struct DashLiveRecorder {
     config: LiveRecordConfig,
     cancelled: Arc<AtomicBool>,
     client: reqwest::Client,
+    limiter: Option<TokenBucketLimiter>,
+    telemetry_cb: Option<TelemetryCallback>,
+    download_id: Option<String>,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl DashLiveRecorder {
@@ -103,7 +122,31 @@ impl DashLiveRecorder {
             config,
             cancelled: Arc::new(AtomicBool::new(false)),
             client,
+            limiter: None,
+            telemetry_cb: None,
+            download_id: None,
+            extra_headers: Vec::new(),
         }
+    }
+
+    pub fn with_limiter(mut self, limiter: Option<TokenBucketLimiter>) -> Self {
+        self.limiter = limiter;
+        self
+    }
+
+    pub fn with_telemetry(
+        mut self,
+        download_id: String,
+        telemetry_cb: Option<TelemetryCallback>,
+    ) -> Self {
+        self.download_id = Some(download_id);
+        self.telemetry_cb = telemetry_cb;
+        self
+    }
+
+    pub fn with_extra_headers(mut self, extra_headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = extra_headers;
+        self
     }
 
     pub fn cancel_handle(&self) -> LiveRecordCancelHandle {
@@ -129,6 +172,64 @@ impl DashLiveRecorder {
         false
     }
 
+    fn emit_telemetry(&self, segments: usize, bytes_written: u64, start: Instant, reason: &str) {
+        let Some(ref cb) = self.telemetry_cb else {
+            return;
+        };
+        let elapsed = start.elapsed().as_secs_f64().max(0.1);
+        let speed_bps = ((bytes_written as f64 / elapsed) * 8.0) as u64;
+        cb(AdaptiveTelemetry {
+            download_id: self.download_id.clone().unwrap_or_default(),
+            total_bytes: None,
+            downloaded_bytes: bytes_written,
+            progress_pct: 0.0,
+            instant_throughput_bps: speed_bps,
+            rolling_throughput_bps: speed_bps,
+            aggregate_goodput_bytes_per_sec: (bytes_written as f64 / elapsed) as u64,
+            active_connections: 1,
+            target_connections: 1,
+            live_workers: 1,
+            max_allowed_connections: 1,
+            mode: AccelerationMode::Stable,
+            decision_reason: format!("{} ({} segments)", reason, segments),
+            phase: Some("Recording".to_string()),
+            updated_at: Utc::now(),
+            ..Default::default()
+        });
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        url: &str,
+    ) -> reqwest::RequestBuilder {
+        if let Some(ref ua) = self.config.user_agent {
+            if !ua.contains(['\r', '\n', '\0']) {
+                req = req.header("User-Agent", ua);
+            }
+        }
+        if crate::packs::executor::is_same_origin(&self.config.manifest_url, url) {
+            if let Some(ref c) = self.config.cookies {
+                if !c.contains(['\r', '\n', '\0']) {
+                    req = req.header("Cookie", c);
+                }
+            }
+            if let Some(ref r) = self.config.referer {
+                if !r.contains(['\r', '\n', '\0']) {
+                    req = req.header("Referer", r);
+                }
+            }
+            for (name, value) in &self.extra_headers {
+                if let Some((hn, hv)) =
+                    crate::adaptive::engine::parse_safe_extra_header(name, value)
+                {
+                    req = req.header(hn, hv);
+                }
+            }
+        }
+        req
+    }
+
     /// Record live `.m3u8` or `.mpd` stream until ended, bounded limit reached, or cancelled.
     pub async fn record(&self) -> Result<LiveRecordProgress, String> {
         if let Some(parent) = self.config.output_path.parent() {
@@ -150,6 +251,19 @@ impl DashLiveRecorder {
                 .unwrap_or("")
                 .to_ascii_lowercase()
                 .ends_with(".mpd");
+
+        if is_mpd && is_drm_protected(&first_body) {
+            return Err(
+                "DRM-protected DASH manifest detected (<ContentProtection>): EDM does not download DRM encrypted media"
+                    .into(),
+            );
+        }
+        if !is_mpd && M3u8Pack::is_drm_protected(&first_body) {
+            return Err(
+                "DRM-protected HLS stream detected: EDM does not download DRM encrypted media"
+                    .into(),
+            );
+        }
 
         let (segments_recorded, bytes_written) = if is_mpd {
             self.record_dash(&first_body, &raw_path, start).await?
@@ -195,6 +309,8 @@ impl DashLiveRecorder {
             .map_err(|e| format!("Failed to create recording buffer: {}", e))?;
 
         let mut seen_urls = HashSet::new();
+        let mut seen_order = VecDeque::new();
+        let mut key_cache: HashMap<String, [u8; 16]> = HashMap::new();
         let mut init_written = false;
         let mut segments_recorded = 0usize;
         let mut bytes_written = 0u64;
@@ -205,7 +321,10 @@ impl DashLiveRecorder {
             if !init_written {
                 if let Some(ref init_url) = playlist.init_segment_url {
                     crate::packs::executor::validate_nested_http_url(&playlist_url, init_url)?;
-                    let bytes = self.fetch_bytes(init_url).await?;
+                    let bytes = self.fetch_bytes_with_retry(init_url).await?;
+                    if let Some(ref lim) = self.limiter {
+                        lim.acquire(bytes.len() as u64).await;
+                    }
                     out_file
                         .write_all(&bytes)
                         .await
@@ -222,14 +341,54 @@ impl DashLiveRecorder {
                 if !seen_urls.insert(seg.url.clone()) {
                     continue;
                 }
+                seen_order.push_back(seg.url.clone());
+                if seen_order.len() > MAX_SEEN_URLS {
+                    if let Some(old) = seen_order.pop_front() {
+                        seen_urls.remove(&old);
+                    }
+                }
                 crate::packs::executor::validate_nested_http_url(&playlist_url, &seg.url)?;
-                let bytes = self.fetch_bytes(&seg.url).await?;
+                let raw_bytes = self.fetch_bytes_with_retry(&seg.url).await?;
+                if let Some(ref lim) = self.limiter {
+                    lim.acquire(raw_bytes.len() as u64).await;
+                }
+                let final_bytes = if let Some(ref key_url) = seg.key_url {
+                    let key = if let Some(&cached) = key_cache.get(key_url) {
+                        cached
+                    } else {
+                        crate::packs::executor::validate_nested_http_url(&playlist_url, key_url)?;
+                        let k_bytes = self.fetch_bytes_limited_with_retry(key_url, 64).await?;
+                        if k_bytes.len() != 16 {
+                            return Err(format!(
+                                "Invalid AES-128 key length {} from {}",
+                                k_bytes.len(),
+                                crate::observability::redact_secrets(key_url)
+                            ));
+                        }
+                        let mut arr = [0u8; 16];
+                        arr.copy_from_slice(&k_bytes);
+                        key_cache.insert(key_url.clone(), arr);
+                        arr
+                    };
+                    let iv = seg.iv.unwrap_or_else(|| {
+                        crate::packs::remux::sequence_to_iv(seg.sequence_number)
+                    });
+                    crate::packs::remux::decrypt_aes128_segment(&raw_bytes, &key, &iv)?
+                } else {
+                    raw_bytes
+                };
                 out_file
-                    .write_all(&bytes)
+                    .write_all(&final_bytes)
                     .await
                     .map_err(|e| format!("Failed to write HLS segment: {}", e))?;
-                bytes_written += bytes.len() as u64;
+                bytes_written += final_bytes.len() as u64;
                 segments_recorded += 1;
+                self.emit_telemetry(
+                    segments_recorded,
+                    bytes_written,
+                    start,
+                    "HLS Live Recording",
+                );
             }
 
             if playlist.is_endlist || self.is_stopped(start, segments_recorded) {
@@ -288,7 +447,10 @@ impl DashLiveRecorder {
             );
             let init_url = resolve_url(base, &resolved);
             crate::packs::executor::validate_nested_http_url(&self.config.manifest_url, &init_url)?;
-            let bytes = self.fetch_bytes(&init_url).await?;
+            let bytes = self.fetch_bytes_with_retry(&init_url).await?;
+            if let Some(ref lim) = self.limiter {
+                lim.acquire(bytes.len() as u64).await;
+            }
             out_file
                 .write_all(&bytes)
                 .await
@@ -321,9 +483,12 @@ impl DashLiveRecorder {
             let seg_url = resolve_url(base, &resolved);
             crate::packs::executor::validate_nested_http_url(&self.config.manifest_url, &seg_url)?;
 
-            match self.fetch_bytes(&seg_url).await {
+            match self.fetch_bytes_with_retry(&seg_url).await {
                 Ok(bytes) => {
                     consecutive_404 = 0;
+                    if let Some(ref lim) = self.limiter {
+                        lim.acquire(bytes.len() as u64).await;
+                    }
                     out_file
                         .write_all(&bytes)
                         .await
@@ -331,6 +496,12 @@ impl DashLiveRecorder {
                     bytes_written += bytes.len() as u64;
                     segments_recorded += 1;
                     seg_num += 1;
+                    self.emit_telemetry(
+                        segments_recorded,
+                        bytes_written,
+                        start,
+                        "DASH Live Recording",
+                    );
                 }
                 Err(_) if manifest.is_live && consecutive_404 < 5 => {
                     consecutive_404 += 1;
@@ -354,6 +525,15 @@ impl DashLiveRecorder {
     }
 
     async fn finalize_output(&self, raw_path: &Path) -> Result<bool, String> {
+        let ext = self
+            .config
+            .output_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let needs_container_remux = matches!(ext.as_str(), "mp4" | "mkv" | "webm");
+
         if self.config.remux_with_ffmpeg {
             if let Some(ffmpeg_bin) = FfmpegPack::locate_binary() {
                 let status = configure_hidden_command(
@@ -372,10 +552,33 @@ impl DashLiveRecorder {
                 .status()
                 .await;
 
-                if matches!(status, Ok(s) if s.success()) {
-                    let _ = tokio::fs::remove_file(raw_path).await;
-                    return Ok(true);
+                match status {
+                    Ok(s) if s.success() => {
+                        let _ = tokio::fs::remove_file(raw_path).await;
+                        return Ok(true);
+                    }
+                    Ok(s) if needs_container_remux => {
+                        return Err(format!(
+                            "FFmpeg remuxing exited with status {:?}; raw recording kept at {}",
+                            s.code(),
+                            raw_path.display()
+                        ));
+                    }
+                    Err(e) if needs_container_remux => {
+                        return Err(format!(
+                            "Failed to launch FFmpeg for remuxing ({}); raw recording kept at {}",
+                            e,
+                            raw_path.display()
+                        ));
+                    }
+                    _ => {}
                 }
+            } else if needs_container_remux {
+                return Err(format!(
+                    "FFmpeg binary not found to remux into .{}; raw recording kept at {}",
+                    ext,
+                    raw_path.display()
+                ));
             }
         }
 
@@ -389,8 +592,7 @@ impl DashLiveRecorder {
         const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
         let safe_url = crate::observability::redact_secrets(url);
         let resp = self
-            .client
-            .get(url)
+            .apply_headers(self.client.get(url), url)
             .send()
             .await
             .map_err(|e| format!("Failed to fetch {}: {}", safe_url, e))?;
@@ -403,12 +605,38 @@ impl DashLiveRecorder {
         crate::packs::executor::read_text_bounded(resp, MAX_MANIFEST_BYTES).await
     }
 
-    async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+    async fn fetch_bytes_with_retry(&self, url: &str) -> Result<Vec<u8>, String> {
         const MAX_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+        self.fetch_bytes_limited_with_retry(url, MAX_SEGMENT_BYTES)
+            .await
+    }
+
+    async fn fetch_bytes_limited_with_retry(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, String> {
+        let mut last_err = String::new();
+        for attempt in 0..MAX_FETCH_RETRIES {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err("Recording cancelled by user".to_string());
+            }
+            match self.fetch_bytes_once(url, max_bytes).await {
+                Ok(b) => return Ok(b),
+                Err(e) if e.contains("exceeded") || e.contains("Blocked") => return Err(e),
+                Err(e) => last_err = e,
+            }
+            if attempt + 1 < MAX_FETCH_RETRIES {
+                tokio::time::sleep(Duration::from_millis(250 * (attempt as u64 + 1))).await;
+            }
+        }
+        Err(last_err)
+    }
+
+    async fn fetch_bytes_once(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
         let safe_url = crate::observability::redact_secrets(url);
         let resp = self
-            .client
-            .get(url)
+            .apply_headers(self.client.get(url), url)
             .send()
             .await
             .map_err(|e| format!("Failed to fetch segment {}: {}", safe_url, e))?;
@@ -422,7 +650,6 @@ impl DashLiveRecorder {
         if let Ok(base) = url::Url::parse(url) {
             crate::security::validate_redirect_target(&base, resp.url(), false)?;
         }
-        crate::packs::executor::read_bytes_bounded(resp, MAX_SEGMENT_BYTES, "DASH/HLS segment")
-            .await
+        crate::packs::executor::read_bytes_bounded(resp, max_bytes, "DASH/HLS segment").await
     }
 }

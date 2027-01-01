@@ -118,6 +118,7 @@ pub struct AdaptiveWorker {
     pub cookies: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
+    pub extra_headers: Vec<(String, String)>,
 }
 
 impl AdaptiveWorker {
@@ -171,7 +172,13 @@ impl AdaptiveWorker {
             cookies,
             referer,
             user_agent,
+            extra_headers: Vec::new(),
         }
+    }
+
+    pub fn with_extra_headers(mut self, extra_headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = extra_headers;
+        self
     }
 
     pub fn with_last_modified(mut self, last_modified: Option<String>) -> Self {

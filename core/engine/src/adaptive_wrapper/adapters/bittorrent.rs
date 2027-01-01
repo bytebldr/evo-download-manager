@@ -48,20 +48,10 @@ impl AdaptiveWrapperAdapter for BitTorrentAdapter {
             clean_task.url = Self::inject_trackers(&clean_task.url);
         }
 
-        let is_media = clean_task.filename.ends_with(".mp4")
-            || clean_task.filename.ends_with(".mkv")
-            || clean_task.filename.ends_with(".avi")
-            || clean_task.filename.ends_with(".mov");
-
-        let mut metadata = HashMap::new();
-        if is_media {
-            metadata.insert("sequential_bias".to_string(), "true".to_string());
-        }
-
         Ok(PreFlightPlan {
             execution: PreFlightExecution::DirectProtocol {
                 task: clean_task,
-                custom_metadata: metadata,
+                custom_metadata: HashMap::new(),
             },
             chunk_strategy: ChunkingStrategy::DirectStreamPiped,
             expected_size: None,
