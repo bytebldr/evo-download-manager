@@ -125,7 +125,40 @@ export const DOWNLOAD_CONTENT_TYPES = new Set([
   "application/x-rpm",
   "application/x-executable",
   "application/vnd.android.package-archive",
+  "application/pdf",
+  "application/rtf",
+  "application/epub+zip",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/vnd.oasis.opendocument.presentation",
+  "video/mp4",
+  "video/webm",
+  "video/x-matroska",
+  "video/quicktime",
+  "video/x-msvideo",
+  "video/x-flv",
+  "video/mp2t",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/flac",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+  "audio/opus",
+  "audio/aac",
 ]);
+
+export function isDownloadContentType(contentType: string): boolean {
+  const ct = (contentType || "").split(";")[0].trim().toLowerCase();
+  if (!ct) return false;
+  return DOWNLOAD_CONTENT_TYPES.has(ct) || ct.startsWith("video/") || ct.startsWith("audio/");
+}
 
 export async function getCookiesForUrl(url: string, storeId?: string) {
   let cookies: Array<{ name: string; value: string; domain?: string; path?: string }> = [];

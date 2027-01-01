@@ -91,7 +91,7 @@ export function collectPageLinks(): CollectedPageLink[] {
         : (el as HTMLMediaElement | HTMLSourceElement).src || el.getAttribute("src") || "";
     const url = rawUrl.trim();
     if (!url || seen.has(url)) return;
-    if (!/^(https?:\/\/|magnet:)/i.test(url)) return;
+    if (!/^(https?:\/\/|ftps?:\/\/|sftp:\/\/|magnet:)/i.test(url)) return;
 
     seen.add(url);
     const text = (

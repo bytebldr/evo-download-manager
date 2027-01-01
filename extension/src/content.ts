@@ -14,30 +14,19 @@ import { ensureYoutubeCustomStyles } from "./content/youtubeStyles";
 import { openSmartMenu } from "./content/smartMenu";
 
 export type { DetectedMedia, CollectedPageLink };
-// 1. Download Interception Bypass Coordinator (Alt / Shift Key)
-let isAltPressed = false;
-
-window.addEventListener("keydown", (e) => {
-  if ((e.key === "Alt" || e.key === "Shift") && !isAltPressed) {
-    isAltPressed = true;
-    chrome.runtime.sendMessage({ action: "bypass_next" }).catch(() => {});
-  }
-});
-
-window.addEventListener("keyup", (e) => {
-  if (e.key === "Alt" || e.key === "Shift") {
-    isAltPressed = false;
-  }
-});
+// 1. Download Interception Bypass Coordinator (Alt / Shift click modifier only) & Special Link Interception
+const INTERCEPTED_LINK_SCHEME_RE = /^(magnet:|ftps?:\/\/|sftp:\/\/)/i;
 
 window.addEventListener("click", (e) => {
+  const link = (e.target as HTMLElement)?.closest?.("a");
   if (e.shiftKey || e.altKey) {
-    chrome.runtime.sendMessage({ action: "bypass_next" }).catch(() => {});
+    if (link && link.href) {
+      chrome.runtime.sendMessage({ action: "bypass_next", url: link.href }).catch(() => {});
+    }
     return;
   }
-  // Automatically hand off clicked BitTorrent magnet links to EDM
-  const link = (e.target as HTMLElement)?.closest?.("a");
-  if (link && link.href && link.href.toLowerCase().startsWith("magnet:")) {
+  // Automatically hand off clicked magnet / ftp / ftps / sftp links to EDM (never file:)
+  if (link && link.href && INTERCEPTED_LINK_SCHEME_RE.test(link.href)) {
     e.preventDefault();
     chrome.runtime.sendMessage({
       action: "create_task",
@@ -49,26 +38,27 @@ window.addEventListener("click", (e) => {
 
 const detectedMediaMap = new Map<string, DetectedMedia>();
 let isMediaReportPending = false;
-
+const AUDIO_EXT_RE = /\.(mp3|flac|wav|m4a|aac|ogg|opus|wma)$/;
+const IGNORED_ASSET_EXT_RE = /\.(png|jpe?g|gif|webp|svg|ico|css|js|mjs|cjs|json|map|woff2?|ttf|otf|eot)$/;
 
 function registerMedia(url: string, titleHint?: string, type: "video" | "audio" | "stream" = "video", duration?: number, quality?: string) {
   if (!url || typeof url !== "string") return;
   if (url.startsWith("data:") || url.length < 8) return;
-  // Only catch video streams/files (ignore audio-only or non-video assets)
-  if (type === "audio") return;
   const cleanPath = url.split("?")[0].toLowerCase();
-  if (/\.(mp3|flac|wav|m4a|aac|ogg|opus|wma|png|jpe?g|gif|webp|svg|ico|css|js|ts|json|woff2?|ttf)$/.test(cleanPath)) {
+  if (IGNORED_ASSET_EXT_RE.test(cleanPath)) {
     return;
   }
   if (detectedMediaMap.has(url)) return;
 
+  const resolvedType: "video" | "audio" | "stream" =
+    type === "audio" || AUDIO_EXT_RE.test(cleanPath) ? "audio" : type;
   const title = cleanMediaTitle(titleHint || document.title, url);
   const format = detectFormat(url);
 
   detectedMediaMap.set(url, {
     url,
     title,
-    type,
+    type: resolvedType,
     format,
     duration: duration && Number.isFinite(duration) ? Math.round(duration) : undefined,
     quality,
@@ -129,6 +119,21 @@ function scanDOMForMedia() {
     });
   });
 
+  // A2. Scan <audio> elements (light + open shadow DOM)
+  queryAllDeep<HTMLAudioElement>(document, "audio").forEach((audio) => {
+    const title = audio.getAttribute("title") || audio.getAttribute("aria-label") || document.title;
+    for (const raw of [audio.currentSrc, audio.src, audio.getAttribute("data-src")]) {
+      const url = resolveUrl(raw);
+      if (url) registerMedia(url, title, "audio", audio.duration);
+    }
+    audio.querySelectorAll<HTMLSourceElement>("source").forEach((source) => {
+      for (const raw of [source.src, source.getAttribute("data-src")]) {
+        const url = resolveUrl(raw);
+        if (url) registerMedia(url, title, "audio", audio.duration);
+      }
+    });
+  });
+
   // B. OpenGraph / Twitter player video meta tags on general sites
   document
     .querySelectorAll<HTMLMetaElement>(
@@ -136,17 +141,18 @@ function scanDOMForMedia() {
     )
     .forEach((meta) => {
       const url = resolveUrl(meta.content);
-      if (url && /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v)(\?|$)/i.test(url)) {
+      if (url && /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|ts)(\?|$)/i.test(url)) {
         registerMedia(url, document.title, "video");
       }
     });
 
-  // C. Scan <a> links that directly point to video files/streams
-  const videoLinkRegex = /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|flv|avi)(\?.*)?$/i;
+  // C. Scan <a> links that directly point to video, TS stream, or audio files
+  const mediaLinkRegex = /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|flv|avi|ts|mp3|flac|wav|m4a|aac|ogg|opus|wma)(\?.*)?$/i;
   document.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((link) => {
     const href = link.href;
-    if (videoLinkRegex.test(href)) {
-      registerMedia(href, link.innerText || link.getAttribute("title") || document.title, "video");
+    if (mediaLinkRegex.test(href)) {
+      const type = AUDIO_EXT_RE.test(href.split("?")[0].toLowerCase()) ? "audio" : "video";
+      registerMedia(href, link.innerText || link.getAttribute("title") || document.title, type);
     }
   });
 }
@@ -160,9 +166,11 @@ cleanupFloatingBadges();
 // 5. Observers & Lifecycle Triggers (Debounced to ensure 60fps smooth scrolling)
 let mutationThrottleTimer: any = null;
 const mutationObserver = new MutationObserver(() => {
+  if (document.visibilityState !== "visible") return;
   if (mutationThrottleTimer) return;
   mutationThrottleTimer = setTimeout(() => {
     mutationThrottleTimer = null;
+    if (document.visibilityState !== "visible") return;
     scanDOMForMedia();
     injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
   }, 350);
@@ -221,11 +229,41 @@ window.addEventListener("load", () => {
   injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
 });
 
-setInterval(() => {
-  if (document.visibilityState !== "visible") return;
-  scanDOMForMedia();
-  injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
-}, 1500);
+let scanIntervalTimer: ReturnType<typeof setInterval> | null = null;
+
+function startScanInterval() {
+  if (scanIntervalTimer || document.visibilityState !== "visible") return;
+  scanIntervalTimer = setInterval(() => {
+    if (document.visibilityState !== "visible") {
+      stopScanInterval();
+      return;
+    }
+    scanDOMForMedia();
+    injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
+  }, 1500);
+}
+
+function stopScanInterval() {
+  if (scanIntervalTimer) {
+    clearInterval(scanIntervalTimer);
+    scanIntervalTimer = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    scanDOMForMedia();
+    injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
+    startScanInterval();
+  } else {
+    stopScanInterval();
+  }
+});
+window.addEventListener("pagehide", stopScanInterval);
+window.addEventListener("pageshow", () => {
+  if (document.visibilityState === "visible") startScanInterval();
+});
+startScanInterval();
 
 
 // Watch navigation events in YouTube SPA
@@ -289,6 +327,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         boxArea: Math.round(r.width * r.height),
       };
     });
+    // Prevent empty iframes from winning the sendResponse race over a populated frame.
+    if (list.length === 0) {
+      if (window.top !== window.self) {
+        return false;
+      }
+      setTimeout(() => sendResponse(list), 80);
+      return true;
+    }
     sendResponse(list);
     return true;
   }

@@ -1,4 +1,6 @@
 import { detectCurrentBrowser, hasActiveTasks } from "./nmhHelpers";
+import { isAllowedDownloadUrl, shouldAttachCookies } from "../utils/url";
+import { getCookiesForUrl } from "./downloadFilters";
 
 export function registerPopupPort(d: any, popupPorts: Set<chrome.runtime.Port>) {
 chrome.runtime.onConnect.addListener((port) => {
@@ -57,29 +59,22 @@ chrome.runtime.onConnect.addListener((port) => {
       } else if (msg.type === "create_task") {
         const req_id = msg.req_id || crypto.randomUUID();
         const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-        if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+        if (!isAllowedDownloadUrl(rawUrl, true)) {
           try {
             port.postMessage({ type: "ack", ok: false, error: "Invalid or unsupported URL scheme", req_id });
           } catch {}
           return;
         }
         (async () => {
-          let cookies: Array<{ name: string; value: string; domain?: string; path?: string }> = [];
-          if (/^https?:\/\//i.test(rawUrl)) {
-            try {
-              const rawCookies = await chrome.cookies.getAll({ url: rawUrl });
-              cookies = rawCookies.map((c) => ({
-                name: c.name,
-                value: c.value,
-                domain: c.domain,
-                path: c.path,
-              }));
-            } catch {}
-          }
+          const cookies = Array.isArray(msg.cookies)
+            ? msg.cookies
+            : shouldAttachCookies(rawUrl, true)
+            ? await getCookiesForUrl(rawUrl)
+            : [];
           const ack = await d.sendWsCreateTask({
             ...msg,
             url: rawUrl,
-            cookies: msg.cookies || cookies,
+            cookies,
             user_agent: msg.user_agent || navigator.userAgent,
             req_id,
           });

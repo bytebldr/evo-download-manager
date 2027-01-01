@@ -25,18 +25,12 @@
       }
     } catch {
     }
-    const headers = {
-      "X-EDM-Client": "extension"
-    };
-    if (typeof chrome !== "undefined" && chrome.runtime?.id) {
-      headers["X-EDM-Extension-Id"] = chrome.runtime.id;
-    }
     for (const url of LOOPBACK_TOKEN_URLS) {
       try {
         const resp = await fetch(url, {
           method: "GET",
-          headers,
-          cache: "no-store"
+          cache: "no-store",
+          redirect: "error"
         });
         if (resp.ok) {
           const data = await resp.json();

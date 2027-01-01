@@ -25,18 +25,12 @@
       }
     } catch {
     }
-    const headers = {
-      "X-EDM-Client": "extension"
-    };
-    if (typeof chrome !== "undefined" && chrome.runtime?.id) {
-      headers["X-EDM-Extension-Id"] = chrome.runtime.id;
-    }
     for (const url of LOOPBACK_TOKEN_URLS) {
       try {
         const resp = await fetch(url, {
           method: "GET",
-          headers,
-          cache: "no-store"
+          cache: "no-store",
+          redirect: "error"
         });
         if (resp.ok) {
           const data = await resp.json();
@@ -50,6 +44,108 @@
       }
     }
     return null;
+  }
+
+  // src/utils/url.ts
+  var KNOWN_DOMAIN_ALIASES = {
+    "twitter.com": "x.com",
+    "twimg.com": "x.com",
+    "fb.com": "facebook.com",
+    "fbcdn.net": "facebook.com",
+    "cdninstagram.com": "instagram.com",
+    "redd.it": "reddit.com",
+    "youtu.be": "youtube.com"
+  };
+  var MULTI_PART_PUBLIC_SUFFIXES = /* @__PURE__ */ new Set([
+    "co.uk",
+    "org.uk",
+    "gov.uk",
+    "ac.uk",
+    "com.au",
+    "net.au",
+    "org.au",
+    "co.nz",
+    "co.jp",
+    "ne.jp",
+    "or.jp",
+    "co.in",
+    "net.in",
+    "org.in",
+    "com.br",
+    "com.mx",
+    "co.za",
+    "com.cn",
+    "com.hk",
+    "com.sg",
+    "com.tw"
+  ]);
+  function normalizeHost(hostname) {
+    return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  }
+  function isPrivateOrLoopbackHostname(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim() || /[\x00-\x1f\x7f]/.test(rawUrl)) {
+      return true;
+    }
+    try {
+      const u = new URL(rawUrl.trim());
+      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+      const h = normalizeHost(u.hostname);
+      if (!h) return true;
+      if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h === "metadata.google.internal" || h === "metadata.goog" || h === "0:0:0:0:0:0:0:1" || h === "0:0:0:0:0:0:0:0" || /^::/.test(h) || /^f[cd][0-9a-f]{0,2}:/i.test(h) || /^fe[89ab][0-9a-f]?:/i.test(h) || /^64:ff9b:/i.test(h) || /^100::/i.test(h) || /^2001:db8:/i.test(h) || /^0\./.test(h) || /^127\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^192\.0\.0\./.test(h) || /^198\.1[89]\./.test(h) || /^(22[4-9]|23\d|24\d|25[0-5])\./.test(h)) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  function isSafeRemoteMediaUrl(rawUrl) {
+    return !isPrivateOrLoopbackHostname(rawUrl);
+  }
+  function isAllowedDownloadUrl(rawUrl, allowMagnet = true) {
+    if (typeof rawUrl !== "string") return false;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+    try {
+      const u = new URL(trimmed);
+      const proto = u.protocol.toLowerCase();
+      if (allowMagnet && proto === "magnet:") return true;
+      return proto === "http:" || proto === "https:" || proto === "ftp:" || proto === "ftps:" || proto === "sftp:";
+    } catch {
+      return false;
+    }
+  }
+  function getRegistrableSite(hostname) {
+    const h = normalizeHost(hostname);
+    if (!h) return "";
+    if (KNOWN_DOMAIN_ALIASES[h]) return KNOWN_DOMAIN_ALIASES[h];
+    const parts = h.split(".").filter(Boolean);
+    if (parts.length <= 2) return h;
+    const lastTwo = parts.slice(-2).join(".");
+    if (KNOWN_DOMAIN_ALIASES[lastTwo]) return KNOWN_DOMAIN_ALIASES[lastTwo];
+    if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+      return parts.slice(-3).join(".");
+    }
+    return lastTwo;
+  }
+  function isSameSiteOrKnownAlias(targetUrl, senderTabUrl) {
+    if (!senderTabUrl) return false;
+    try {
+      const target = new URL(targetUrl);
+      const tab = new URL(senderTabUrl);
+      if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+      if (tab.protocol !== "http:" && tab.protocol !== "https:") return false;
+      const tSite = getRegistrableSite(target.hostname);
+      const sSite = getRegistrableSite(tab.hostname);
+      return Boolean(tSite && sSite && tSite === sSite);
+    } catch {
+      return false;
+    }
+  }
+  function shouldAttachCookies(targetUrl, isExtensionSender, senderTabUrl) {
+    if (!isSafeRemoteMediaUrl(targetUrl)) return false;
+    if (isExtensionSender) return true;
+    return isSameSiteOrKnownAlias(targetUrl, senderTabUrl);
   }
 
   // src/background/mediaHelpers.ts
@@ -111,19 +207,6 @@
     const score = res * 1e11 + size;
     return { score, label: res >= 144 ? `${res}p` : void 0 };
   }
-  function isPrivateOrLoopbackHostname(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-      const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-      if (h === "localhost" || h === "0.0.0.0" || h === "::1" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "metadata.google.internal" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^::ffff:/i.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h) || /^fe80:/i.test(h)) {
-        return true;
-      }
-      return false;
-    } catch {
-      return true;
-    }
-  }
   async function toThumb(src) {
     if (src.startsWith("data:")) return src;
     if (src.startsWith("blob:")) throw new Error("blob poster unreachable from SW");
@@ -166,8 +249,9 @@
     const hlsUrls = urls.filter((u) => /\.m3u8(\?|$)/i.test(u.split("?")[0]) || group?.format?.includes("HLS"));
     if (hlsUrls.length > 1) {
       for (const candidate of hlsUrls.slice(0, 6)) {
+        if (isPrivateOrLoopbackHostname(candidate)) continue;
         try {
-          const res = await fetch(candidate);
+          const res = await fetch(candidate, { redirect: "error" });
           if (res.ok) {
             const text = await res.text();
             if (text.includes("#EXT-X-STREAM-INF")) return { url: candidate };
@@ -647,8 +731,40 @@
     "application/x-deb",
     "application/x-rpm",
     "application/x-executable",
-    "application/vnd.android.package-archive"
+    "application/vnd.android.package-archive",
+    "application/pdf",
+    "application/rtf",
+    "application/epub+zip",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+    "video/mp4",
+    "video/webm",
+    "video/x-matroska",
+    "video/quicktime",
+    "video/x-msvideo",
+    "video/x-flv",
+    "video/mp2t",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/flac",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/ogg",
+    "audio/opus",
+    "audio/aac"
   ]);
+  function isDownloadContentType(contentType) {
+    const ct = (contentType || "").split(";")[0].trim().toLowerCase();
+    if (!ct) return false;
+    return DOWNLOAD_CONTENT_TYPES.has(ct) || ct.startsWith("video/") || ct.startsWith("audio/");
+  }
   async function getCookiesForUrl(url, storeId) {
     let cookies = [];
     try {
@@ -671,10 +787,7 @@
     async function handoffPreemptedDownload(opts) {
       const { url, filename, referrer = "", storeId } = opts;
       const fallbackToBrowser = () => {
-        deps.setBypassNextDownload(true);
-        setTimeout(() => {
-          deps.setBypassNextDownload(false);
-        }, 4e3);
+        deps.markBypassUrl(url);
         try {
           chrome.downloads.download({ url, filename });
         } catch {
@@ -686,7 +799,7 @@
       };
       deps.incHandoffs();
       try {
-        const cookies = await getCookiesForUrl(url, storeId);
+        const cookies = /^https?:\/\//i.test(url) ? await getCookiesForUrl(url, storeId) : [];
         const req_id = crypto.randomUUID();
         const wsReady = Boolean(deps.getSocket() && deps.getSocket().readyState === WebSocket.OPEN && deps.isSocketAuthenticated());
         const bridgeReady = deps.isNmhBridgeActive() && detectCurrentBrowser() === "firefox";
@@ -720,6 +833,19 @@
           5e3
         );
         if (!ack || !ack.ok) {
+          if (ack?.timedOut) {
+            console.warn("[EDM Extension] Preempted download ack timed out; skipping duplicate browser fallback.");
+            try {
+              chrome.notifications.create("edm-handoff-timeout", {
+                type: "basic",
+                iconUrl: "logo.png",
+                title: "EDM Confirmation Timed Out",
+                message: `Check EDM for ${filename || "your download"} before retrying in the browser.`
+              });
+            } catch {
+            }
+            return;
+          }
           console.warn("[EDM Extension] App rejected preempted task; falling back to browser download.");
           fallbackToBrowser();
         }
@@ -747,6 +873,7 @@
         if (first !== void 0) handledDownloadIds2.delete(first);
       }
       if (url) markUrlIntercepted(url);
+      deps.persistVolatileState?.();
       markIncremented?.();
       deps.incHandoffs();
       (async () => {
@@ -772,13 +899,12 @@
               return;
             }
           }
-          if (deps.getBypassNextDownload()) {
-            deps.setBypassNextDownload(false);
+          if (deps.consumeBypass(url) || item.url && item.url !== url && deps.consumeBypass(item.url)) {
             if (isFallbackOnCreated) await safeDownloadResume(item.id);
             safeSuggest();
             return;
           }
-          if (!url || !url.startsWith("http://") && !url.startsWith("https://")) {
+          if (!url || !isAllowedDownloadUrl(url, false)) {
             if (isFallbackOnCreated) await safeDownloadResume(item.id);
             safeSuggest();
             return;
@@ -803,7 +929,7 @@
             safeSuggest();
             return;
           }
-          const cookies = await getCookiesForUrl(url, item.cookieStoreId);
+          const cookies = /^https?:\/\//i.test(url) ? await getCookiesForUrl(url, item.cookieStoreId) : [];
           const referrer = item.referrer || "";
           const userAgent = navigator.userAgent;
           const req_id = crypto.randomUUID();
@@ -848,8 +974,21 @@
               await safeDownloadCancel(item.id);
               await safeDownloadErase({ id: item.id });
               safeSuggest();
+            } else if (ack?.timedOut) {
+              console.warn("[EDM Extension] create_task ack timed out; leaving browser download paused.");
+              await safeDownloadPause(item.id);
+              try {
+                chrome.notifications.create("edm-handoff-timeout", {
+                  type: "basic",
+                  iconUrl: "logo.png",
+                  title: "EDM Confirmation Timed Out",
+                  message: `Check EDM for ${filename || "your download"} before resuming in the browser.`
+                });
+              } catch {
+              }
+              safeSuggest();
             } else {
-              console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
+              console.warn("[EDM Extension] App rejected task. Calling suggest for normal browser download.");
               await safeDownloadResume(item.id);
               safeSuggest();
             }
@@ -899,57 +1038,77 @@
       });
     } else if (chrome.downloads?.onCreated) {
       if (chrome.webRequest?.onHeadersReceived) {
+        const parseDownloadHeaders = (details) => {
+          let contentType = "";
+          let contentDisposition = "";
+          let contentLength = 0;
+          let dispFilename;
+          for (const h of details.responseHeaders || []) {
+            const name = h.name.toLowerCase();
+            const val = h.value || "";
+            if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+            else if (name === "content-disposition") {
+              contentDisposition = val.toLowerCase();
+              const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+              if (m && m[1]) {
+                try {
+                  dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
+                } catch {
+                  dispFilename = m[1].trim().split(/[\\/]/).pop();
+                }
+              }
+            } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+          }
+          return {
+            contentType,
+            contentLength,
+            dispFilename,
+            isAttachment: /\battachment\b/.test(contentDisposition),
+            isBinaryMime: isDownloadContentType(contentType)
+          };
+        };
+        const evaluateAndPreempt = (details, parsed) => {
+          if (!deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) return void 0;
+          const url = details.url;
+          if (wasRecentlyIntercepted(url)) return void 0;
+          if (deps.consumeBypass(url)) return void 0;
+          if (isDomainExcluded(url, deps.getCachedExcludedDomains())) return void 0;
+          const filename = parsed.dispFilename || extractFilenameFromUrl(url);
+          const isTorrent = parsed.contentType === "application/x-bittorrent" || Boolean(filename && filename.toLowerCase().endsWith(".torrent")) || url.toLowerCase().split("?")[0].endsWith(".torrent");
+          if (!isTorrent && deps.getCachedMinSizeKb() > 0 && parsed.contentLength > 0 && parsed.contentLength < deps.getCachedMinSizeKb() * 1024) {
+            return void 0;
+          }
+          if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) return void 0;
+          markUrlIntercepted(url);
+          const referrer = details.documentUrl || details.originUrl || (details.tabId >= 0 ? tabUrlByTab2.get(details.tabId) : "") || "";
+          handoffPreemptedDownload({
+            url,
+            filename,
+            referrer,
+            storeId: details.cookieStoreId
+          });
+          return { cancel: true };
+        };
         chrome.webRequest.onHeadersReceived.addListener(
           (details) => {
-            if (!deps.getSettingsHydrated() || !deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) return;
             if (details.method !== "GET" || details.statusCode < 200 || details.statusCode >= 300) return;
             if (details.statusCode === 204 || details.statusCode === 205) return;
             const url = details.url;
             if (!url || !url.startsWith("http://") && !url.startsWith("https://")) return;
             if (wasRecentlyIntercepted(url)) return;
-            if (deps.getBypassNextDownload()) {
-              deps.setBypassNextDownload(false);
-              return;
+            const parsed = parseDownloadHeaders(details);
+            if (!parsed.isAttachment && !parsed.isBinaryMime) return;
+            if (!deps.getSettingsHydrated()) {
+              const waitFn = typeof deps.waitForSettingsHydrated === "function" ? deps.waitForSettingsHydrated() : Promise.resolve();
+              return Promise.race([
+                waitFn,
+                new Promise((resolve) => setTimeout(resolve, 1500))
+              ]).then(() => {
+                if (!deps.getSettingsHydrated()) return void 0;
+                return evaluateAndPreempt(details, parsed);
+              }).catch(() => void 0);
             }
-            if (isDomainExcluded(url, deps.getCachedExcludedDomains())) return;
-            let contentType = "";
-            let contentDisposition = "";
-            let contentLength = 0;
-            let dispFilename;
-            for (const h of details.responseHeaders || []) {
-              const name = h.name.toLowerCase();
-              const val = h.value || "";
-              if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
-              else if (name === "content-disposition") {
-                contentDisposition = val.toLowerCase();
-                const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
-                if (m && m[1]) {
-                  try {
-                    dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
-                  } catch {
-                    dispFilename = m[1].trim().split(/[\\/]/).pop();
-                  }
-                }
-              } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
-            }
-            const isAttachment = /\battachment\b/.test(contentDisposition);
-            const isBinaryMime = DOWNLOAD_CONTENT_TYPES.has(contentType);
-            if (!isAttachment && !isBinaryMime) return;
-            const filename = dispFilename || extractFilenameFromUrl(url);
-            const isTorrent = contentType === "application/x-bittorrent" || Boolean(filename && filename.toLowerCase().endsWith(".torrent")) || url.toLowerCase().split("?")[0].endsWith(".torrent");
-            if (!isTorrent && deps.getCachedMinSizeKb() > 0 && contentLength > 0 && contentLength < deps.getCachedMinSizeKb() * 1024) {
-              return;
-            }
-            if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) return;
-            markUrlIntercepted(url);
-            const referrer = details.documentUrl || details.originUrl || (details.tabId >= 0 ? tabUrlByTab2.get(details.tabId) : "") || "";
-            handoffPreemptedDownload({
-              url,
-              filename,
-              referrer,
-              storeId: details.cookieStoreId
-            });
-            return { cancel: true };
+            return evaluateAndPreempt(details, parsed);
           },
           { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] },
           ["blocking", "responseHeaders"]
@@ -968,13 +1127,6 @@
         handleInterceptedDownload(item, safeDone);
       });
     }
-    const DEFAULT_ICON_PATHS2 = {
-      16: "icons/icon-16.png",
-      32: "icons/icon-32.png",
-      48: "icons/icon-48.png",
-      128: "icons/icon-128.png"
-    };
-    let cachedOffIconImageData2 = null;
   }
 
   // src/utils/version.ts
@@ -1023,24 +1175,32 @@
   function registerRuntimeMessages(deps, detectedMediaByTab2, tabUrlByTab2, tabMediaLocks2) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const isExtensionSender = !_sender?.tab && _sender?.id === chrome.runtime.id;
+      const isSameExtensionSender = _sender?.id === chrome.runtime.id;
       if (PRIVILEGED_ACTIONS.has(msg?.action) && !isExtensionSender) {
         sendResponse({ ok: false, error: "Unauthorized sender" });
         return true;
       }
       if (msg?.type === "edm-download" && typeof msg.pageUrl === "string") {
+        if (!isSameExtensionSender) {
+          sendResponse({ ok: false, error: "Unauthorized sender" });
+          return true;
+        }
         const rawUrl = msg.pageUrl.trim();
-        if (!/^https?:\/\//i.test(rawUrl)) {
+        if (!/^https?:\/\//i.test(rawUrl) || !isAllowedDownloadUrl(rawUrl, false)) {
           sendResponse({ ok: false, error: "Invalid URL" });
           return true;
         }
         const req_id = crypto.randomUUID();
         (async () => {
+          const storeId = _sender?.tab?.cookieStoreId;
+          const cookies = shouldAttachCookies(rawUrl, isExtensionSender, _sender?.tab?.url) ? await getCookiesForUrl(rawUrl, storeId) : [];
           const res = await deps.sendWsCreateTask({
             type: "create_task",
             req_id,
             url: rawUrl,
-            referrer: _sender?.tab?.url || rawUrl,
-            user_agent: navigator.userAgent
+            referrer: isExtensionSender ? rawUrl : _sender?.tab?.url || rawUrl,
+            user_agent: navigator.userAgent,
+            cookies
           });
           sendResponse(res);
         })();
@@ -1053,8 +1213,17 @@
         return true;
       }
       if (msg.action === "bypass_next") {
-        if (!isExtensionSender && _sender?.id !== chrome.runtime.id) {
+        if (!isSameExtensionSender) {
           sendResponse({ ok: false, error: "Unauthorized sender" });
+          return true;
+        }
+        if (typeof msg.url === "string" && isAllowedDownloadUrl(msg.url, true)) {
+          deps.markBypassUrl(msg.url.trim());
+          sendResponse({ ok: true });
+          return true;
+        }
+        if (!isExtensionSender) {
+          sendResponse({ ok: false, error: "URL-scoped bypass required" });
           return true;
         }
         deps.setBypassNextDownload(true);
@@ -1205,8 +1374,12 @@
         return true;
       }
       if (msg.action === "create_task") {
+        if (!isSameExtensionSender) {
+          sendResponse({ ok: false, error: "Unauthorized sender" });
+          return true;
+        }
         const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-        if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+        if (!isAllowedDownloadUrl(rawUrl, true)) {
           sendResponse({ ok: false, error: "Invalid or unsupported URL scheme" });
           return true;
         }
@@ -1218,22 +1391,13 @@
             const group = list.find((g) => g.key === msg.media_key);
             if (group) {
               const resolved = await resolveGroupDownloadTarget(group);
-              if (resolved.url) targetUrl = resolved.url;
+              if (resolved.url && isAllowedDownloadUrl(resolved.url, true)) {
+                targetUrl = resolved.url;
+              }
             }
           }
-          let cookies = [];
-          if (isExtensionSender && /^https?:\/\//i.test(targetUrl)) {
-            try {
-              const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
-              cookies = rawCookies.map((c) => ({
-                name: c.name,
-                value: c.value,
-                domain: c.domain,
-                path: c.path
-              }));
-            } catch {
-            }
-          }
+          const storeId = _sender?.tab?.cookieStoreId;
+          const cookies = shouldAttachCookies(targetUrl, isExtensionSender, _sender?.tab?.url) ? await getCookiesForUrl(targetUrl, storeId) : [];
           const res = await deps.sendWsCreateTask({
             type: "create_task",
             req_id,
@@ -1248,22 +1412,27 @@
         return true;
       }
       if (msg.action === "media_detected") {
+        if (!isSameExtensionSender) {
+          sendResponse({ ok: false, error: "Unauthorized sender" });
+          return true;
+        }
         const tabId = _sender.tab?.id;
         if (tabId && Array.isArray(msg.media)) {
-          const videoOnly = msg.media.slice(0, 50).filter(
-            (m) => m && m.type !== "audio" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
+          const validMedia = msg.media.slice(0, 50).filter(
+            (m) => m && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
           );
           deps.withTabMediaLock(tabId, (list) => {
-            for (const m of videoOnly) {
+            for (const m of validMedia) {
               if (!m?.url) continue;
               const cleaned = cleanUrl(m.url);
               const key = mediaKey(cleaned);
+              const isAudio = m.type === "audio";
               const existing = list.find((g) => g.key === key);
               if (existing) {
                 if (existing.urls.length < 20 && !existing.urls.includes(cleaned)) {
                   existing.urls.push(cleaned);
                 }
-                if (!existing.thumbnail) deps.scheduleFindThumb(tabId, key);
+                if (!isAudio && !existing.thumbnail) deps.scheduleFindThumb(tabId, key);
               } else {
                 list.push({
                   key,
@@ -1275,9 +1444,9 @@
                   format: typeof m.format === "string" ? m.format.slice(0, 32) : void 0,
                   quality: typeof m.quality === "string" ? m.quality.slice(0, 32) : void 0,
                   duration: typeof m.duration === "number" && Number.isFinite(m.duration) ? m.duration : void 0,
-                  tracks: [{ url: cleaned, size: m.size, kind: "video" }]
+                  tracks: [{ url: cleaned, size: m.size, kind: isAudio ? "audio" : "video" }]
                 });
-                deps.scheduleFindThumb(tabId, key);
+                if (!isAudio) deps.scheduleFindThumb(tabId, key);
               }
             }
           });
@@ -1386,6 +1555,7 @@
         });
       } catch {
       }
+      deps.persistVolatileState?.();
       deps.syncActionBadge();
     });
     chrome.tabs.onActivated.addListener(() => {
@@ -1400,6 +1570,7 @@
           });
         } catch {
         }
+        deps.persistVolatileState?.();
         deps.syncActionBadge();
       }
     });
@@ -1461,7 +1632,7 @@
           } else if (msg.type === "create_task") {
             const req_id = msg.req_id || crypto.randomUUID();
             const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-            if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+            if (!isAllowedDownloadUrl(rawUrl, true)) {
               try {
                 port.postMessage({ type: "ack", ok: false, error: "Invalid or unsupported URL scheme", req_id });
               } catch {
@@ -1469,23 +1640,11 @@
               return;
             }
             (async () => {
-              let cookies = [];
-              if (/^https?:\/\//i.test(rawUrl)) {
-                try {
-                  const rawCookies = await chrome.cookies.getAll({ url: rawUrl });
-                  cookies = rawCookies.map((c) => ({
-                    name: c.name,
-                    value: c.value,
-                    domain: c.domain,
-                    path: c.path
-                  }));
-                } catch {
-                }
-              }
+              const cookies = Array.isArray(msg.cookies) ? msg.cookies : shouldAttachCookies(rawUrl, true) ? await getCookiesForUrl(rawUrl) : [];
               const ack = await d.sendWsCreateTask({
                 ...msg,
                 url: rawUrl,
-                cookies: msg.cookies || cookies,
+                cookies,
                 user_agent: msg.user_agent || navigator.userAgent,
                 req_id
               });
@@ -1598,7 +1757,7 @@
         }
         const timer = setTimeout(() => {
           pendingAcks2.delete(payload.req_id);
-          resolve({ ok: false, error: "Timeout waiting for EDM desktop ack" });
+          resolve({ ok: false, error: "Timeout waiting for EDM desktop ack", timedOut: true });
         }, timeoutMs);
         pendingAcks2.set(payload.req_id, { resolve, timer });
         d.getSocket().send(JSON.stringify(payload));
@@ -1945,21 +2104,15 @@
         const nmhStatus = await queryNmhRunning2();
         if (nmhStatus.running) return nmhStatus;
       }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 600);
       try {
-        const extId = d.getActiveExtId();
-        const headers = {
-          "X-EDM-Client": "extension",
-          "X-EDM-Extension-Id": extId
-        };
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 600);
         const resp = await fetch("http://127.0.0.1:14370/token", {
           method: "GET",
-          headers,
           signal: ctrl.signal,
-          cache: "no-store"
+          cache: "no-store",
+          redirect: "error"
         });
-        clearTimeout(timer);
         if (resp.ok) {
           const data = await resp.json();
           if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
@@ -1967,6 +2120,8 @@
           }
         }
       } catch {
+      } finally {
+        clearTimeout(timer);
       }
       if (detectCurrentBrowser() === "firefox") {
         return { running: false };
@@ -2005,6 +2160,12 @@
         }
       }
       if (mySeq !== d.connectSeq) {
+        return;
+      }
+      if (!isValidToken(token)) {
+        d.lastWsError = "no_valid_token";
+        d.connectionStatus = "asleep";
+        d.notifyPopupPorts();
         return;
       }
       d.disconnectSocket();
@@ -2116,6 +2277,9 @@
               }
               if (tasksUpdated && Array.isArray(d.latestTasks)) {
                 d.notifyTaskTransitions(d.latestTasks);
+                d.persistVolatileState?.();
+              } else if (epoch !== d.currentEpoch) {
+                d.persistVolatileState?.();
               }
               if (data.theme) {
                 d.currentTheme = data.theme;
@@ -2151,6 +2315,7 @@
                   d.currentRev = data.rev;
                 }
                 d.latestTasks = d.latestTasks.filter((t) => t.id !== data.id);
+                d.persistVolatileState?.();
                 d.notifyPopupPorts();
               }
               break;
@@ -2321,6 +2486,29 @@
   var reconnectAttempts = 0;
   var pingInterval = null;
   var bypassNextDownload = false;
+  var bypassUrls = /* @__PURE__ */ new Map();
+  function markBypassUrl(url) {
+    const now = Date.now();
+    for (const [k, exp] of bypassUrls) {
+      if (exp <= now) bypassUrls.delete(k);
+    }
+    bypassUrls.set(url, now + 4e3);
+  }
+  function consumeBypass(url) {
+    const now = Date.now();
+    if (url) {
+      const exp = bypassUrls.get(url);
+      if (exp !== void 0) {
+        bypassUrls.delete(url);
+        if (exp > now) return true;
+      }
+    }
+    if (bypassNextDownload) {
+      bypassNextDownload = false;
+      return true;
+    }
+    return false;
+  }
   var latestTasks = [];
   var currentEpoch = "";
   var currentRev = 0;
@@ -2334,9 +2522,19 @@
   var cachedMinSizeKb = 0;
   var cachedExcludedDomains = [];
   var cachedAllowedExtensions = [];
+  var resolveSettingsHydrated;
+  var settingsReadyPromise = new Promise((resolve) => {
+    resolveSettingsHydrated = resolve;
+  });
+  function markSettingsHydrated() {
+    if (!settingsHydrated) {
+      settingsHydrated = true;
+      resolveSettingsHydrated();
+    }
+  }
   function applyCachedSettings(res) {
     if (!res) return;
-    settingsHydrated = true;
+    markSettingsHydrated();
     if ("edm_extension_enabled" in res) cachedExtEnabled = res.edm_extension_enabled !== false;
     if ("edm_interception_enabled" in res) cachedInterceptionEnabled = res.edm_interception_enabled !== false;
     if ("edm_min_size" in res) cachedMinSizeKb = Number(res.edm_min_size || 0) || 0;
@@ -2362,7 +2560,8 @@
       if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
       if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
       if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
-      applyCachedSettings(res);
+      applyCachedSettings(res || {});
+      markSettingsHydrated();
       syncExtensionPowerBadge(cachedExtEnabled, syncActionBadge, () => cachedExtEnabled);
     }
   );
@@ -2374,6 +2573,65 @@
   var tabMediaLocks = /* @__PURE__ */ new Map();
   var knownThumbsByKey = /* @__PURE__ */ new Map();
   var tabUrlByTab = /* @__PURE__ */ new Map();
+  var SW_SESSION_STATE_KEY = "edm_sw_state";
+  function persistVolatileState() {
+    try {
+      if (!chrome.storage?.session?.set) return;
+      const prevStates = {};
+      for (const [k, v] of Array.from(previousTaskStates.entries()).slice(-200)) {
+        prevStates[k] = v;
+      }
+      const tabUrls = Array.from(tabUrlByTab.entries()).slice(-100);
+      const handledIds = Array.from(handledDownloadIds).slice(-500);
+      chrome.storage.session.set({
+        [SW_SESSION_STATE_KEY]: {
+          latestTasks: latestTasks.slice(0, 200),
+          currentEpoch,
+          currentRev,
+          latestLifecycleState,
+          nmhBridgeActive,
+          previousTaskStates: prevStates,
+          tabUrls,
+          handledDownloadIds: handledIds
+        }
+      }).catch?.(() => {
+      });
+    } catch {
+    }
+  }
+  async function hydrateVolatileState() {
+    try {
+      if (!chrome.storage?.session?.get) return;
+      const res = await chrome.storage.session.get(SW_SESSION_STATE_KEY);
+      const s = res?.[SW_SESSION_STATE_KEY];
+      if (!s || typeof s !== "object") return;
+      if (Array.isArray(s.latestTasks) && latestTasks.length === 0) {
+        latestTasks = s.latestTasks;
+      }
+      if (typeof s.currentEpoch === "string" && !currentEpoch) currentEpoch = s.currentEpoch;
+      if (typeof s.currentRev === "number" && currentRev === 0) currentRev = s.currentRev;
+      if (typeof s.latestLifecycleState === "string") latestLifecycleState = s.latestLifecycleState;
+      if (typeof s.nmhBridgeActive === "boolean" && !nmhBridgeActive) nmhBridgeActive = s.nmhBridgeActive;
+      if (s.previousTaskStates && typeof s.previousTaskStates === "object" && previousTaskStates.size === 0) {
+        for (const [k, v] of Object.entries(s.previousTaskStates)) {
+          if (typeof v === "string") previousTaskStates.set(k, v);
+        }
+      }
+      if (Array.isArray(s.tabUrls) && tabUrlByTab.size === 0) {
+        for (const entry of s.tabUrls) {
+          if (Array.isArray(entry) && typeof entry[0] === "number" && typeof entry[1] === "string") {
+            tabUrlByTab.set(entry[0], entry[1]);
+          }
+        }
+      }
+      if (Array.isArray(s.handledDownloadIds)) {
+        for (const id of s.handledDownloadIds) {
+          if (typeof id === "number") handledDownloadIds.add(id);
+        }
+      }
+    } catch {
+    }
+  }
   function withTabMediaLock(tabId, fn) {
     const prev = tabMediaLocks.get(tabId) || Promise.resolve();
     const next = prev.catch(() => {
@@ -2605,6 +2863,7 @@
       for (const id of previousTaskStates.keys()) {
         if (!activeIds.has(id)) previousTaskStates.delete(id);
       }
+      persistVolatileState();
     });
   }
   async function syncTasksViaNmh() {
@@ -2632,6 +2891,7 @@
         scan_status: d.scan_status ?? null
       }));
       notifyTaskTransitions(latestTasks);
+      persistVolatileState();
       notifyPopupPorts();
       if (popupPorts.size === 0 && !hasActiveTasks(latestTasks)) {
         stopNmhPolling();
@@ -2698,7 +2958,7 @@
     if (detected) {
       return detected;
     }
-    return store && store.edm_ws_token || "ed00000000000000000000000000000000000000000000000000000000000000";
+    return "";
   }
   function notifyPopupPorts() {
     const msg = {
@@ -2916,6 +3176,7 @@
     },
     onHandoffSettle,
     autoDetectAndSetToken,
+    persistVolatileState,
     checkIfEdmRunning: () => checkIfEdmRunning(),
     connectWebSocket: (force, tok) => connectWebSocket(force, tok),
     checkNmhHealth: () => checkNmhHealth()
@@ -2987,7 +3248,10 @@
     setBypassNextDownload: (v) => {
       bypassNextDownload = v;
     },
+    markBypassUrl,
+    consumeBypass,
     getSettingsHydrated: () => settingsHydrated,
+    waitForSettingsHydrated: () => settingsReadyPromise,
     getCachedExtEnabled: () => cachedExtEnabled,
     getCachedInterceptionEnabled: () => cachedInterceptionEnabled,
     getCachedMinSizeKb: () => cachedMinSizeKb,
@@ -2997,6 +3261,7 @@
     isSocketAuthenticated: () => socketAuthenticated,
     getSocket: () => socket,
     applyCachedSettings,
+    persistVolatileState,
     onHandoffSettle,
     sendWsCreateTask,
     wakeDesktop
@@ -3025,6 +3290,7 @@
     setBypassNextDownload: (v) => {
       bypassNextDownload = v;
     },
+    markBypassUrl,
     getConnectionStatus: () => connectionStatus,
     getLatestTasks: () => latestTasks,
     getCurrentTheme: () => currentTheme,
@@ -3044,6 +3310,7 @@
     getToken,
     sendNmhRequest,
     autoDetectAndSetToken,
+    persistVolatileState,
     syncActionBadge
   }, detectedMediaByTab, tabUrlByTab, tabMediaLocks);
   registerContextMenus({
@@ -3066,6 +3333,7 @@
     }
   });
   async function initOnStartup() {
+    await hydrateVolatileState();
     const pref = await chrome.storage.local.get("edm_auto_reconnect");
     if (pref && pref.edm_auto_reconnect === false) {
       connectionStatus = "asleep";

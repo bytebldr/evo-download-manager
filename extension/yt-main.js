@@ -25,56 +25,57 @@
         return { streamData: null, qualityLevels: [] };
       }
     }
-    function syncToDOM(streamData, qualityLevels) {
-      try {
-        let el = document.getElementById("edm-yt-stream-cache");
-        if (!el) {
-          el = document.createElement("div");
-          el.id = "edm-yt-stream-cache";
-          el.style.display = "none";
-          (document.body || document.documentElement).appendChild(el);
-        }
-        if (streamData) {
-          el.setAttribute("data-stream", JSON.stringify(streamData));
-        }
-        if (qualityLevels && qualityLevels.length > 0) {
-          el.setAttribute("data-qualities", JSON.stringify(qualityLevels));
-        }
-      } catch {
-      }
+    function sanitizeStreamFormats(formats) {
+      if (!Array.isArray(formats)) return [];
+      return formats.slice(0, 120).map((f) => ({
+        height: typeof f?.height === "number" ? f.height : void 0,
+        qualityLabel: typeof f?.qualityLabel === "string" ? f.qualityLabel : void 0,
+        contentLength: typeof f?.contentLength === "string" || typeof f?.contentLength === "number" ? String(f.contentLength) : void 0,
+        fps: typeof f?.fps === "number" ? f.fps : void 0,
+        mimeType: typeof f?.mimeType === "string" ? f.mimeType : void 0
+      }));
     }
-    function broadcastData() {
+    function sanitizeStreamingData(streamData) {
+      if (!streamData || typeof streamData !== "object") return null;
+      return {
+        formats: sanitizeStreamFormats(streamData.formats),
+        adaptiveFormats: sanitizeStreamFormats(streamData.adaptiveFormats)
+      };
+    }
+    let latestStreamData = null;
+    let latestQualityLevels = [];
+    function refreshAndBroadcast(forcePost = false) {
+      const targetOrigin = window.location.origin;
+      if (!targetOrigin || targetOrigin === "null") return;
       const res = getYouTubeStreamingData();
-      if (res.streamData || res.qualityLevels && res.qualityLevels.length > 0) {
-        syncToDOM(res.streamData, res.qualityLevels);
+      const sanitized = sanitizeStreamingData(res.streamData);
+      if (sanitized) latestStreamData = sanitized;
+      if (Array.isArray(res.qualityLevels) && res.qualityLevels.length > 0) {
+        latestQualityLevels = res.qualityLevels.filter((q) => typeof q === "string").slice(0, 32);
+      }
+      if (forcePost || latestStreamData || latestQualityLevels.length > 0) {
         window.postMessage(
           {
             type: "EDM_STREAM_DATA_RESPONSE",
-            payload: res.streamData,
-            qualityLevels: res.qualityLevels
+            payload: latestStreamData,
+            qualityLevels: latestQualityLevels
           },
-          window.location.origin
+          targetOrigin
         );
       }
-      return res;
     }
-    broadcastData();
+    refreshAndBroadcast(false);
     window.addEventListener("message", (event) => {
-      if (event.source === window && event.origin === window.location.origin && event.data?.type === "EDM_REQUEST_STREAM_DATA") {
-        const res = broadcastData();
-        window.postMessage(
-          {
-            type: "EDM_STREAM_DATA_RESPONSE",
-            payload: res.streamData,
-            qualityLevels: res.qualityLevels
-          },
-          window.location.origin
-        );
+      const targetOrigin = window.location.origin;
+      if (targetOrigin && targetOrigin !== "null" && event.source === window && event.origin === targetOrigin && event.data?.type === "EDM_REQUEST_STREAM_DATA") {
+        refreshAndBroadcast(true);
       }
     });
     window.addEventListener("yt-navigate-finish", () => {
-      setTimeout(broadcastData, 200);
-      setTimeout(broadcastData, 800);
+      latestStreamData = null;
+      latestQualityLevels = [];
+      setTimeout(() => refreshAndBroadcast(false), 200);
+      setTimeout(() => refreshAndBroadcast(false), 800);
     });
   })();
 })();

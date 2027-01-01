@@ -72,6 +72,31 @@ let reconnectTimer: any = null;
 let reconnectAttempts = 0;
 let pingInterval: any = null;
 let bypassNextDownload = false;
+const bypassUrls = new Map<string, number>();
+
+function markBypassUrl(url: string) {
+  const now = Date.now();
+  for (const [k, exp] of bypassUrls) {
+    if (exp <= now) bypassUrls.delete(k);
+  }
+  bypassUrls.set(url, now + 4000);
+}
+
+function consumeBypass(url?: string): boolean {
+  const now = Date.now();
+  if (url) {
+    const exp = bypassUrls.get(url);
+    if (exp !== undefined) {
+      bypassUrls.delete(url);
+      if (exp > now) return true;
+    }
+  }
+  if (bypassNextDownload) {
+    bypassNextDownload = false;
+    return true;
+  }
+  return false;
+}
 
 // Shared state
 let latestTasks: WsTaskItem[] = [];
@@ -90,9 +115,21 @@ let cachedMinSizeKb = 0;
 let cachedExcludedDomains: string[] = [];
 let cachedAllowedExtensions: string[] = [];
 
+let resolveSettingsHydrated!: () => void;
+const settingsReadyPromise = new Promise<void>((resolve) => {
+  resolveSettingsHydrated = resolve;
+});
+
+function markSettingsHydrated() {
+  if (!settingsHydrated) {
+    settingsHydrated = true;
+    resolveSettingsHydrated();
+  }
+}
+
 function applyCachedSettings(res: Record<string, any> | undefined) {
   if (!res) return;
-  settingsHydrated = true;
+  markSettingsHydrated();
   if ("edm_extension_enabled" in res) cachedExtEnabled = res.edm_extension_enabled !== false;
   if ("edm_interception_enabled" in res) cachedInterceptionEnabled = res.edm_interception_enabled !== false;
   if ("edm_min_size" in res) cachedMinSizeKb = Number(res.edm_min_size || 0) || 0;
@@ -125,7 +162,8 @@ chrome.storage.local.get(
     if (typeof res?.edm_theme === "string" && res.edm_theme) currentTheme = res.edm_theme;
     if (typeof res?.edm_palette === "string" && res.edm_palette) currentPalette = res.edm_palette;
     if (typeof res?.edm_font_family === "string" && res.edm_font_family) currentFontFamily = res.edm_font_family;
-    applyCachedSettings(res);
+    applyCachedSettings(res || {});
+    markSettingsHydrated();
     syncExtensionPowerBadge(cachedExtEnabled, syncActionBadge, () => cachedExtEnabled);
   }
 );
@@ -137,6 +175,66 @@ const thumbLookupPending = new Map<string, Promise<string | null>>();
 const tabMediaLocks = new Map<number, Promise<void>>();
 const knownThumbsByKey = new Map<string, string>();
 const tabUrlByTab = new Map<number, string>();
+const SW_SESSION_STATE_KEY = "edm_sw_state";
+
+function persistVolatileState() {
+  try {
+    if (!chrome.storage?.session?.set) return;
+    const prevStates: Record<string, string> = {};
+    for (const [k, v] of Array.from(previousTaskStates.entries()).slice(-200)) {
+      prevStates[k] = v;
+    }
+    const tabUrls: Array<[number, string]> = Array.from(tabUrlByTab.entries()).slice(-100);
+    const handledIds = Array.from(handledDownloadIds).slice(-500);
+    chrome.storage.session
+      .set({
+        [SW_SESSION_STATE_KEY]: {
+          latestTasks: latestTasks.slice(0, 200),
+          currentEpoch,
+          currentRev,
+          latestLifecycleState,
+          nmhBridgeActive,
+          previousTaskStates: prevStates,
+          tabUrls,
+          handledDownloadIds: handledIds,
+        },
+      })
+      .catch?.(() => {});
+  } catch {}
+}
+
+async function hydrateVolatileState() {
+  try {
+    if (!chrome.storage?.session?.get) return;
+    const res = await chrome.storage.session.get(SW_SESSION_STATE_KEY);
+    const s = res?.[SW_SESSION_STATE_KEY];
+    if (!s || typeof s !== "object") return;
+    if (Array.isArray(s.latestTasks) && latestTasks.length === 0) {
+      latestTasks = s.latestTasks;
+    }
+    if (typeof s.currentEpoch === "string" && !currentEpoch) currentEpoch = s.currentEpoch;
+    if (typeof s.currentRev === "number" && currentRev === 0) currentRev = s.currentRev;
+    if (typeof s.latestLifecycleState === "string") latestLifecycleState = s.latestLifecycleState;
+    if (typeof s.nmhBridgeActive === "boolean" && !nmhBridgeActive) nmhBridgeActive = s.nmhBridgeActive;
+    if (s.previousTaskStates && typeof s.previousTaskStates === "object" && previousTaskStates.size === 0) {
+      for (const [k, v] of Object.entries(s.previousTaskStates)) {
+        if (typeof v === "string") previousTaskStates.set(k, v);
+      }
+    }
+    if (Array.isArray(s.tabUrls) && tabUrlByTab.size === 0) {
+      for (const entry of s.tabUrls) {
+        if (Array.isArray(entry) && typeof entry[0] === "number" && typeof entry[1] === "string") {
+          tabUrlByTab.set(entry[0], entry[1]);
+        }
+      }
+    }
+    if (Array.isArray(s.handledDownloadIds)) {
+      for (const id of s.handledDownloadIds) {
+        if (typeof id === "number") handledDownloadIds.add(id);
+      }
+    }
+  } catch {}
+}
 
 function withTabMediaLock(tabId: number, fn: (list: any[]) => Promise<void> | void): Promise<void> {
   const prev = tabMediaLocks.get(tabId) || Promise.resolve();
@@ -407,6 +505,7 @@ function notifyTaskTransitions(tasks: WsTaskItem[]) {
     for (const id of previousTaskStates.keys()) {
       if (!activeIds.has(id)) previousTaskStates.delete(id);
     }
+    persistVolatileState();
   });
 }
 
@@ -436,6 +535,7 @@ async function syncTasksViaNmh() {
       scan_status: d.scan_status ?? null,
     }));
     notifyTaskTransitions(latestTasks);
+    persistVolatileState();
     notifyPopupPorts();
     if (popupPorts.size === 0 && !hasActiveTasks(latestTasks)) {
       stopNmhPolling();
@@ -510,7 +610,7 @@ async function getToken(forceRefresh = false): Promise<string> {
     return detected;
   }
 
-  return (store && store.edm_ws_token) || "ed00000000000000000000000000000000000000000000000000000000000000";
+  return "";
 }
 
 // 2. Broadcast snapshot and status to open popup ports
@@ -603,7 +703,7 @@ const bgCtx: any = {
   get currentPalette() { return currentPalette; }, set currentPalette(v) { currentPalette = v; },
   get currentFontFamily() { return currentFontFamily; }, set currentFontFamily(v) { currentFontFamily = v; },
   get currentDeletePreference() { return currentDeletePreference; }, set currentDeletePreference(v) { currentDeletePreference = v; },
-  onHandoffSettle, autoDetectAndSetToken,
+  onHandoffSettle, autoDetectAndSetToken, persistVolatileState,
   checkIfEdmRunning: () => checkIfEdmRunning(),
   connectWebSocket: (force?: boolean, tok?: string) => connectWebSocket(force, tok),
   checkNmhHealth: () => checkNmhHealth(),
@@ -669,7 +769,10 @@ registerDownloadInterception({
   decHandoffs: () => { activeHandoffsCount = Math.max(0, activeHandoffsCount - 1); },
   getBypassNextDownload: () => bypassNextDownload,
   setBypassNextDownload: (v: boolean) => { bypassNextDownload = v; },
+  markBypassUrl,
+  consumeBypass,
   getSettingsHydrated: () => settingsHydrated,
+  waitForSettingsHydrated: () => settingsReadyPromise,
   getCachedExtEnabled: () => cachedExtEnabled,
   getCachedInterceptionEnabled: () => cachedInterceptionEnabled,
   getCachedMinSizeKb: () => cachedMinSizeKb,
@@ -679,6 +782,7 @@ registerDownloadInterception({
   isSocketAuthenticated: () => socketAuthenticated,
   getSocket: () => socket,
   applyCachedSettings,
+  persistVolatileState,
   onHandoffSettle,
   sendWsCreateTask,
   wakeDesktop,
@@ -707,6 +811,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 registerRuntimeMessages({
   getBypassNextDownload: () => bypassNextDownload,
   setBypassNextDownload: (v: boolean) => { bypassNextDownload = v; },
+  markBypassUrl,
   getConnectionStatus: () => connectionStatus,
   getLatestTasks: () => latestTasks,
   getCurrentTheme: () => currentTheme,
@@ -726,6 +831,7 @@ registerRuntimeMessages({
   getToken,
   sendNmhRequest,
   autoDetectAndSetToken,
+  persistVolatileState,
   syncActionBadge,
 }, detectedMediaByTab, tabUrlByTab, tabMediaLocks);
 registerContextMenus({
@@ -750,6 +856,7 @@ chrome.notifications.onClicked.addListener((notifId) => {
 
 // Check helper status before initiating connection on worker start
 async function initOnStartup() {
+  await hydrateVolatileState();
   const pref = await chrome.storage.local.get("edm_auto_reconnect");
   if (pref && pref.edm_auto_reconnect === false) {
     connectionStatus = "asleep";

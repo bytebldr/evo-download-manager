@@ -76,7 +76,7 @@
       const rawUrl = el instanceof HTMLAnchorElement ? el.href : el.src || el.getAttribute("src") || "";
       const url = rawUrl.trim();
       if (!url || seen.has(url)) return;
-      if (!/^(https?:\/\/|magnet:)/i.test(url)) return;
+      if (!/^(https?:\/\/|ftps?:\/\/|sftp:\/\/|magnet:)/i.test(url)) return;
       seen.add(url);
       const text = (el.textContent || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 120);
       results.push({
@@ -459,6 +459,15 @@
     menu.style.backdropFilter = "blur(14px)";
     let closeMenu = null;
     signal.addEventListener("abort", () => closeMenu?.());
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.source === window && event.origin === window.location.origin && event.data?.type === "EDM_STREAM_DATA_RESPONSE" && event.data?.payload) {
+          cachedStreamData = event.data.payload;
+        }
+      },
+      { signal }
+    );
     function getCleanVideoTitle() {
       const titleEl = document.querySelector("h1.ytd-watch-metadata yt-formatted-string") || document.querySelector("h1.title yt-formatted-string") || document.querySelector("#title h1");
       if (titleEl && titleEl.textContent && titleEl.textContent.trim().length > 1) {
@@ -468,16 +477,6 @@
     }
     function extractStreamingDataFromDOM() {
       try {
-        const cacheEl = document.getElementById("edm-yt-stream-cache");
-        if (cacheEl) {
-          const streamAttr = cacheEl.getAttribute("data-stream");
-          if (streamAttr) {
-            const parsed = JSON.parse(streamAttr);
-            if (parsed?.formats || parsed?.adaptiveFormats) {
-              return parsed;
-            }
-          }
-        }
         const scripts = Array.from(document.scripts);
         for (const script of scripts) {
           const text = script.textContent;
@@ -758,8 +757,6 @@
       audioSecTitle.textContent = "Audio Only";
       menu.appendChild(audioSecTitle);
       const audioIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
-      const audioStreams = allFormats.filter((f) => f.mimeType && f.mimeType.startsWith("audio/"));
-      const m4aStream = audioStreams.find((f) => f.mimeType && f.mimeType.includes("mp4a"));
       menu.appendChild(
         createMenuItem(
           audioIcon,
@@ -776,7 +773,7 @@
           "Extract Audio (M4A)",
           "Original AAC/M4A sound stream",
           () => {
-            triggerDownload("audio#m4a", "", true);
+            triggerDownload("m4a", "", true);
           }
         )
       );
@@ -841,27 +838,17 @@
   }
 
   // src/content.ts
-  var isAltPressed = false;
-  window.addEventListener("keydown", (e) => {
-    if ((e.key === "Alt" || e.key === "Shift") && !isAltPressed) {
-      isAltPressed = true;
-      chrome.runtime.sendMessage({ action: "bypass_next" }).catch(() => {
-      });
-    }
-  });
-  window.addEventListener("keyup", (e) => {
-    if (e.key === "Alt" || e.key === "Shift") {
-      isAltPressed = false;
-    }
-  });
+  var INTERCEPTED_LINK_SCHEME_RE = /^(magnet:|ftps?:\/\/|sftp:\/\/)/i;
   window.addEventListener("click", (e) => {
+    const link = e.target?.closest?.("a");
     if (e.shiftKey || e.altKey) {
-      chrome.runtime.sendMessage({ action: "bypass_next" }).catch(() => {
-      });
+      if (link && link.href) {
+        chrome.runtime.sendMessage({ action: "bypass_next", url: link.href }).catch(() => {
+        });
+      }
       return;
     }
-    const link = e.target?.closest?.("a");
-    if (link && link.href && link.href.toLowerCase().startsWith("magnet:")) {
+    if (link && link.href && INTERCEPTED_LINK_SCHEME_RE.test(link.href)) {
       e.preventDefault();
       chrome.runtime.sendMessage({
         action: "create_task",
@@ -873,21 +860,23 @@
   }, true);
   var detectedMediaMap = /* @__PURE__ */ new Map();
   var isMediaReportPending = false;
+  var AUDIO_EXT_RE = /\.(mp3|flac|wav|m4a|aac|ogg|opus|wma)$/;
+  var IGNORED_ASSET_EXT_RE = /\.(png|jpe?g|gif|webp|svg|ico|css|js|mjs|cjs|json|map|woff2?|ttf|otf|eot)$/;
   function registerMedia(url, titleHint, type = "video", duration, quality) {
     if (!url || typeof url !== "string") return;
     if (url.startsWith("data:") || url.length < 8) return;
-    if (type === "audio") return;
     const cleanPath = url.split("?")[0].toLowerCase();
-    if (/\.(mp3|flac|wav|m4a|aac|ogg|opus|wma|png|jpe?g|gif|webp|svg|ico|css|js|ts|json|woff2?|ttf)$/.test(cleanPath)) {
+    if (IGNORED_ASSET_EXT_RE.test(cleanPath)) {
       return;
     }
     if (detectedMediaMap.has(url)) return;
+    const resolvedType = type === "audio" || AUDIO_EXT_RE.test(cleanPath) ? "audio" : type;
     const title = cleanMediaTitle(titleHint || document.title, url);
     const format = detectFormat(url);
     detectedMediaMap.set(url, {
       url,
       title,
-      type,
+      type: resolvedType,
       format,
       duration: duration && Number.isFinite(duration) ? Math.round(duration) : void 0,
       quality
@@ -941,19 +930,33 @@
         }
       });
     });
+    queryAllDeep(document, "audio").forEach((audio) => {
+      const title = audio.getAttribute("title") || audio.getAttribute("aria-label") || document.title;
+      for (const raw of [audio.currentSrc, audio.src, audio.getAttribute("data-src")]) {
+        const url = resolveUrl(raw);
+        if (url) registerMedia(url, title, "audio", audio.duration);
+      }
+      audio.querySelectorAll("source").forEach((source) => {
+        for (const raw of [source.src, source.getAttribute("data-src")]) {
+          const url = resolveUrl(raw);
+          if (url) registerMedia(url, title, "audio", audio.duration);
+        }
+      });
+    });
     document.querySelectorAll(
       "meta[property='og:video'], meta[property='og:video:url'], meta[property='og:video:secure_url'], meta[name='twitter:player:stream']"
     ).forEach((meta) => {
       const url = resolveUrl(meta.content);
-      if (url && /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v)(\?|$)/i.test(url)) {
+      if (url && /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|ts)(\?|$)/i.test(url)) {
         registerMedia(url, document.title, "video");
       }
     });
-    const videoLinkRegex = /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|flv|avi)(\?.*)?$/i;
+    const mediaLinkRegex = /\.(mp4|mkv|webm|m3u8|mpd|mov|m4v|flv|avi|ts|mp3|flac|wav|m4a|aac|ogg|opus|wma)(\?.*)?$/i;
     document.querySelectorAll("a[href]").forEach((link) => {
       const href = link.href;
-      if (videoLinkRegex.test(href)) {
-        registerMedia(href, link.innerText || link.getAttribute("title") || document.title, "video");
+      if (mediaLinkRegex.test(href)) {
+        const type = AUDIO_EXT_RE.test(href.split("?")[0].toLowerCase()) ? "audio" : "video";
+        registerMedia(href, link.innerText || link.getAttribute("title") || document.title, type);
       }
     });
   }
@@ -963,9 +966,11 @@
   cleanupFloatingBadges();
   var mutationThrottleTimer = null;
   var mutationObserver = new MutationObserver(() => {
+    if (document.visibilityState !== "visible") return;
     if (mutationThrottleTimer) return;
     mutationThrottleTimer = setTimeout(() => {
       mutationThrottleTimer = null;
+      if (document.visibilityState !== "visible") return;
       scanDOMForMedia();
       injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
     }, 350);
@@ -1008,11 +1013,38 @@
     scanDOMForMedia();
     injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
   });
-  setInterval(() => {
-    if (document.visibilityState !== "visible") return;
-    scanDOMForMedia();
-    injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
-  }, 1500);
+  var scanIntervalTimer = null;
+  function startScanInterval() {
+    if (scanIntervalTimer || document.visibilityState !== "visible") return;
+    scanIntervalTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") {
+        stopScanInterval();
+        return;
+      }
+      scanDOMForMedia();
+      injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
+    }, 1500);
+  }
+  function stopScanInterval() {
+    if (scanIntervalTimer) {
+      clearInterval(scanIntervalTimer);
+      scanIntervalTimer = null;
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      scanDOMForMedia();
+      injectYoutubePillIfNeeded(isMasterExtensionEnabled, isYoutubePillEnabled);
+      startScanInterval();
+    } else {
+      stopScanInterval();
+    }
+  });
+  window.addEventListener("pagehide", stopScanInterval);
+  window.addEventListener("pageshow", () => {
+    if (document.visibilityState === "visible") startScanInterval();
+  });
+  startScanInterval();
   window.addEventListener("yt-navigate-finish", () => {
     cleanupFloatingBadges();
     clearCachedStreamData();
@@ -1067,6 +1099,13 @@
           boxArea: Math.round(r.width * r.height)
         };
       });
+      if (list.length === 0) {
+        if (window.top !== window.self) {
+          return false;
+        }
+        setTimeout(() => sendResponse(list), 80);
+        return true;
+      }
       sendResponse(list);
       return true;
     }

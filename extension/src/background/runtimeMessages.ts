@@ -1,6 +1,8 @@
 import { compareVersions } from "../utils/version";
 import { isValidToken } from "../utils/token";
+import { isAllowedDownloadUrl, shouldAttachCookies } from "../utils/url";
 import { cleanUrl, mediaKey, resolveGroupDownloadTarget } from "./mediaHelpers";
+import { getCookiesForUrl } from "./downloadFilters";
 import { detectCurrentBrowser } from "./nmhHelpers";
 
 const PRIVILEGED_ACTIONS = new Set([
@@ -19,6 +21,7 @@ const PRIVILEGED_ACTIONS = new Set([
 export function registerRuntimeMessages(deps: any, detectedMediaByTab: Map<number, any[]>, tabUrlByTab: Map<number, string>, tabMediaLocks: Map<number, Promise<void>>) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const isExtensionSender = !_sender?.tab && _sender?.id === chrome.runtime.id;
+  const isSameExtensionSender = _sender?.id === chrome.runtime.id;
 
   if (PRIVILEGED_ACTIONS.has(msg?.action) && !isExtensionSender) {
     sendResponse({ ok: false, error: "Unauthorized sender" });
@@ -26,19 +29,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg?.type === "edm-download" && typeof msg.pageUrl === "string") {
+    if (!isSameExtensionSender) {
+      sendResponse({ ok: false, error: "Unauthorized sender" });
+      return true;
+    }
     const rawUrl = msg.pageUrl.trim();
-    if (!/^https?:\/\//i.test(rawUrl)) {
+    if (!/^https?:\/\//i.test(rawUrl) || !isAllowedDownloadUrl(rawUrl, false)) {
       sendResponse({ ok: false, error: "Invalid URL" });
       return true;
     }
     const req_id = crypto.randomUUID();
     (async () => {
+      const storeId = _sender?.tab?.cookieStoreId;
+      const cookies = shouldAttachCookies(rawUrl, isExtensionSender, _sender?.tab?.url)
+        ? await getCookiesForUrl(rawUrl, storeId)
+        : [];
       const res = await deps.sendWsCreateTask({
         type: "create_task",
         req_id,
         url: rawUrl,
-        referrer: _sender?.tab?.url || rawUrl,
+        referrer: isExtensionSender ? rawUrl : (_sender?.tab?.url || rawUrl),
         user_agent: navigator.userAgent,
+        cookies,
       });
       sendResponse(res);
     })();
@@ -52,8 +64,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg.action === "bypass_next") {
-    if (!isExtensionSender && _sender?.id !== chrome.runtime.id) {
+    if (!isSameExtensionSender) {
       sendResponse({ ok: false, error: "Unauthorized sender" });
+      return true;
+    }
+    if (typeof msg.url === "string" && isAllowedDownloadUrl(msg.url, true)) {
+      deps.markBypassUrl(msg.url.trim());
+      sendResponse({ ok: true });
+      return true;
+    }
+    if (!isExtensionSender) {
+      sendResponse({ ok: false, error: "URL-scoped bypass required" });
       return true;
     }
     deps.setBypassNextDownload(true);
@@ -219,8 +240,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.action === "create_task") {
+    if (!isSameExtensionSender) {
+      sendResponse({ ok: false, error: "Unauthorized sender" });
+      return true;
+    }
     const rawUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-    if (!/^(https?:\/\/|magnet:)/i.test(rawUrl)) {
+    if (!isAllowedDownloadUrl(rawUrl, true)) {
       sendResponse({ ok: false, error: "Invalid or unsupported URL scheme" });
       return true;
     }
@@ -233,21 +258,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const group = list.find((g) => g.key === msg.media_key);
         if (group) {
           const resolved = await resolveGroupDownloadTarget(group);
-          if (resolved.url) targetUrl = resolved.url;
+          if (resolved.url && isAllowedDownloadUrl(resolved.url, true)) {
+            targetUrl = resolved.url;
+          }
         }
       }
-      let cookies: Array<{ name: string; value: string; domain?: string; path?: string }> = [];
-      if (isExtensionSender && /^https?:\/\//i.test(targetUrl)) {
-        try {
-          const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
-          cookies = rawCookies.map((c) => ({
-            name: c.name,
-            value: c.value,
-            domain: c.domain,
-            path: c.path,
-          }));
-        } catch {}
-      }
+      const storeId = _sender?.tab?.cookieStoreId;
+      const cookies = shouldAttachCookies(targetUrl, isExtensionSender, _sender?.tab?.url)
+        ? await getCookiesForUrl(targetUrl, storeId)
+        : [];
       const res = await deps.sendWsCreateTask({
         type: "create_task",
         req_id,
@@ -263,24 +282,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.action === "media_detected") {
+    if (!isSameExtensionSender) {
+      sendResponse({ ok: false, error: "Unauthorized sender" });
+      return true;
+    }
     const tabId = _sender.tab?.id;
     if (tabId && Array.isArray(msg.media)) {
-      const videoOnly = msg.media
+      const validMedia = msg.media
         .slice(0, 50)
         .filter(
-          (m: any) => m && m.type !== "audio" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
+          (m: any) => m && typeof m.url === "string" && /^https?:\/\//i.test(m.url)
         );
       deps.withTabMediaLock(tabId, (list) => {
-        for (const m of videoOnly) {
+        for (const m of validMedia) {
           if (!m?.url) continue;
           const cleaned = cleanUrl(m.url);
           const key = mediaKey(cleaned);
+          const isAudio = m.type === "audio";
           const existing = list.find((g) => g.key === key);
           if (existing) {
             if (existing.urls.length < 20 && !existing.urls.includes(cleaned)) {
               existing.urls.push(cleaned);
             }
-            if (!existing.thumbnail) deps.scheduleFindThumb(tabId, key);
+            if (!isAudio && !existing.thumbnail) deps.scheduleFindThumb(tabId, key);
           } else {
             list.push({
               key,
@@ -292,9 +316,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               format: typeof m.format === "string" ? m.format.slice(0, 32) : undefined,
               quality: typeof m.quality === "string" ? m.quality.slice(0, 32) : undefined,
               duration: typeof m.duration === "number" && Number.isFinite(m.duration) ? m.duration : undefined,
-              tracks: [{ url: cleaned, size: m.size, kind: "video" }],
+              tracks: [{ url: cleaned, size: m.size, kind: isAudio ? "audio" : "video" }],
             });
-            deps.scheduleFindThumb(tabId, key);
+            if (!isAudio) deps.scheduleFindThumb(tabId, key);
           }
         }
       });
@@ -410,6 +434,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   try {
     chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {});
   } catch {}
+  deps.persistVolatileState?.();
   deps.syncActionBadge();
 });
 chrome.tabs.onActivated.addListener(() => {
@@ -422,6 +447,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     try {
       chrome.storage.session?.remove(`edm_media_${tabId}`).catch?.(() => {});
     } catch {}
+    deps.persistVolatileState?.();
     deps.syncActionBadge();
   }
 });

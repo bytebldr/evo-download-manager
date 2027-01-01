@@ -25,18 +25,12 @@
       }
     } catch {
     }
-    const headers = {
-      "X-EDM-Client": "extension"
-    };
-    if (typeof chrome !== "undefined" && chrome.runtime?.id) {
-      headers["X-EDM-Extension-Id"] = chrome.runtime.id;
-    }
     for (const url of LOOPBACK_TOKEN_URLS) {
       try {
         const resp = await fetch(url, {
           method: "GET",
-          headers,
-          cache: "no-store"
+          cache: "no-store",
+          redirect: "error"
         });
         if (resp.ok) {
           const data = await resp.json();
@@ -110,7 +104,73 @@
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  // src/utils/url.ts
+  function normalizeHost(hostname) {
+    return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  }
+  function isPrivateOrLoopbackHostname(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim() || /[\x00-\x1f\x7f]/.test(rawUrl)) {
+      return true;
+    }
+    try {
+      const u = new URL(rawUrl.trim());
+      if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+      const h = normalizeHost(u.hostname);
+      if (!h) return true;
+      if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h === "metadata.google.internal" || h === "metadata.goog" || h === "0:0:0:0:0:0:0:1" || h === "0:0:0:0:0:0:0:0" || /^::/.test(h) || /^f[cd][0-9a-f]{0,2}:/i.test(h) || /^fe[89ab][0-9a-f]?:/i.test(h) || /^64:ff9b:/i.test(h) || /^100::/i.test(h) || /^2001:db8:/i.test(h) || /^0\./.test(h) || /^127\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /^192\.0\.0\./.test(h) || /^198\.1[89]\./.test(h) || /^(22[4-9]|23\d|24\d|25[0-5])\./.test(h)) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  function isSafeRemoteMediaUrl(rawUrl) {
+    return !isPrivateOrLoopbackHostname(rawUrl);
+  }
+
   // src/popup/mediaView.ts
+  var MAX_THUMB_FETCH_BYTES = 512 * 1024;
+  async function readCappedArrayBuffer(res, maxBytes) {
+    const len = Number(res.headers.get("content-length") || 0);
+    if (len > maxBytes) {
+      try {
+        await res.body?.cancel();
+      } catch {
+      }
+      return null;
+    }
+    if (!res.body || typeof res.body.getReader !== "function") {
+      const buf = await res.arrayBuffer();
+      return buf.byteLength <= maxBytes ? buf : null;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {
+          });
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return merged.buffer;
+  }
   function renderMediaTab() {
     const displayMedia = this.getDisplayMediaList();
     this.syncMediaBadge();
@@ -192,19 +252,6 @@
     </div>
   `;
   }
-  function isSafeRemoteMediaUrl(raw) {
-    try {
-      const u = new URL(raw);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-      const h = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
-      if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "0.0.0.0" || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) {
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
   async function resolveBlobSourceForFrame(videoUrl) {
     try {
       if (!isSafeRemoteMediaUrl(videoUrl)) return null;
@@ -237,8 +284,12 @@
         const initUrl = new URL(mapMatch[1], playlistUrl).href;
         const segUrl = new URL(segLine.trim(), playlistUrl).href;
         if (!isSafeRemoteMediaUrl(initUrl) || !isSafeRemoteMediaUrl(segUrl)) return null;
-        const initBuf = await (await fetch(initUrl, { redirect: "error" })).arrayBuffer();
-        const segBuf = await (await fetch(segUrl, { redirect: "error" })).arrayBuffer();
+        const initRes = await fetch(initUrl, { redirect: "error" });
+        const segRes = await fetch(segUrl, { redirect: "error" });
+        if (!initRes.ok || !segRes.ok) return null;
+        const initBuf = await readCappedArrayBuffer(initRes, MAX_THUMB_FETCH_BYTES);
+        const segBuf = initBuf ? await readCappedArrayBuffer(segRes, Math.max(0, MAX_THUMB_FETCH_BYTES - initBuf.byteLength)) : null;
+        if (!initBuf || !segBuf) return null;
         const blob = new Blob([initBuf, segBuf], { type: "video/mp4" });
         return URL.createObjectURL(blob);
       }
@@ -247,21 +298,26 @@
         try {
           const igUrl = new URL(videoUrl);
           igUrl.searchParams.set("bytestart", "0");
-          igUrl.searchParams.set("byteend", "1572863");
-          const igRes = await fetch(igUrl.href);
-          if (igRes.ok) {
-            const igBuf = await igRes.arrayBuffer();
-            if (igBuf.byteLength >= 1024) {
-              return URL.createObjectURL(new Blob([igBuf], { type: "video/mp4" }));
+          igUrl.searchParams.set("byteend", String(MAX_THUMB_FETCH_BYTES - 1));
+          if (isSafeRemoteMediaUrl(igUrl.href)) {
+            const igRes = await fetch(igUrl.href, { redirect: "error" });
+            if (igRes.ok) {
+              const igBuf = await readCappedArrayBuffer(igRes, MAX_THUMB_FETCH_BYTES);
+              if (igBuf && igBuf.byteLength >= 1024) {
+                return URL.createObjectURL(new Blob([igBuf], { type: "video/mp4" }));
+              }
             }
           }
         } catch {
         }
       }
-      const res = await fetch(videoUrl, { headers: { Range: "bytes=0-1572863" } });
+      const res = await fetch(videoUrl, {
+        headers: { Range: `bytes=0-${MAX_THUMB_FETCH_BYTES - 1}` },
+        redirect: "error"
+      });
       if (!res.ok) return null;
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 1024) return null;
+      const buf = await readCappedArrayBuffer(res, MAX_THUMB_FETCH_BYTES);
+      if (!buf || buf.byteLength < 1024) return null;
       return URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
     } catch {
       return null;
@@ -325,13 +381,15 @@
         if (blobUrl) {
           frame = await decodeFromSrc(blobUrl, true);
         }
-        if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8")) {
+        if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8") && isSafeRemoteMediaUrl(videoUrl)) {
           try {
-            const fullRes = await fetch(videoUrl);
-            const len = Number(fullRes.headers.get("content-length") || 0);
-            if (fullRes.ok && (len === 0 || len <= 10 * 1024 * 1024)) {
-              const fullBlobUrl = URL.createObjectURL(new Blob([await fullRes.arrayBuffer()], { type: "video/mp4" }));
-              frame = await decodeFromSrc(fullBlobUrl, true);
+            const fullRes = await fetch(videoUrl, { redirect: "error" });
+            if (fullRes.ok) {
+              const buf = await readCappedArrayBuffer(fullRes, MAX_THUMB_FETCH_BYTES);
+              if (buf && buf.byteLength >= 1024) {
+                const fullBlobUrl = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
+                frame = await decodeFromSrc(fullBlobUrl, true);
+              }
             }
           } catch {
           }
@@ -384,6 +442,7 @@
               media_key: media.key,
               tabId: this.activeTabId,
               filename: media.title,
+              referrer: this.pageMediaMeta.pageUrl || "",
               created_at: Date.now()
             },
             (resp) => {
@@ -2214,6 +2273,9 @@
           this.activeTabId = activeTab.id;
           if (activeTab.title) {
             this.pageMediaMeta.pageTitle = activeTab.title.trim();
+          }
+          if (activeTab.url) {
+            this.pageMediaMeta.pageUrl = activeTab.url;
           }
           if (activeTab.favIconUrl) {
             this.pageMediaMeta.favIconUrl = activeTab.favIconUrl;

@@ -9,9 +9,10 @@ import {
   isAllowedExtensionFilter,
   extractFilenameFromUrl,
   getCookiesForUrl,
-  DOWNLOAD_CONTENT_TYPES,
+  isDownloadContentType,
 } from "./downloadFilters";
 import { detectCurrentBrowser } from "./nmhHelpers";
+import { isAllowedDownloadUrl } from "../utils/url";
 
 export function registerDownloadInterception(deps: any, handledDownloadIds: Set<number>, tabUrlByTab: Map<number, string>) {
 async function handoffPreemptedDownload(opts: {
@@ -22,10 +23,7 @@ async function handoffPreemptedDownload(opts: {
 }) {
   const { url, filename, referrer = "", storeId } = opts;
   const fallbackToBrowser = () => {
-    deps.setBypassNextDownload(true);
-    setTimeout(() => {
-      deps.setBypassNextDownload(false);
-    }, 4000);
+    deps.markBypassUrl(url);
     try {
       chrome.downloads.download({ url, filename });
     } catch {
@@ -37,7 +35,7 @@ async function handoffPreemptedDownload(opts: {
 
   deps.incHandoffs();
   try {
-    const cookies = await getCookiesForUrl(url, storeId);
+    const cookies = /^https?:\/\//i.test(url) ? await getCookiesForUrl(url, storeId) : [];
     const req_id = crypto.randomUUID();
     const wsReady = Boolean(deps.getSocket() && deps.getSocket().readyState === WebSocket.OPEN && deps.isSocketAuthenticated());
     const bridgeReady = deps.isNmhBridgeActive() && detectCurrentBrowser() === "firefox";
@@ -72,6 +70,20 @@ async function handoffPreemptedDownload(opts: {
       5000
     );
     if (!ack || !ack.ok) {
+      if (ack?.timedOut) {
+        // The request was already sent over an open channel; avoid starting a duplicate browser download
+        // or burning a single-use URL while desktop may still be processing/prompting.
+        console.warn("[EDM Extension] Preempted download ack timed out; skipping duplicate browser fallback.");
+        try {
+          chrome.notifications.create("edm-handoff-timeout", {
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM Confirmation Timed Out",
+            message: `Check EDM for ${filename || "your download"} before retrying in the browser.`,
+          });
+        } catch {}
+        return;
+      }
       console.warn("[EDM Extension] App rejected preempted task; falling back to browser download.");
       fallbackToBrowser();
     }
@@ -110,6 +122,7 @@ function handleInterceptedDownload(
     if (first !== undefined) handledDownloadIds.delete(first);
   }
   if (url) markUrlIntercepted(url);
+  deps.persistVolatileState?.();
 
   markIncremented?.();
   deps.incHandoffs();
@@ -146,16 +159,15 @@ function handleInterceptedDownload(
       }
     }
 
-    // 2. Shift-click / Alt bypass
-    if (deps.getBypassNextDownload()) {
-      deps.setBypassNextDownload(false);
+    // 2. Shift-click / Alt-click bypass (URL-scoped; also check original pre-redirect URL)
+    if (deps.consumeBypass(url) || (item.url && item.url !== url && deps.consumeBypass(item.url))) {
       if (isFallbackOnCreated) await safeDownloadResume(item.id);
       safeSuggest();
       return;
     }
 
-    // 3. Skip non-http(s) URLs
-    if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+    // 3. Skip unsupported schemes (allow http/https/ftp/ftps/sftp; never file:)
+    if (!url || !isAllowedDownloadUrl(url, false)) {
       if (isFallbackOnCreated) await safeDownloadResume(item.id);
       safeSuggest();
       return;
@@ -187,7 +199,9 @@ function handleInterceptedDownload(
       return;
     }
 
-    const cookies = await getCookiesForUrl(url, (item as any).cookieStoreId);
+    const cookies = /^https?:\/\//i.test(url)
+      ? await getCookiesForUrl(url, (item as any).cookieStoreId)
+      : [];
 
     const referrer = item.referrer || "";
     const userAgent = navigator.userAgent;
@@ -238,8 +252,21 @@ function handleInterceptedDownload(
         await safeDownloadCancel(item.id);
         await safeDownloadErase({ id: item.id });
         safeSuggest();
+      } else if (ack?.timedOut) {
+        // Avoid spawning a duplicate download if desktop received the task and is slow to ack.
+        console.warn("[EDM Extension] create_task ack timed out; leaving browser download paused.");
+        await safeDownloadPause(item.id);
+        try {
+          chrome.notifications.create("edm-handoff-timeout", {
+            type: "basic",
+            iconUrl: "logo.png",
+            title: "EDM Confirmation Timed Out",
+            message: `Check EDM for ${filename || "your download"} before resuming in the browser.`,
+          });
+        } catch {}
+        safeSuggest();
       } else {
-        console.warn("[EDM Extension] App rejected task or ack timeout. Calling suggest for normal browser download.");
+        console.warn("[EDM Extension] App rejected task. Calling suggest for normal browser download.");
         await safeDownloadResume(item.id);
         safeSuggest();
       }
@@ -303,70 +330,103 @@ if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === 
   // Firefox lacks downloads.onDeterminingFilename, so preempt HTTP(S) downloads via blocking
   // webRequest.onHeadersReceived before Firefox opens its download panel or writes temp bytes.
   if (chrome.webRequest?.onHeadersReceived) {
+    const parseDownloadHeaders = (details: any) => {
+      let contentType = "";
+      let contentDisposition = "";
+      let contentLength = 0;
+      let dispFilename: string | undefined;
+      for (const h of details.responseHeaders || []) {
+        const name = h.name.toLowerCase();
+        const val = h.value || "";
+        if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
+        else if (name === "content-disposition") {
+          contentDisposition = val.toLowerCase();
+          const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
+          if (m && m[1]) {
+            try {
+              dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
+            } catch {
+              dispFilename = m[1].trim().split(/[\\/]/).pop();
+            }
+          }
+        } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+      }
+      return {
+        contentType,
+        contentLength,
+        dispFilename,
+        isAttachment: /\battachment\b/.test(contentDisposition),
+        isBinaryMime: isDownloadContentType(contentType),
+      };
+    };
+
+    const evaluateAndPreempt = (details: any, parsed: ReturnType<typeof parseDownloadHeaders>) => {
+      if (!deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) return undefined;
+      const url = details.url;
+      if (wasRecentlyIntercepted(url)) return undefined;
+      if (deps.consumeBypass(url)) return undefined;
+      if (isDomainExcluded(url, deps.getCachedExcludedDomains())) return undefined;
+
+      const filename = parsed.dispFilename || extractFilenameFromUrl(url);
+      const isTorrent =
+        parsed.contentType === "application/x-bittorrent" ||
+        Boolean(filename && filename.toLowerCase().endsWith(".torrent")) ||
+        url.toLowerCase().split("?")[0].endsWith(".torrent");
+
+      if (
+        !isTorrent &&
+        deps.getCachedMinSizeKb() > 0 &&
+        parsed.contentLength > 0 &&
+        parsed.contentLength < deps.getCachedMinSizeKb() * 1024
+      ) {
+        return undefined;
+      }
+      if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) return undefined;
+
+      markUrlIntercepted(url);
+      const referrer =
+        details.documentUrl ||
+        details.originUrl ||
+        (details.tabId >= 0 ? tabUrlByTab.get(details.tabId) : "") ||
+        "";
+      handoffPreemptedDownload({
+        url,
+        filename,
+        referrer,
+        storeId: details.cookieStoreId,
+      });
+      return { cancel: true };
+    };
+
     chrome.webRequest.onHeadersReceived.addListener(
       (details) => {
-        // Wait until storage settings hydrate on cold wake before synchronously cancelling requests.
-        if (!deps.getSettingsHydrated() || !deps.getCachedExtEnabled() || !deps.getCachedInterceptionEnabled()) return;
         if (details.method !== "GET" || details.statusCode < 200 || details.statusCode >= 300) return;
         if (details.statusCode === 204 || details.statusCode === 205) return;
         const url = details.url;
         if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
         if (wasRecentlyIntercepted(url)) return;
-        if (deps.getBypassNextDownload()) {
-          deps.setBypassNextDownload(false);
-          return;
-        }
-        if (isDomainExcluded(url, deps.getCachedExcludedDomains())) return;
 
-        let contentType = "";
-        let contentDisposition = "";
-        let contentLength = 0;
-        let dispFilename: string | undefined;
-        for (const h of details.responseHeaders || []) {
-          const name = h.name.toLowerCase();
-          const val = h.value || "";
-          if (name === "content-type") contentType = val.split(";")[0].trim().toLowerCase();
-          else if (name === "content-disposition") {
-            contentDisposition = val.toLowerCase();
-            const m = /filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i.exec(val);
-            if (m && m[1]) {
-              try {
-                dispFilename = decodeURIComponent(m[1]).trim().split(/[\\/]/).pop();
-              } catch {
-                dispFilename = m[1].trim().split(/[\\/]/).pop();
-              }
-            }
-          } else if (name === "content-length") contentLength = parseInt(val, 10) || 0;
+        const parsed = parseDownloadHeaders(details);
+        if (!parsed.isAttachment && !parsed.isBinaryMime) return;
+
+        // On Firefox cold wake, wait briefly for storage settings hydration so valid downloads are
+        // not silently dropped; fail open on timeout/error to preserve single-use URLs.
+        if (!deps.getSettingsHydrated()) {
+          const waitFn = typeof deps.waitForSettingsHydrated === "function"
+            ? deps.waitForSettingsHydrated()
+            : Promise.resolve();
+          return Promise.race([
+            waitFn,
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ])
+            .then(() => {
+              if (!deps.getSettingsHydrated()) return undefined;
+              return evaluateAndPreempt(details, parsed);
+            })
+            .catch(() => undefined);
         }
 
-        const isAttachment = /\battachment\b/.test(contentDisposition);
-        const isBinaryMime = DOWNLOAD_CONTENT_TYPES.has(contentType);
-        if (!isAttachment && !isBinaryMime) return;
-
-        const filename = dispFilename || extractFilenameFromUrl(url);
-        const isTorrent =
-          contentType === "application/x-bittorrent" ||
-          Boolean(filename && filename.toLowerCase().endsWith(".torrent")) ||
-          url.toLowerCase().split("?")[0].endsWith(".torrent");
-
-        if (!isTorrent && deps.getCachedMinSizeKb() > 0 && contentLength > 0 && contentLength < deps.getCachedMinSizeKb() * 1024) {
-          return;
-        }
-        if (!isAllowedExtensionFilter(filename, deps.getCachedAllowedExtensions())) return;
-
-        markUrlIntercepted(url);
-        const referrer =
-          (details as any).documentUrl ||
-          (details as any).originUrl ||
-          (details.tabId >= 0 ? tabUrlByTab.get(details.tabId) : "") ||
-          "";
-        handoffPreemptedDownload({
-          url,
-          filename,
-          referrer,
-          storeId: (details as any).cookieStoreId,
-        });
-        return { cancel: true };
+        return evaluateAndPreempt(details, parsed);
       },
       { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] },
       ["blocking", "responseHeaders"]
@@ -387,13 +447,5 @@ if (onDeterminingFilenameApi && typeof onDeterminingFilenameApi.addListener === 
     handleInterceptedDownload(item, safeDone);
   });
 }
-
-const DEFAULT_ICON_PATHS = {
-  16: "icons/icon-16.png",
-  32: "icons/icon-32.png",
-  48: "icons/icon-48.png",
-  128: "icons/icon-128.png",
-};
-let cachedOffIconImageData: Record<number, ImageData> | null = null;
 
 }

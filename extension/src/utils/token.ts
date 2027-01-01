@@ -35,20 +35,13 @@ export async function autoDetectToken(): Promise<string | null> {
     }
   } catch {}
 
-  // 2. Try HTTP loopback endpoints
-  const headers: Record<string, string> = {
-    "X-EDM-Client": "extension",
-  };
-  if (typeof chrome !== "undefined" && chrome.runtime?.id) {
-    headers["X-EDM-Extension-Id"] = chrome.runtime.id;
-  }
-
+  // 2. Try HTTP loopback endpoints (no custom headers to avoid unnecessary CORS preflight)
   for (const url of LOOPBACK_TOKEN_URLS) {
     try {
       const resp = await fetch(url, {
         method: "GET",
-        headers,
         cache: "no-store",
+        redirect: "error",
       });
       if (resp.ok) {
         const data = await resp.json();

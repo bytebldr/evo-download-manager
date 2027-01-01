@@ -236,28 +236,25 @@ async function checkIfEdmRunning(): Promise<{ running: boolean; token?: string }
   }
 
   // 1. Direct HTTP loopback check on port 14370 (fastest, 100% reliable when desktop app is alive)
+  // Avoid custom headers so Chromium does not trigger an unnecessary CORS preflight on /token.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 600);
   try {
-    const extId = d.getActiveExtId();
-    const headers = {
-      "X-EDM-Client": "extension",
-      "X-EDM-Extension-Id": extId,
-    };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 600);
     const resp = await fetch("http://127.0.0.1:14370/token", {
       method: "GET",
-      headers,
       signal: ctrl.signal,
       cache: "no-store",
+      redirect: "error",
     });
-    clearTimeout(timer);
     if (resp.ok) {
       const data = await resp.json();
       if (data && data.token && typeof data.token === "string" && data.token.length >= 32) {
         return { running: true, token: data.token };
       }
     }
-  } catch {}
+  } catch {} finally {
+    clearTimeout(timer);
+  }
 
   if (detectCurrentBrowser() === "firefox") {
     return { running: false };

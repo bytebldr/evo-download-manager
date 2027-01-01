@@ -1,5 +1,4 @@
-﻿import { formatBytes } from "./mediaUtils";
-import { ensureYoutubeCustomStyles } from "./youtubeStyles";
+﻿import { ensureYoutubeCustomStyles } from "./youtubeStyles";
 import { openSmartMenu } from "./smartMenu";
 let pillAbortController: AbortController | null = null;
 
@@ -124,6 +123,22 @@ export function injectYoutubePillIfNeeded(
   let closeMenu: (() => void) | null = null;
   signal.addEventListener("abort", () => closeMenu?.());
 
+  // Receive in-memory sanitized stream updates posted by yt-main.ts without DOM attributes.
+  window.addEventListener(
+    "message",
+    (event: MessageEvent) => {
+      if (
+        event.source === window &&
+        event.origin === window.location.origin &&
+        event.data?.type === "EDM_STREAM_DATA_RESPONSE" &&
+        event.data?.payload
+      ) {
+        cachedStreamData = event.data.payload;
+      }
+    },
+    { signal }
+  );
+
   function getCleanVideoTitle(): string {
     const titleEl =
       document.querySelector("h1.ytd-watch-metadata yt-formatted-string") ||
@@ -137,19 +152,7 @@ export function injectYoutubePillIfNeeded(
 
   function extractStreamingDataFromDOM(): any {
     try {
-      // 1. Check if yt-main.js cached data in DOM
-      const cacheEl = document.getElementById("edm-yt-stream-cache");
-      if (cacheEl) {
-        const streamAttr = cacheEl.getAttribute("data-stream");
-        if (streamAttr) {
-          const parsed = JSON.parse(streamAttr);
-          if (parsed?.formats || parsed?.adaptiveFormats) {
-            return parsed;
-          }
-        }
-      }
-
-      // 2. Scan document.scripts for embedded player response (Synchronous, zero CSP violation)
+      // Scan document.scripts for embedded player response (Synchronous, zero CSP violation)
       const scripts = Array.from(document.scripts);
       for (const script of scripts) {
         const text = script.textContent;
@@ -484,9 +487,6 @@ export function injectYoutubePillIfNeeded(
 
     const audioIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
 
-    const audioStreams = allFormats.filter((f) => f.mimeType && f.mimeType.startsWith("audio/"));
-    const m4aStream = audioStreams.find((f) => f.mimeType && f.mimeType.includes("mp4a"));
-
     menu.appendChild(
       createMenuItem(
         audioIcon,
@@ -504,7 +504,7 @@ export function injectYoutubePillIfNeeded(
         "Extract Audio (M4A)",
         "Original AAC/M4A sound stream",
         () => {
-          triggerDownload("audio#m4a", "", true);
+          triggerDownload("m4a", "", true);
         }
       )
     );

@@ -9,7 +9,7 @@ export function createWsActions(d: any, pendingAcks: Map<string, any>) {
   referrer?: string;
   user_agent?: string;
   filename?: string;
-}, timeoutMs = 5000): Promise<{ ok: boolean; id?: string; error?: string }> {
+}, timeoutMs = 5000): Promise<{ ok: boolean; id?: string; error?: string; timedOut?: boolean }> {
   const sendViaNmh = async (): Promise<{ ok: boolean; id?: string; error?: string }> => {
     const nmhCookies = (payload.cookies || []).map((c) => ({
       name: c.name,
@@ -59,7 +59,7 @@ export function createWsActions(d: any, pendingAcks: Map<string, any>) {
 
     const timer = setTimeout(() => {
       pendingAcks.delete(payload.req_id);
-      resolve({ ok: false, error: "Timeout waiting for EDM desktop ack" });
+      resolve({ ok: false, error: "Timeout waiting for EDM desktop ack", timedOut: true });
     }, timeoutMs);
 
     pendingAcks.set(payload.req_id, { resolve, timer });

@@ -41,6 +41,13 @@ async function connectWebSocket(force = false, overrideToken?: string) {
     return;
   }
 
+  if (!isValidToken(token)) {
+    d.lastWsError = "no_valid_token";
+    d.connectionStatus = "asleep";
+    d.notifyPopupPorts();
+    return;
+  }
+
   d.disconnectSocket();
 
   let ws: WebSocket;
@@ -164,6 +171,9 @@ async function connectWebSocket(force = false, overrideToken?: string) {
 
           if (tasksUpdated && Array.isArray(d.latestTasks)) {
             d.notifyTaskTransitions(d.latestTasks);
+            d.persistVolatileState?.();
+          } else if (epoch !== d.currentEpoch) {
+            d.persistVolatileState?.();
           }
           if (data.theme) {
             d.currentTheme = data.theme;
@@ -201,6 +211,7 @@ async function connectWebSocket(force = false, overrideToken?: string) {
               d.currentRev = data.rev;
             }
             d.latestTasks = d.latestTasks.filter((t) => t.id !== data.id);
+            d.persistVolatileState?.();
             d.notifyPopupPorts();
           }
           break;

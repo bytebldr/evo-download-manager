@@ -1,4 +1,46 @@
 import { setSafeHtml, appendSvgMarkup, SVG_ICONS, CATEGORY_SVGS, formatBytes, escapeHtml, sanitizeUrl } from "./helpers";
+import { isSafeRemoteMediaUrl } from "../utils/url";
+
+const MAX_THUMB_FETCH_BYTES = 512 * 1024;
+
+async function readCappedArrayBuffer(res: Response, maxBytes: number): Promise<ArrayBuffer | null> {
+  const len = Number(res.headers.get("content-length") || 0);
+  if (len > maxBytes) {
+    try {
+      await res.body?.cancel();
+    } catch {}
+    return null;
+  }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const buf = await res.arrayBuffer();
+    return buf.byteLength <= maxBytes ? buf : null;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged.buffer;
+}
 
 export function renderMediaTab(this: any): string {
   const displayMedia = this.getDisplayMediaList();
@@ -117,31 +159,6 @@ export function renderMediaTab(this: any): string {
   `;
 }
 
-function isSafeRemoteMediaUrl(raw: string): boolean {
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    const h = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
-    if (
-      h === "localhost" ||
-      h.endsWith(".localhost") ||
-      h.endsWith(".internal") ||
-      h === "0.0.0.0" ||
-      h === "::1" ||
-      /^127\./.test(h) ||
-      /^10\./.test(h) ||
-      /^192\.168\./.test(h) ||
-      /^169\.254\./.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function resolveBlobSourceForFrame(this: any, videoUrl: string): Promise<string | null> {
   try {
     if (!isSafeRemoteMediaUrl(videoUrl)) return null;
@@ -175,8 +192,12 @@ export async function resolveBlobSourceForFrame(this: any, videoUrl: string): Pr
       const initUrl = new URL(mapMatch[1], playlistUrl).href;
       const segUrl = new URL(segLine.trim(), playlistUrl).href;
       if (!isSafeRemoteMediaUrl(initUrl) || !isSafeRemoteMediaUrl(segUrl)) return null;
-      const initBuf = await (await fetch(initUrl, { redirect: "error" })).arrayBuffer();
-      const segBuf = await (await fetch(segUrl, { redirect: "error" })).arrayBuffer();
+      const initRes = await fetch(initUrl, { redirect: "error" });
+      const segRes = await fetch(segUrl, { redirect: "error" });
+      if (!initRes.ok || !segRes.ok) return null;
+      const initBuf = await readCappedArrayBuffer(initRes, MAX_THUMB_FETCH_BYTES);
+      const segBuf = initBuf ? await readCappedArrayBuffer(segRes, Math.max(0, MAX_THUMB_FETCH_BYTES - initBuf.byteLength)) : null;
+      if (!initBuf || !segBuf) return null;
       const blob = new Blob([initBuf, segBuf], { type: "video/mp4" });
       return URL.createObjectURL(blob);
     }
@@ -186,21 +207,26 @@ export async function resolveBlobSourceForFrame(this: any, videoUrl: string): Pr
       try {
         const igUrl = new URL(videoUrl);
         igUrl.searchParams.set("bytestart", "0");
-        igUrl.searchParams.set("byteend", "1572863");
-        const igRes = await fetch(igUrl.href);
-        if (igRes.ok) {
-          const igBuf = await igRes.arrayBuffer();
-          if (igBuf.byteLength >= 1024) {
-            return URL.createObjectURL(new Blob([igBuf], { type: "video/mp4" }));
+        igUrl.searchParams.set("byteend", String(MAX_THUMB_FETCH_BYTES - 1));
+        if (isSafeRemoteMediaUrl(igUrl.href)) {
+          const igRes = await fetch(igUrl.href, { redirect: "error" });
+          if (igRes.ok) {
+            const igBuf = await readCappedArrayBuffer(igRes, MAX_THUMB_FETCH_BYTES);
+            if (igBuf && igBuf.byteLength >= 1024) {
+              return URL.createObjectURL(new Blob([igBuf], { type: "video/mp4" }));
+            }
           }
         }
       } catch {}
     }
-    // For MP4 / fbcdn segmented streams, fetch first 1.5MB via extension <all_urls> (bypasses CORS tainting)
-    const res = await fetch(videoUrl, { headers: { Range: "bytes=0-1572863" } });
+    // For MP4 / fbcdn segmented streams, fetch up to 512 KiB via extension <all_urls> (bypasses CORS tainting)
+    const res = await fetch(videoUrl, {
+      headers: { Range: `bytes=0-${MAX_THUMB_FETCH_BYTES - 1}` },
+      redirect: "error",
+    });
     if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength < 1024) return null;
+    const buf = await readCappedArrayBuffer(res, MAX_THUMB_FETCH_BYTES);
+    if (!buf || buf.byteLength < 1024) return null;
     return URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
   } catch {
     return null;
@@ -269,14 +295,16 @@ export function extractFirstFrameFromUrl(this: any, videoUrl: string) {
       if (blobUrl) {
         frame = await decodeFromSrc(blobUrl, true);
       }
-      // Fallback for moov-at-end MP4s (<10MB) where Range 0..1.5MB lacks metadata
-      if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8")) {
+      // Fallback for small moov-at-end MP4s (capped at 512 KiB to protect popup memory)
+      if (!frame && !videoUrl.split("?")[0].toLowerCase().endsWith(".m3u8") && isSafeRemoteMediaUrl(videoUrl)) {
         try {
-          const fullRes = await fetch(videoUrl);
-          const len = Number(fullRes.headers.get("content-length") || 0);
-          if (fullRes.ok && (len === 0 || len <= 10 * 1024 * 1024)) {
-            const fullBlobUrl = URL.createObjectURL(new Blob([await fullRes.arrayBuffer()], { type: "video/mp4" }));
-            frame = await decodeFromSrc(fullBlobUrl, true);
+          const fullRes = await fetch(videoUrl, { redirect: "error" });
+          if (fullRes.ok) {
+            const buf = await readCappedArrayBuffer(fullRes, MAX_THUMB_FETCH_BYTES);
+            if (buf && buf.byteLength >= 1024) {
+              const fullBlobUrl = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
+              frame = await decodeFromSrc(fullBlobUrl, true);
+            }
           }
         } catch {}
       }
@@ -331,6 +359,7 @@ export function attachMediaEvents(this: any) {
             media_key: media.key,
             tabId: this.activeTabId,
             filename: media.title,
+            referrer: this.pageMediaMeta.pageUrl || "",
             created_at: Date.now(),
           },
           (resp) => {

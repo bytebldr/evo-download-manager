@@ -45,6 +45,7 @@ class PopupController {
   private activeTabId?: number;
   private pageMediaMeta: {
     pageTitle?: string;
+    pageUrl?: string;
     poster?: string;
     favIconUrl?: string;
     windowId?: number;
@@ -403,6 +404,9 @@ class PopupController {
         this.activeTabId = activeTab.id;
         if (activeTab.title) {
           this.pageMediaMeta.pageTitle = activeTab.title.trim();
+        }
+        if (activeTab.url) {
+          this.pageMediaMeta.pageUrl = activeTab.url;
         }
         if (activeTab.favIconUrl) {
           this.pageMediaMeta.favIconUrl = activeTab.favIconUrl;

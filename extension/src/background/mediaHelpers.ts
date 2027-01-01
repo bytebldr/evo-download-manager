@@ -1,3 +1,7 @@
+import { isPrivateOrLoopbackHostname } from "../utils/url";
+
+export { isPrivateOrLoopbackHostname };
+
 export function cleanUrl(raw: string): string {
   try {
     const u = new URL(raw);
@@ -73,36 +77,6 @@ export function scoreVideoQuality(url: string, vencodeTag: string, size: number)
   return { score, label: res >= 144 ? `${res}p` : undefined };
 }
 
-export function isPrivateOrLoopbackHostname(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (
-      h === "localhost" ||
-      h === "0.0.0.0" ||
-      h === "::1" ||
-      h.endsWith(".localhost") ||
-      h.endsWith(".internal") ||
-      h === "metadata.google.internal" ||
-      /^127\./.test(h) ||
-      /^10\./.test(h) ||
-      /^192\.168\./.test(h) ||
-      /^169\.254\./.test(h) ||
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
-      /^::ffff:/i.test(h) ||
-      /^f[cd][0-9a-f]{2}:/i.test(h) ||
-      /^fe80:/i.test(h)
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return true;
-  }
-}
-
 export async function toThumb(src: string): Promise<string> {
   if (src.startsWith("data:")) return src;
   if (src.startsWith("blob:")) throw new Error("blob poster unreachable from SW");
@@ -148,8 +122,9 @@ export async function resolveGroupDownloadTarget(group: any): Promise<{ url: str
   const hlsUrls = urls.filter((u) => /\.m3u8(\?|$)/i.test(u.split("?")[0]) || group?.format?.includes("HLS"));
   if (hlsUrls.length > 1) {
     for (const candidate of hlsUrls.slice(0, 6)) {
+      if (isPrivateOrLoopbackHostname(candidate)) continue;
       try {
-        const res = await fetch(candidate);
+        const res = await fetch(candidate, { redirect: "error" });
         if (res.ok) {
           const text = await res.text();
           if (text.includes("#EXT-X-STREAM-INF")) return { url: candidate };

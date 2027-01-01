@@ -173,11 +173,11 @@
   let enabled = true;
   let pending = false;
   function schedule() {
-    if (!enabled || pending) return;
+    if (!enabled || pending || document.visibilityState !== "visible") return;
     pending = true;
     setTimeout(() => {
       pending = false;
-      if (!enabled) return;
+      if (!enabled || document.visibilityState !== "visible") return;
       try {
         inject();
       } catch (err) {
@@ -186,22 +186,63 @@
     }, 250);
   }
 
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  function startPolling() {
+    if (pollTimer || !enabled || document.visibilityState !== "visible") return;
+    pollTimer = setInterval(() => {
+      if (!enabled || document.visibilityState !== "visible") {
+        stopPolling();
+        return;
+      }
+      schedule();
+    }, 1500); // shadow root changes don't reach the observer
+  }
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   try {
     chrome.storage.local.get(["edm_extension_enabled"], (res) => {
       enabled = res?.edm_extension_enabled !== false;
-      if (!enabled) document.querySelectorAll(TAG).forEach((el) => el.remove());
-      else schedule();
+      if (!enabled) {
+        stopPolling();
+        document.querySelectorAll(TAG).forEach((el) => el.remove());
+      } else {
+        schedule();
+        startPolling();
+      }
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === "local" && changes.edm_extension_enabled) {
         enabled = changes.edm_extension_enabled.newValue !== false;
-        if (!enabled) document.querySelectorAll(TAG).forEach((el) => el.remove());
-        else schedule();
+        if (!enabled) {
+          stopPolling();
+          document.querySelectorAll(TAG).forEach((el) => el.remove());
+        } else {
+          schedule();
+          startPolling();
+        }
       }
     });
   } catch {}
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && enabled) {
+      schedule();
+      startPolling();
+    } else {
+      stopPolling();
+    }
+  });
+  window.addEventListener("pagehide", stopPolling);
+  window.addEventListener("pageshow", () => {
+    if (document.visibilityState === "visible" && enabled) startPolling();
+  });
+
   new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(schedule, 1500); // shadow root changes don't reach the observer
+  startPolling();
   schedule();
 })();
