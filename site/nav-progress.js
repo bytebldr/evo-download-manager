@@ -8,15 +8,25 @@
 
   let targetRatio = 0;
   let lerpedRatio = 0;
+  let rafId = null;
+
+  function scheduleRender() {
+    if (rafId === null) {
+      rafId = requestAnimationFrame(render);
+    }
+  }
 
   function readTarget() {
     const docHeight = document.documentElement.scrollHeight - window.innerHeight;
     targetRatio = docHeight > 0 ? Math.min(1, Math.max(0, window.scrollY / docHeight)) : 0;
+    scheduleRender();
   }
 
   function render() {
+    rafId = null;
     lerpedRatio += (targetRatio - lerpedRatio) * (reducedMotion ? 1 : 0.12);
-    if (Math.abs(targetRatio - lerpedRatio) < 0.0002) lerpedRatio = targetRatio;
+    const settled = Math.abs(targetRatio - lerpedRatio) < 0.0002;
+    if (settled) lerpedRatio = targetRatio;
 
     const curBytes = Math.floor(lerpedRatio * MAX_BYTES);
     offsetEl.textContent = '0x' + curBytes.toString(16).toUpperCase().padStart(8, '0');
@@ -28,12 +38,14 @@
       seg.style.width = `${localFill}%`;
     });
 
-    requestAnimationFrame(render);
+    if (!settled) {
+      scheduleRender();
+    }
   }
 
   window.addEventListener('scroll', readTarget, { passive: true });
   window.addEventListener('resize', readTarget, { passive: true });
   readTarget();
   lerpedRatio = targetRatio;
-  requestAnimationFrame(render);
+  scheduleRender();
 })();

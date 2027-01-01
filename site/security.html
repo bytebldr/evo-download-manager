@@ -154,6 +154,10 @@
           <p class="mt-2 text-sm text-muted leading-relaxed">Workers send <code class="font-mono-tech">Accept-Encoding: identity</code> and only write ranged responses when status is <code class="font-mono-tech">206</code> and <code class="font-mono-tech">Content-Range</code> matches exactly. Extension UI scripts avoid dynamic <code class="font-mono-tech">innerHTML</code> injection and pass Firefox AMO validation with 0 errors and 0 warnings.</p>
         </div>
         <div class="p-6">
+          <h2 class="font-display text-lg font-bold text-ink">Release Integrity &amp; Signing Status</h2>
+          <p class="mt-2 text-sm text-muted leading-relaxed">In-app updates verify HTTPS-only release URLs, pinned DNS resolution, version monotonicity, size caps, and <code class="font-mono-tech">SHA256SUMS</code>/<code class="font-mono-tech">.sha256</code> checksums. Windows installers are currently unsigned (SmartScreen warns on first launch) and do not yet verify a pinned Ed25519/minisign public key.</p>
+        </div>
+        <div class="p-6">
           <h2 class="font-display text-lg font-bold text-ink">Reporting Vulnerabilities</h2>
           <p class="mt-2 text-sm text-muted leading-relaxed">Please report security issues responsibly through <a href="https://github.com/bytebldr/evo-download-manager/security/advisories" class="underline underline-offset-4 hover:text-ink">GitHub Security Advisories</a> (or <a href="https://github.com/bytebldr/evo-download-manager/issues" class="underline underline-offset-4 hover:text-ink">GitHub Issues</a> for non-sensitive bugs).</p>
         </div>

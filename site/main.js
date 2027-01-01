@@ -267,6 +267,10 @@
       let lastFrameTime = performance.now();
 
       function animate(now) {
+        if (document.hidden) {
+          requestAnimationFrame(animate);
+          return;
+        }
         const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
         lastFrameTime = now;
 
@@ -279,8 +283,8 @@
         // Update Top Telemetry Bar
         const maxBytes = 2899102924; // 2.70 GB
         const curBytes = Math.floor(lerpedScrollRatio * maxBytes);
-        navByteOffset.textContent = '0x' + curBytes.toString(16).toUpperCase().padStart(8, '0');
-        navBytePct.textContent = `${(lerpedScrollRatio * 100).toFixed(1)}% · ${(lerpedScrollRatio * 2.7).toFixed(2)} GB / 2.70 GB`;
+        if (navByteOffset) navByteOffset.textContent = '0x' + curBytes.toString(16).toUpperCase().padStart(8, '0');
+        if (navBytePct) navBytePct.textContent = `${(lerpedScrollRatio * 100).toFixed(1)}% · ${(lerpedScrollRatio * 2.7).toFixed(2)} GB / 2.70 GB`;
 
         navSegments.forEach((seg, idx) => {
           const localFill = Math.min(1, Math.max(0, (lerpedScrollRatio * 1.15) - idx * 0.03)) * 100;
@@ -307,18 +311,20 @@
 
 
         // Update Stage 04 Telemetry Chart
-        if (!telPaused && !reducedMotion) {
-          chartTick++;
-          if (chartTick % 12 === 0) {
-            const nextVal = Math.max(11, Math.min(32, 21 + Math.sin(chartTick * 0.08) * 6 + (Math.random() - 0.5) * 5));
-            chartPoints.shift();
-            chartPoints.push(nextVal);
-            const speedStr = `${nextVal.toFixed(1)} MB/s`;
-            telRateTop.textContent = speedStr;
-            telDlSpeed.textContent = speedStr;
+        if (telCanvas && telCtx) {
+          if (!telPaused && !reducedMotion) {
+            chartTick++;
+            if (chartTick % 12 === 0) {
+              const nextVal = Math.max(11, Math.min(32, 21 + Math.sin(chartTick * 0.08) * 6 + (Math.random() - 0.5) * 5));
+              chartPoints.shift();
+              chartPoints.push(nextVal);
+              const speedStr = `${nextVal.toFixed(1)} MB/s`;
+              if (telRateTop) telRateTop.textContent = speedStr;
+              if (telDlSpeed) telDlSpeed.textContent = speedStr;
+            }
           }
+          drawTelemetryChart();
         }
-        drawTelemetryChart();
 
         requestAnimationFrame(animate);
       }
