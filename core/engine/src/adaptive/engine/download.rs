@@ -562,26 +562,38 @@ impl AdaptiveEngine {
                     task.id,
                     existing_segments.len()
                 );
+                let max_resumed = controller.effective_max_connections().max(1);
+                let mut spawned_resumed = 0u32;
                 for s in existing_segments {
                     if s.pos > s.start {
                         range_set.add(s.start, s.pos.saturating_sub(1));
                     }
                     if s.pos <= s.end {
-                        scheduler.spawn_worker_at(
-                            probe.final_url.clone(),
-                            s.start,
-                            s.end,
-                            s.pos,
-                            probe.etag.clone(),
-                            effective_cookies.clone(),
-                            effective_referer.clone(),
-                            task.user_agent.clone(),
-                            worker_client.clone(),
-                            writer_tx.clone(),
-                            task.limiter.clone(),
-                            event_tx.clone(),
-                        );
+                        if spawned_resumed < max_resumed {
+                            scheduler.spawn_worker_at(
+                                probe.final_url.clone(),
+                                s.start,
+                                s.end,
+                                s.pos,
+                                probe.etag.clone(),
+                                effective_cookies.clone(),
+                                effective_referer.clone(),
+                                task.user_agent.clone(),
+                                worker_client.clone(),
+                                writer_tx.clone(),
+                                task.limiter.clone(),
+                                event_tx.clone(),
+                            );
+                            spawned_resumed += 1;
+                        } else {
+                            // Keep extra fragmented paused ranges queued instead of spawning excess sockets.
+                            scheduler.return_range(s.pos, s.end);
+                        }
                     }
+                }
+                if spawned_resumed > 0 {
+                    controller.sync_resumed_connections(spawned_resumed);
+                    scheduler.set_target_connections(controller.current_connections());
                 }
                 total_downloaded = range_set.total_covered_bytes();
             } else if task.config.auto_scale && is_resumable {

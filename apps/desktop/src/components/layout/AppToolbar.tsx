@@ -14,7 +14,6 @@ import {
 import { APP_NAME } from "../../config/constants";
 import { Tooltip } from "../ui/Tooltip";
 import {
-  tauriStartDragging,
   tauriWindowMinimize,
   tauriWindowToggleMaximize,
   tauriWindowClose,
@@ -64,23 +63,13 @@ export const AppToolbar: React.FC<AppToolbarProps> = ({
   return (
     <header
       data-tauri-drag-region
-      onMouseDown={(e) => {
-        if (e.button === 0 && !(e.target as HTMLElement).closest("button, input, select, a, textarea")) {
-          tauriStartDragging();
-        }
-      }}
-      onDoubleClick={(e) => {
-        if (!(e.target as HTMLElement).closest("button, input, select, a, textarea")) {
-          tauriWindowToggleMaximize();
-        }
-      }}
       className="h-14 px-3 sm:px-4 header-3d flex items-center justify-between gap-2 shrink-0 z-20 select-none relative"
     >
       {/* Left: Brand Identity with Official 3D Logo & Context Actions */}
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 z-10">
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 z-10 pointer-events-none">
         {isSettings ? (
           <>
-            <Tooltip content="Back to Downloads" side="bottom" align="start">
+            <Tooltip content="Back to Downloads" side="bottom" align="start" className="pointer-events-auto">
               <button
                 onClick={onBackToDownloads}
                 className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card-hover)] transition-colors cursor-pointer shrink-0"

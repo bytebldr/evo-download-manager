@@ -413,6 +413,27 @@ impl AdaptiveController {
         self.status_reason = "Server ignored HTTP Range; single stream fallback active".into();
     }
 
+    /// Align controller concurrency with workers spawned on resume so measurement windows
+    /// never attribute N-worker throughput to N=1 and collapse back to a single stream.
+    pub fn sync_resumed_connections(&mut self, active_workers: u32) {
+        if !self.is_resumable_range || !self.config.auto_scale {
+            return;
+        }
+        let max_allowed = self.effective_max_connections();
+        let min_allowed = self.config.min_connections.clamp(1, max_allowed);
+        let n = active_workers.clamp(min_allowed, max_allowed);
+        self.current_connections = n;
+        self.stable_target = n;
+        self.best_connections = n;
+        self.best_goodput_bps = 0.0;
+        self.probe_waiting_warmup = true;
+        self.probe_started_at = Instant::now();
+        self.window_bytes = 0;
+        self.window_secs = 0.0;
+        self.ramp_fail_streak = 0;
+        self.status_reason = format!("Resuming with {} active streams", n);
+    }
+
     pub(super) fn push_decision_log(&mut self, now: Instant, sample: &ControllerSample) {
         let elapsed = now.saturating_duration_since(self.started_at).as_secs_f64();
         let cap_str = match self.server_cap_at(now) {

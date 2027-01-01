@@ -604,6 +604,21 @@ pub(super) fn execute_download_internal(
             telemetry::classify_execution_result(result);
         let app_handle_opt = crate::lock_unpoisoned(&state_drain.app_handle).clone();
 
+        // Skip stale completion/WS updates if a newer resume run already replaced this handle.
+        let is_superseded = {
+            let tasks = crate::lock_unpoisoned(&tasks_map);
+            tasks
+                .get(&ws_id_cb)
+                .is_some_and(|h| !Arc::ptr_eq(&h.cancelled, &my_cancelled))
+        };
+        if is_superseded {
+            tracing::debug!(
+                "Skipping stale completion update for superseded run {}",
+                ws_id_cb
+            );
+            return;
+        }
+
         telemetry::handle_download_completion(
             id,
             &ws_id_cb,

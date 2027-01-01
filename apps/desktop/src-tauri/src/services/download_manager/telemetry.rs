@@ -405,7 +405,12 @@ pub(super) async fn handle_download_completion(
         return;
     };
 
-    if final_state == DownloadState::Paused && existing_rec.state == DownloadState::Cancelled {
+    if final_state == DownloadState::Paused
+        && matches!(
+            existing_rec.state,
+            DownloadState::Cancelled | DownloadState::Queued
+        )
+    {
         return;
     }
 

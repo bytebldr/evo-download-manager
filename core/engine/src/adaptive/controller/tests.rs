@@ -400,3 +400,54 @@ fn test_slow_start_doubles_then_refines_linearly_and_conservative_stays_plus_one
         AdaptiveDecision::ScaleUp { from: 2, to: 3, .. }
     ));
 }
+
+#[test]
+fn test_sync_resumed_connections_prevents_collapse_to_single_stream() {
+    let cfg = AdaptiveConfig {
+        auto_scale: true,
+        min_connections: 1,
+        max_connections: 32,
+        max_connections_per_host: 32,
+        ..Default::default()
+    };
+    let mut ctrl = AdaptiveController::new(cfg, true);
+    ctrl.sync_resumed_connections(16);
+    assert_eq!(ctrl.current_connections(), 16);
+    assert_eq!(ctrl.stable_target(), 16);
+
+    let mut t = Instant::now();
+    // Warmup completion clears accumulator without counting cold handshake window
+    let _ = ctrl.evaluate_sample_window_at(
+        t + Duration::from_secs(1),
+        ControllerSample {
+            bytes_transferred: 500_000,
+            sample_duration: Duration::from_secs(1),
+            probe_warm: true,
+            active_workers: 16,
+            ..Default::default()
+        },
+    );
+    t += Duration::from_secs(3);
+    // Steady 10 MB/s (80 Mbps) across the 16 resumed workers
+    let _ = ctrl.evaluate_sample_window_at(
+        t,
+        ControllerSample {
+            bytes_transferred: 20_000_000,
+            sample_duration: Duration::from_secs(2),
+            probe_warm: true,
+            active_workers: 16,
+            ..Default::default()
+        },
+    );
+    // Must stay at >= 16 streams instead of attributing 10 MB/s to N=1 and draining to 1
+    assert!(
+        ctrl.current_connections() >= 16,
+        "Expected >= 16 connections after resume, got {}",
+        ctrl.current_connections()
+    );
+    assert!(
+        ctrl.stable_target() >= 16,
+        "Expected stable_target >= 16 after resume, got {}",
+        ctrl.stable_target()
+    );
+}

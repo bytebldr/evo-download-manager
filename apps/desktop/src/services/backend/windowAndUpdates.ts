@@ -1,4 +1,5 @@
-﻿import type { EdmSettings } from "../../types/settings";
+﻿import { invoke } from "@tauri-apps/api/core";
+import type { EdmSettings } from "../../types/settings";
 import { APP_VERSION } from "../../config/constants";
 import { isTauri, type OtaProgress, type UpdateCheckResult } from "./types";
 
@@ -64,7 +65,6 @@ export async function tauriWindowClose(): Promise<void> {
 export async function tauriStartDragging(): Promise<void> {
   if (isTauri()) {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
       await invoke("app_start_dragging");
       return;
     } catch (_) {}
