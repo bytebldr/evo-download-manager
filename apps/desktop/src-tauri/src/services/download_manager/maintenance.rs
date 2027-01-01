@@ -189,8 +189,8 @@ pub fn spawn_missing_file_reconciler(state: AppState, rt_handle: tokio::runtime:
     rt_handle.spawn(async move {
         // Immediate check on app start / wake.
         let _ = reconcile_missing_files(&state).await;
-        // shortcut: polls every 5s instead of OS directory watcher; upgrade to ReadDirectoryChangesW if instant deletion detection is needed.
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        // shortcut: polls every 30s instead of OS directory watcher to avoid waking idle HDDs; upgrade to ReadDirectoryChangesW if instant deletion detection is needed.
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {
             interval.tick().await;
             let _ = reconcile_missing_files(&state).await;

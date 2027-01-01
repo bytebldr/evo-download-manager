@@ -16,6 +16,7 @@ interface SpeedChartProps {
   currentSpeed?: string;
   peakSpeedBps?: number;
   isDownloading?: boolean;
+  state?: "downloading" | "paused" | "queued" | "completed" | "failed";
   eta?: string;
   progress?: number;
   elapsedSeconds?: number;
@@ -34,6 +35,7 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
   currentSpeed: _currentSpeed,
   peakSpeedBps = 0,
   isDownloading = true,
+  state,
   eta,
   elapsedSeconds = 0,
 }) => {
@@ -72,8 +74,9 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
 
   const peakDl = Math.max(peakSpeedBps, ...speedHistory, 0);
   const peakUl = Math.max(...uploadHistory, 0);
-  const dlScaleMax = Math.max(peakDl * 1.15, 1_048_576);
-  const ulScaleMax = Math.max(peakUl * 1.25, 65_536);
+  // Floor at 64 KiB/s so slow downloads still display a readable curve.
+  const dlScaleMax = Math.max(peakDl * 1.15, 65_536);
+  const ulScaleMax = Math.max(peakUl * 1.25, 16_384);
 
   const dlPaths = useMemo(
     () => generateSpeedSvgPath(chartData.map((d) => d.download), dlScaleMax),
@@ -284,6 +287,14 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
             <span className="font-mono font-semibold text-sky-400 tabular-nums">
               {eta && eta !== "Calculating..." && eta !== "Connecting..." && eta !== "—" && eta !== "-"
                 ? eta
+                : state === "completed"
+                ? "Finished"
+                : state === "paused"
+                ? "Paused"
+                : state === "queued"
+                ? "Queued"
+                : state === "failed"
+                ? "Stopped"
                 : !isDownloading
                 ? "Finished"
                 : "Calculating..."}

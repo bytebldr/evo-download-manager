@@ -17,6 +17,7 @@ import {
 } from "../services/tauriBridge";
 import type { DownloadItem, WorkerInfo } from "../App";
 import type { TorrentPowerConfig } from "../features/torrent-options";
+import { removePersistedTelemetryEntry } from "../features/download-status";
 
 interface UseDownloadActionsParams {
   downloads: DownloadItem[];
@@ -281,6 +282,7 @@ export function useDownloadActions({
     setDownloads((prev) => prev.filter((d) => d.id !== id));
     setSelectedIds((prev) => prev.filter((item) => item !== id));
     telemetrySmoothingRef.current.delete(id);
+    removePersistedTelemetryEntry(id);
     notifiedCompletedIdsRef.current.delete(id);
     if (selectedDownload?.id === id) setSelectedDownload(null);
 

@@ -994,29 +994,6 @@ fn main() {
                         }
                     }
                 });
-
-                // Background queue schedule evaluator (every 30 seconds)
-                let sched_app_handle = app.handle().clone();
-                app_state_ref.rt_handle.spawn(async move {
-                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-                    loop {
-                        interval.tick().await;
-                        let sched_state = sched_app_handle.state::<AppState>();
-                        if let Ok(Some(raw)) = sched_state.store.get_setting("edm_queues") {
-                            if let Ok(queues) = serde_json::from_str::<Vec<commands::scheduler::ScheduledQueue>>(&raw) {
-                                let now = chrono::Local::now();
-                                let active_windows = queues
-                                    .iter()
-                                    .filter(|q| q.enabled && q.schedule.enabled && q.schedule.is_within_window(now))
-                                    .count();
-                                if active_windows > 0 {
-                                    tracing::debug!("Scheduler tick: {} scheduled queue window(s) active; checking queued downloads", active_windows);
-                                    services::download_manager::try_start_next_queued(&sched_state);
-                                }
-                            }
-                        }
-                    }
-                });
             }
 
             // Initialize theme and palette in ws_manager from store

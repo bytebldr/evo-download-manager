@@ -323,6 +323,7 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                 uploadHistory={download.uploadHistory}
                 currentSpeed={download.speed}
                 peakSpeedBps={download.peakSpeedBps}
+                state={download.state}
                 isDownloading={
                   download.state === "downloading" &&
                   download.eta !== "Finished" &&
@@ -450,9 +451,11 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
             {/* Modal Actions */}
             <div className="px-4 py-3 border-t border-[var(--border-dim)] flex items-center justify-between shrink-0">
               <div className="text-[11px] text-[var(--text-muted)] truncate mr-2">
-                {settings?.security?.scanMode === "off"
-                  ? "NTFS sparse allocation"
-                  : "NTFS sparse allocation • Mark-of-the-Web attached"}
+                {/win/i.test(navigator.platform || navigator.userAgent)
+                  ? settings?.security?.scanMode === "off"
+                    ? "NTFS sparse allocation (best-effort)"
+                    : "NTFS sparse allocation (best-effort) • Mark-of-the-Web attached"
+                  : "Positioned file I/O"}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {download.state === "completed" && (

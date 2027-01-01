@@ -72,13 +72,17 @@ export function useBackendSync(deps: any) {
 
           if (isDownloading || (existing && existing.state !== "completed" && isCompleted)) {
             if (history.some((v) => v > 0) || basePeak > 0 || baseElapsed > 0) {
-              savePersistedTelemetryEntry(b.id, {
-                speedHistory: history,
-                uploadHistory: baseUploadHist,
-                peakSpeedBps: basePeak,
-                elapsedSeconds: baseElapsed,
-                uploadedBytes: baseUploaded,
-              });
+              savePersistedTelemetryEntry(
+                b.id,
+                {
+                  speedHistory: history,
+                  uploadHistory: baseUploadHist,
+                  peakSpeedBps: basePeak,
+                  elapsedSeconds: baseElapsed,
+                  uploadedBytes: baseUploaded,
+                },
+                Boolean(existing && existing.state !== "completed" && isCompleted)
+              );
             }
           }
 

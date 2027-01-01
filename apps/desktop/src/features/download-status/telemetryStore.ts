@@ -8,37 +8,71 @@ export interface PersistedTelemetrySnapshot {
 }
 
 const TELEMETRY_CACHE_KEY = "edm_telemetry_snapshots_v1";
+const CACHE_FLUSH_DEBOUNCE_MS = 3000;
 
-export function loadTelemetryCacheMap(): Record<string, PersistedTelemetrySnapshot> {
+// In-memory cache avoids localStorage.getItem + JSON.parse on every 1.5s sync tick.
+let memoryCache: Record<string, PersistedTelemetrySnapshot> | null = null;
+let flushTimer: number | null = null;
+
+function ensureCacheLoaded(): Record<string, PersistedTelemetrySnapshot> {
+  if (memoryCache !== null) return memoryCache;
   try {
     const raw = localStorage.getItem(TELEMETRY_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    memoryCache = raw ? JSON.parse(raw) : {};
   } catch {
-    return {};
+    memoryCache = {};
+  }
+  return memoryCache!;
+}
+
+function flushCacheToStorage() {
+  if (flushTimer !== null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (memoryCache === null) return;
+  try {
+    localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify(memoryCache));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
+export function loadTelemetryCacheMap(): Record<string, PersistedTelemetrySnapshot> {
+  return ensureCacheLoaded();
+}
+
 export function getPersistedTelemetryEntry(id: string): PersistedTelemetrySnapshot | undefined {
-  return loadTelemetryCacheMap()[id];
+  return ensureCacheLoaded()[id];
+}
+
+export function removePersistedTelemetryEntry(id: string) {
+  const map = ensureCacheLoaded();
+  if (!(id in map)) return;
+  delete map[id];
+  if (typeof window !== "undefined" && flushTimer === null) {
+    flushTimer = window.setTimeout(flushCacheToStorage, CACHE_FLUSH_DEBOUNCE_MS);
+  }
 }
 
 export function savePersistedTelemetryEntry(
   id: string,
-  entry: Omit<PersistedTelemetrySnapshot, "updatedAt">
+  entry: Omit<PersistedTelemetrySnapshot, "updatedAt">,
+  flushNow = false
 ) {
-  try {
-    const map = loadTelemetryCacheMap();
-    map[id] = { ...entry, updatedAt: Date.now() };
-    const keys = Object.keys(map);
-    if (keys.length > 100) {
-      keys
-        .sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0))
-        .slice(0, keys.length - 100)
-        .forEach((k) => delete map[k]);
-    }
-    localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors
+  const map = ensureCacheLoaded();
+  map[id] = { ...entry, updatedAt: Date.now() };
+  const keys = Object.keys(map);
+  if (keys.length > 100) {
+    keys
+      .sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0))
+      .slice(0, keys.length - 100)
+      .forEach((k) => delete map[k]);
+  }
+  if (flushNow || typeof window === "undefined") {
+    flushCacheToStorage();
+  } else if (flushTimer === null) {
+    flushTimer = window.setTimeout(flushCacheToStorage, CACHE_FLUSH_DEBOUNCE_MS);
   }
 }
 

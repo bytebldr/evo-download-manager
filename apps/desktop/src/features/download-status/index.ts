@@ -6,6 +6,7 @@ export {
   loadTelemetryCacheMap,
   getPersistedTelemetryEntry,
   savePersistedTelemetryEntry,
+  removePersistedTelemetryEntry,
   resolveDownloadTelemetry,
   generateSpeedSvgPath,
 } from "./telemetryStore";

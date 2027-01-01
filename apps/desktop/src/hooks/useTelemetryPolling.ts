@@ -21,6 +21,13 @@ export function useTelemetryPolling(deps: any) {
       const activeTasks = deps.downloadsRef.current.filter(
         (d: any) => d.state === "downloading" && d.eta !== "Finished"
       );
+      // Prune smoothing state for completed/paused/deleted tasks to prevent unbounded Map growth.
+      const activeIds = new Set(activeTasks.map((t: any) => t.id));
+      for (const cachedId of Array.from(deps.telemetrySmoothingRef.current.keys())) {
+        if (!activeIds.has(cachedId)) {
+          deps.telemetrySmoothingRef.current.delete(cachedId);
+        }
+      }
       if (activeTasks.length === 0) return;
       const updates = await Promise.all(
         activeTasks.map(async (task: any) => {
@@ -29,10 +36,12 @@ export function useTelemetryPolling(deps: any) {
 
           let smooth = deps.telemetrySmoothingRef.current.get(task.id);
           if (!smooth) {
+            const nowInit = Date.now();
             smooth = {
               lastValidEta: task.eta || "Calculating...",
-              lastProgressTime: Date.now(),
-              lastTickTime: Date.now(),
+              lastProgressTime: nowInit,
+              lastTickTime: nowInit,
+              lastHistorySampleTime: nowInit,
               speedSamples: [],
               elapsedSeconds: task.elapsedSeconds || 0,
               lastUiUpdate: 0,
@@ -74,7 +83,8 @@ export function useTelemetryPolling(deps: any) {
             const sizeDone = isFinished && sizeTotal > 0 ? sizeTotal : rawDone;
             const progress = isFinished ? 100 : (phase === "Merging" ? 95 : (phase === "Resolving" ? 0 : rawProgress));
             const now = Date.now();
-            const dtSecs = Math.min(2.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
+            // Advance by real wall time (up to 300s jump cap); pause/resume clears `smooth`.
+            const dtSecs = Math.min(300.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
             smooth.lastTickTime = now;
 
             if (!isFinished) {
@@ -210,7 +220,7 @@ export function useTelemetryPolling(deps: any) {
                 const rangeSize = end - start;
                 const workerBytes = Math.min(rangeSize, Math.floor((rangeSize * progress) / 100));
                 return {
-                  idx: idx + 1,
+                  idx,
                   start,
                   end,
                   pos: start + workerBytes,
@@ -222,20 +232,32 @@ export function useTelemetryPolling(deps: any) {
               });
             }
 
+            // Sample speed/upload histories once per real second to match SQLite ActiveTelemetryRecorder
+            // and keep SpeedChart's 1s axis/hover elapsed labels accurate (60 samples = 60 real seconds).
             const prevHistory = task.speedHistory || [];
+            const prevUlHistory = task.uploadHistory || [];
+            const shouldSampleHistory =
+              isFinished ||
+              prevHistory.length === 0 ||
+              now - (smooth.lastHistorySampleTime || 0) >= 1000;
             const hasNonZeroHistory = prevHistory.some((v: number) => v > 0);
-            const history = isFinished
-              ? hasNonZeroHistory
-                ? prevHistory
-                : smoothedSpeedBps > 0
-                  ? [...prevHistory.slice(-59), smoothedSpeedBps]
-                  : prevHistory.length > 0
-                    ? prevHistory
-                    : [0]
-              : [...prevHistory.slice(-59), smoothedSpeedBps];
-            const peak = Math.max(task.peakSpeedBps || 0, smoothedSpeedBps);
             const uploadBps = Math.floor((telem.upload_throughput_bps || 0) / 8);
-            const ulHistory = [...(task.uploadHistory || []).slice(-59), uploadBps];
+            let history = prevHistory;
+            let ulHistory = prevUlHistory;
+            if (shouldSampleHistory) {
+              smooth.lastHistorySampleTime = now;
+              history = isFinished
+                ? hasNonZeroHistory
+                  ? prevHistory
+                  : smoothedSpeedBps > 0
+                    ? [...prevHistory.slice(-59), smoothedSpeedBps]
+                    : prevHistory.length > 0
+                      ? prevHistory
+                      : [0]
+                : [...prevHistory.slice(-59), smoothedSpeedBps];
+              ulHistory = [...prevUlHistory.slice(-59), uploadBps];
+            }
+            const peak = Math.max(task.peakSpeedBps || 0, smoothedSpeedBps);
             const uploadedBytes = (telem as any).uploaded_bytes ?? (task as any).uploadedBytes ?? 0;
 
             // Trigger alert notification immediately upon reaching completion
@@ -250,13 +272,17 @@ export function useTelemetryPolling(deps: any) {
             const lastPersist = (smooth as any).lastPersistTime || 0;
             if (isFinished || now - lastPersist >= 1500) {
               (smooth as any).lastPersistTime = now;
-              savePersistedTelemetryEntry(task.id, {
-                speedHistory: history,
-                uploadHistory: ulHistory,
-                peakSpeedBps: peak,
-                elapsedSeconds: finalElapsedSeconds || task.elapsedSeconds || 0,
-                uploadedBytes,
-              });
+              savePersistedTelemetryEntry(
+                task.id,
+                {
+                  speedHistory: history,
+                  uploadHistory: ulHistory,
+                  peakSpeedBps: peak,
+                  elapsedSeconds: finalElapsedSeconds || task.elapsedSeconds || 0,
+                  uploadedBytes,
+                },
+                isFinished
+              );
             }
 
             return {
@@ -280,7 +306,8 @@ export function useTelemetryPolling(deps: any) {
             };
           } else {
             const now = Date.now();
-            const dtSecs = Math.min(2.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
+            // Advance by real wall time (up to 300s jump cap); pause/resume clears `smooth`.
+            const dtSecs = Math.min(300.0, Math.max(0, (now - smooth.lastTickTime) / 1000));
             smooth.lastTickTime = now;
             if (task.state === "downloading" && task.eta !== "Finished" && task.progress < 100) {
               smooth.elapsedSeconds += dtSecs;
@@ -305,18 +332,19 @@ export function useTelemetryPolling(deps: any) {
       );
 
       if (cancelled) return;
+      const updateMap = new Map(updates.map((u) => [u.id, u]));
       deps.setDownloads((prev: any[]) =>
         prev.map((d: any) => {
           // Only apply telemetry updates if task is still actively downloading (prevents overwriting Pause).
           if (d.state !== "downloading") return d;
-          const match = updates.find((u) => u.id === d.id);
+          const match = updateMap.get(d.id);
           return match ? { ...d, ...match } : d;
         })
       );
 
       deps.setSelectedDownload((prev: any) => {
         if (!prev || prev.state !== "downloading") return prev;
-        const match = updates.find((u) => u.id === prev.id);
+        const match = updateMap.get(prev.id);
         return match ? { ...prev, ...match } : prev;
       });
       } finally {
