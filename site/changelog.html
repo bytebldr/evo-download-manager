@@ -6,18 +6,18 @@
   <title>What's New — Evo Download Manager (EDM)</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <meta name="description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
+  <meta name="description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.6, v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://bytebldr.github.io/evo-download-manager/changelog.html" />
     <meta property="og:type" content="website" />
   <meta property="og:title" content="What's New — Evo Download Manager (EDM)" />
-  <meta property="og:description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
+  <meta property="og:description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.6, v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
   <meta property="og:url" content="https://bytebldr.github.io/evo-download-manager/changelog.html" />
   <meta property="og:site_name" content="Evo Download Manager" />
   <meta property="og:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="What's New — Evo Download Manager (EDM)" />
-  <meta name="twitter:description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
+  <meta name="twitter:description" content="Release history and changelog for Evo Download Manager (EDM): v0.2.6, v0.2.5, v0.2.2, v0.2.1, v0.2.0, and v0.1.x." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/bytebldr/evo-download-manager/main/assets/screenshots/hero-poster.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -83,7 +83,7 @@
       <a href="./index.html" class="flex items-center gap-2.5 shrink-0">
         <img src="./logo.png" alt="EDM Logo" width="22" height="22" class="w-[22px] h-[22px] rounded-md object-contain" />
         <span class="font-mono-tech text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase text-ink truncate max-w-[140px] sm:max-w-none">Evo Download Manager</span>
-        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.5</span>
+        <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 font-medium hidden sm:inline">v0.2.6</span>
       </a>
       <div class="hidden lg:flex flex-col items-center justify-center w-72 xl:w-96 absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none">
         <div class="w-full flex items-center justify-between font-mono-tech text-[10px] text-muted mb-1">
@@ -124,7 +124,7 @@
         <a href="./benchmarks.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Benchmarks</a>
         <a href="./specs.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Specs</a>
         <a href="./help.html" class="py-3 text-ink hover:text-[#8B5CF6] transition-colors">Help &amp; FAQ</a>
-        <a href="./download.html" class="py-3 text-[#8B5CF6] font-semibold">Download EDM v0.2.5 →</a>
+        <a href="./download.html" class="py-3 text-[#8B5CF6] font-semibold">Download EDM v0.2.6 →</a>
       </nav>
     </div>
   </header>
@@ -144,7 +144,20 @@
 
       <article class="p-6 sm:p-8 rounded-2xl hairline-all bg-surface/40">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div class="font-display text-2xl font-bold text-ink">v0.2.5 <span class="font-mono-tech text-xs px-2 py-0.5 rounded bg-[#10B981]/15 text-[#059669] border border-[#10B981]/30 ml-2 align-middle">LATEST</span></div>
+          <div class="font-display text-2xl font-bold text-ink">v0.2.6 <span class="font-mono-tech text-xs px-2 py-0.5 rounded bg-[#10B981]/15 text-[#059669] border border-[#10B981]/30 ml-2 align-middle">LATEST</span></div>
+          <a href="https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.6" class="font-mono-tech text-xs underline underline-offset-4 text-muted hover:text-ink">View on GitHub →</a>
+        </div>
+        <ul class="space-y-2 text-sm text-muted list-disc list-inside leading-relaxed">
+          <li>Hardened security &amp; data safety: fixed Hugging Face OOMs, <code class="font-mono-tech">aria2</code> mirror cookie leaks &amp; temp <code class="font-mono-tech">--conf-path</code> secrets, <code class="font-mono-tech">yt-dlp</code> temp cookie jar / <code class="font-mono-tech">stderr</code> containment / real <code class="font-mono-tech">refresh_url()</code>, <code class="font-mono-tech">SHA-512</code> verification, FAT32 <code class="font-mono-tech">4 GiB - 1</code> preflight, DB <code class="font-mono-tech">user_version = 1</code> backup, strict <code class="font-mono-tech">Host:port</code>/CORS, DNS-pinned updater with monotonicity &amp; launch lock, and Windows sleep/wake (<code class="font-mono-tech">PowerRegisterSuspendResumeNotification</code>).</li>
+          <li>Slimmed runtime &amp; optimized memory: severed <code class="font-mono-tech">edm-core</code> from <code class="font-mono-tech">edm-nmh</code>, replaced <code class="font-mono-tech">recharts</code> with inline SVG (~360 kB raw / ~106 kB gzip smaller), removed duplicate <code class="font-mono-tech">WebView2Loader.dll</code> embeds and <code class="font-mono-tech">powershell.exe</code> tray promotion, debounced telemetry cache writes, pruned idle smoothing state, and stopped the idle <code class="font-mono-tech">rAF</code> loop in <code class="font-mono-tech">site/nav-progress.js</code>.</li>
+          <li>Fixed Download Status timer/graph accuracy (1s sample alignment, paused/queued/failed ETA labels, hidden-tab wall-clock timer, worker #1 indexing), unified SQLite queues &amp; category policies, added <code class="font-mono-tech">extra_headers</code> with sticky cross-origin stripping, FTP <code class="font-mono-tech">REST</code> resume, DASH DRM checks, Metalink <code class="font-mono-tech">&lt;pieces&gt;</code>, persistent <code class="font-mono-tech">edm-cli</code>, and honest pack status (removed vaporware <code class="font-mono-tech">eD2k</code>, fake PEX/peer rows, dead RPC UI, and third-party GitHub proxies).</li>
+          <li>Improved browser extension: domain-scoped content-script cookies, <code class="font-mono-tech">redirect: "error"</code> + 512 KiB thumbnail cap, widened MIME filters, Firefox cold-wake wait, MV3 <code class="font-mono-tech">chrome.storage.session</code>, click-only Alt/Shift bypass, and scoped <code class="font-mono-tech">postMessage</code> in <code class="font-mono-tech">yt-main.ts</code>.</li>
+        </ul>
+      </article>
+
+      <article class="p-6 sm:p-8 rounded-2xl hairline-all bg-surface/40">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="font-display text-2xl font-bold text-ink">v0.2.5</div>
           <a href="https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.5" class="font-mono-tech text-xs underline underline-offset-4 text-muted hover:text-ink">View on GitHub →</a>
         </div>
         <ul class="space-y-2 text-sm text-muted list-disc list-inside leading-relaxed">
@@ -274,7 +287,7 @@
       <div class="pt-6 space-y-2 font-mono-tech text-[11px] text-muted">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>GPL-3.0 · built by <a href="https://github.com/bytebldr" class="underline underline-offset-4 hover:text-ink transition-colors">bytebldr</a> on <a href="https://github.com/bytebldr/evo-download-manager" class="underline underline-offset-4 hover:text-ink transition-colors">GitHub</a></div>
-          <div>© 2026 Evo Download Manager (EDM) · v0.2.5</div>
+          <div>© 2027 Evo Download Manager (EDM) · v0.2.6</div>
         </div>
         <p class="text-[10px] opacity-80">
           Not affiliated with Tonec Inc., Softdeluxe, or other referenced download managers; third-party names appear solely for comparison.

@@ -24,7 +24,7 @@
   <a href="#built-around-4-pillars">Core Pillars</a> &bull;
   <a href="#visual-showcase">Showcase</a> &bull;
   <a href="#comparison">Comparison</a> &bull;
-  <a href="#downloads-v025">Downloads</a> &bull;
+  <a href="#downloads-v026">Downloads</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
   <a href="#security--license">Security</a> &bull;
   <a href="https://bytebldr.github.io/evo-download-manager/">Website</a>
@@ -36,7 +36,7 @@
 > **Active Development (Beta · Windows Only):** EDM currently supports **Windows 10 / 11 (x64) only**. Linux and macOS builds are not currently supported or shipped. If you run into any bug or edge case, please open a [GitHub Issue](https://github.com/bytebldr/evo-download-manager/issues).
 
 > [!IMPORTANT]
-> **Windows SmartScreen ("Unknown publisher"):** EDM installers are currently **unsigned** (no Authenticode code-signing certificate is configured yet), so Windows SmartScreen will display *"Windows protected your PC — Unknown publisher"*. The in-app updater also does not yet pin an Ed25519/minisign public key and verifies `SHA256SUMS.txt` from the same GitHub release. Before running **More info → Run anyway**, verify [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/SHA256SUMS.txt) and the GitHub Actions build provenance attestation. See [`docs/SIGNING_AND_STORE_CHECKLIST.md`](docs/SIGNING_AND_STORE_CHECKLIST.md) for current signing status.
+> **Windows SmartScreen ("Unknown publisher"):** EDM installers are currently **unsigned** (no Authenticode code-signing certificate is configured yet), so Windows SmartScreen will display *"Windows protected your PC — Unknown publisher"*. The in-app updater also does not yet pin an Ed25519/minisign public key and verifies `SHA256SUMS.txt` from the same GitHub release. Before running **More info → Run anyway**, verify [`SHA256SUMS.txt`](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/SHA256SUMS.txt) and the GitHub Actions build provenance attestation. See [`docs/SIGNING_AND_STORE_CHECKLIST.md`](docs/SIGNING_AND_STORE_CHECKLIST.md) for current signing status.
 
 ---
 
@@ -198,22 +198,22 @@ https://github.com/user-attachments/assets/10a790b0-bcd6-4c37-a260-20939b9356fe
 
 ---
 
-## Downloads (`v0.2.5`)
+## Downloads (`v0.2.6`)
 
 Pre-built binaries for **Windows 10 / 11 (x64) only** and companion browser extensions (no Linux/macOS builds or WinGet/Scoop packages yet):
 
 | Distribution | Format | Download |
 | :--- | :--- | :--- |
-| **EDM Windows Installer** | Unsigned Standalone Setup (`.exe`) | [**`EDM_0.2.5_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/EDM_0.2.5_x64-setup.exe) |
-| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`, sideload) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-extension-chromium.zip) |
-| **Firefox Add-on** | Mozilla Firefox (`.xpi` sideload / AMO) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-firefox.xpi) · [AMO link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) |
-| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/edm-extension.tar.gz) |
-| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.5/SHA256SUMS.txt) |
+| **EDM Windows Installer** | Unsigned Standalone Setup (`.exe`) | [**`EDM_0.2.6_x64-setup.exe`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/EDM_0.2.6_x64-setup.exe) |
+| **Chromium Extension** | Chrome, Edge, Brave, Opera (`.zip`, sideload) | [**`edm-extension-chromium.zip`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-extension-chromium.zip) |
+| **Firefox Add-on** | Mozilla Firefox (`.xpi` sideload / AMO) | [**`edm-firefox.xpi`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-firefox.xpi) · [AMO link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) |
+| **Extension Source** | Source Archive (`.tar.gz`) | [**`edm-extension.tar.gz`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/edm-extension.tar.gz) |
+| **Release Checksums** | SHA-256 Manifest | [**`SHA256SUMS.txt`**](https://github.com/bytebldr/evo-download-manager/releases/download/v0.2.6/SHA256SUMS.txt) |
 
 > [!NOTE]
 > **Browser Extension Installation (Manual Sideloading):**
-> - **Chrome / Edge / Brave / Opera:** No store listings exist yet. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.5 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.5), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
-> - **Firefox:** Download `edm-firefox.xpi` from the [EDM v0.2.5 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.5) to install manually (or use the [Mozilla Add-ons link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) if listed and available in your region).
+> - **Chrome / Edge / Brave / Opera:** No store listings exist yet. Download and extract `edm-extension-chromium.zip` from the [EDM v0.2.6 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.6), open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **Load unpacked** on the extracted folder.
+> - **Firefox:** Download `edm-firefox.xpi` from the [EDM v0.2.6 Release](https://github.com/bytebldr/evo-download-manager/releases/tag/v0.2.6) to install manually (or use the [Mozilla Add-ons link](https://addons.mozilla.org/en-GB/firefox/addon/edm/) if listed and available in your region).
 
 ---
 

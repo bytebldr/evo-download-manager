@@ -2,6 +2,23 @@
 
 All notable changes to **Evo Download Manager (EDM)** are documented in this file.
 
+## [v0.2.6] - 2027-01-01
+
+### Added
+- **Windows Sleep/Wake Power Handling**: Added `PowerRegisterSuspendResumeNotification` (S3 & Modern Standby) in `lifecycle/platform/windows.rs` to pause active downloads with a distinct sleep marker, checkpoint SQLite, and auto-resume after wake delay.
+- **Per-Task `extra_headers`, `torrentPower`, & `queueId` Wiring**: Added `AdaptiveDownloadTask.extra_headers` with CRLF/framing validation and sticky `crossed_origin` stripping across redirects and third-party mirrors; wired optional `torrentPower` and `queueId` through `StartDownloadRequest` and desktop modals.
+- **Shared Lightweight `edm-ipc` Helpers & Persistent CLI**: Added `sanitize_filename`, `is_private_or_loopback_host`, `category_for_extension`, and `is_safe_to_open_directly` in `core/protocol/src/common.rs`; added `Store::get_download` and `Store::requeue_download`; upgraded `apps/cli` with `-f`/`--filename`, persistent `cli-store.db`, `--no-adaptive`, `PackExecutor::execute` routing, request/proxy/rate-limit flags, and `SafeDnsResolver` on `probe`.
+- **Diagnostic Bundle IPC & Supply-Chain Policy**: Registered `export_diagnostic_bundle` in Tauri IPC and wired it to Settings (with Windows peak RSS via `K32GetProcessMemoryInfo`); added `deny.toml`, `-NoInstall` flag on `scripts/build-release.ps1`, and `docs/SIGNING_AND_STORE_CHECKLIST.md`.
+
+### Changed
+- **Slimmer Native Messaging Host & Desktop Bundle**: Severed `edm-core` from `core/bridge/Cargo.toml` (removing `librqbit` from `edm-nmh.exe`), removed `recharts` (replaced `SpeedChart.tsx` with zero-dependency inline SVG, dropping ~360 kB raw / ~106 kB gzip from the desktop bundle), removed duplicate `WebView2Loader.dll` embeds and `powershell.exe` tray promotion, and deduplicated Win32 `FSCTL_SET_SPARSE` and `CreateToolhelp32Snapshot` helpers.
+- **Honest Capability Reporting & Docs**: Removed vaporware `eD2k/Kad` pack entry, fake BitTorrent `PEX`/`sequential`/`Peer #N` rows, dead `aria2 JSON-RPC 2.0` UI controls, and untrusted GitHub proxy mirrors (`ghproxy.net`, `kgithub.com`, `gitclone.com`); wired `PacksSettingsTab.tsx` to live `get_feature_packs` IPC; aligned `README.md`, `THIRD_PARTY_NOTICES.md`, `docs/SECURITY.md`, and `site/` with shipped behavior.
+- **Optimization & Memory Churn Reduction**: Aligned `useTelemetryPolling` graph sampling to 1 sample/sec (matching SQLite `ActiveTelemetryRecorder`), added in-memory caching + 3s debounced writes in `telemetryStore.ts` (with delete cleanup), pruned inactive `telemetrySmoothingRef` entries, replaced O(N²) update lookup with `Map`, raised idle missing-file reconciler poll from 5s to 30s, removed the redundant 30s queue ticker, and stopped the idle `requestAnimationFrame` loop in `site/nav-progress.js`.
+
+### Fixed
+- **Security & Data Safety**: Fixed Hugging Face OOMs (`resp.text()` HTTP-206/1025 B cap & streaming `MultiHasher`), `aria2` cross-origin mirror cookie leaks / unsanitized `"out"` / argv secret, `yt-dlp` `refresh_url()` / CLI cookie leak / `stderr` path containment, `SHA-512` pre-rename check, `:Zone.Identifier` CRLF stripping, `store.db` `PRAGMA user_version = 1` + `.pre-v1.bak` backup (no silent in-memory fallback), FAT32 `4 GiB - 1` preflight + `ERROR_FILE_TOO_LARGE` mapping, `SafeDnsResolver` pinning across probe/refresh/recorder/updater clients, exact `host:port` & strict CORS checks, updater monotonicity / `MAX_INSTALLER_BYTES` / `pending_update_version` / `VerifiedInstaller` launch lock / no `runas` on unsigned installers, `b_force_apps_closed = 0`, `maintenance.rs` exact candidate paths & no silent permanent unlink, `window.rs` 4.5s drain, and GNU/bsdtar `tar -tvf` parsing.
+- **Download Status, Queues, FTP/Media & Extension**: Fixed `SpeedChart` timer/X-axis mismatch, paused/queued/failed `"Time left"` showing `"Finished"`, hidden-tab elapsed drift, worker row off-by-one (`Worker #2`), dual-stream audio drop in `AddDownloadModal`, `theme === "system"`, unified SQLite queues + `post_action` + category policies, fail-closed manual proxy, FTP `REST` resume, DASH `<ContentProtection>` DRM check & `seen_urls` cap, Metalink `<pieces>` separation, `edm-nmh` `RetryDownload` → `Queued`, `runtimeMessages.ts` content-script cookie scoping, `mediaView.ts` `redirect: "error"` + 512 KiB cap, widened MIME filters, Firefox cold-wake wait, MV3 `chrome.storage.session`, click-only Alt/Shift bypass, and `yt-main.ts` `postMessage` hygiene.
+
 ## [v0.2.5] - 2026-12-27
 
 ### Added
