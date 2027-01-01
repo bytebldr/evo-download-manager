@@ -22,12 +22,13 @@ import {
   openFolderDialog,
   tauriGetSystemUserDirs,
   tauriGetDiskFreeSpace,
+  tauriExportDiagnosticBundle,
   DiskFreeSpace,
   UpdateCheckResult,
   OtaProgress,
 } from "../services/tauriBridge";
 import { EdmSettings, defaultSettings, saveSettings } from "../types/settings";
-import { APP_VERSION } from "../config/constants";
+import { APP_VERSION, ensureSingleEdmPath, joinPath } from "../config/constants";
 import { useI18n } from "../features/languages";
 import { Tooltip } from "./ui/Tooltip";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
@@ -79,7 +80,11 @@ export default function SettingsPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [customCatName, setCustomCatName] = useState("");
   const [customCatExt, setCustomCatExt] = useState("");
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [confirmResetSection, setConfirmResetSection] = useState<boolean>(false);
   const [importStatus, setImportStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [diagStatus, setDiagStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [diagBusy, setDiagBusy] = useState<boolean>(false);
   const [appVersion, setAppVersion] = useState<string>(APP_VERSION);
   const [updateStatus, setUpdateStatus] = useState<
     "idle" | "checking" | "up-to-date" | "update-available" | "downloading" | "ready" | "error"
@@ -101,7 +106,7 @@ export default function SettingsPage({
   }, [settings.downloads.defaultDirectory]);
 
   const updateFixedDirectory = (newDir: string) => {
-    const edmBase = ensureSingleEdm(newDir);
+    const edmBase = ensureSingleEdmPath(newDir);
     const updated = {
       ...settings,
       downloads: { ...settings.downloads, defaultDirectory: newDir },
@@ -109,7 +114,12 @@ export default function SettingsPage({
         settings.storage.folderMode === "fixed" && edmBase
           ? settings.categories.map((cat) => ({
               ...cat,
-              destinationDirectory: `${edmBase}\\${cat.name}`,
+              destinationDirectory: joinPath(edmBase, cat.name),
+            }))
+          : settings.storage.folderMode === "none" || settings.storage.folderMode === "flat"
+          ? settings.categories.map((cat) => ({
+              ...cat,
+              destinationDirectory: newDir,
             }))
           : settings.categories,
     };
@@ -135,34 +145,26 @@ export default function SettingsPage({
     }
   };
 
-  // Helper to ensure a Windows known folder path has exactly one trailing \EDM subfolder
-  const ensureSingleEdm = (base: string): string => {
-    if (!base) return "";
-    const normalized = base.replace(/\//g, "\\");
-    const stripped = normalized.replace(/(\\EDM)+$/i, "");
-    return `${stripped}\\EDM`;
-  };
-
-  // Legacy path segments that should be migrated to Windows Known Folders
+  // Legacy path segments that should be migrated to OS Known Folders
   const LEGACY_PATH_MIGRATIONS: Record<string, (dirs: NonNullable<typeof systemDirsRef.current>) => string> = {
-    "Downloads\\Video":    (d) => ensureSingleEdm(d.videos),
-    "Downloads\\Audio":   (d) => ensureSingleEdm(d.music),
-    "Downloads\\Music":   (d) => ensureSingleEdm(d.music),
-    "Downloads\\Pictures":(d) => ensureSingleEdm(d.pictures),
-    "Downloads\\Documents":(d) => ensureSingleEdm(d.documents),
+    "Downloads\\Video":    (d) => ensureSingleEdmPath(d.videos),
+    "Downloads\\Audio":   (d) => ensureSingleEdmPath(d.music),
+    "Downloads\\Music":   (d) => ensureSingleEdmPath(d.music),
+    "Downloads\\Pictures":(d) => ensureSingleEdmPath(d.pictures),
+    "Downloads\\Documents":(d) => ensureSingleEdmPath(d.documents),
   };
 
   const AUTO_CATEGORY_PATHS = (dirs: NonNullable<typeof systemDirsRef.current>): Record<string, string> => ({
-    audio:     ensureSingleEdm(dirs.music),
-    music:     ensureSingleEdm(dirs.music),
-    pictures:  ensureSingleEdm(dirs.pictures),
-    video:     ensureSingleEdm(dirs.videos),
-    programs:  `${dirs.downloads}\\Programs`,
-    archives:  `${dirs.downloads}\\Archives`,
-    documents: ensureSingleEdm(dirs.documents),
+    audio:     ensureSingleEdmPath(dirs.music),
+    music:     ensureSingleEdmPath(dirs.music),
+    pictures:  ensureSingleEdmPath(dirs.pictures),
+    video:     ensureSingleEdmPath(dirs.videos),
+    programs:  joinPath(dirs.downloads, "Programs"),
+    archives:  joinPath(dirs.downloads, "Archives"),
+    documents: ensureSingleEdmPath(dirs.documents),
   });
 
-  const handleFolderModeSwitch = async (mode: "auto" | "fixed") => {
+  const handleFolderModeSwitch = async (mode: "auto" | "fixed" | "none" | "flat") => {
     const dirs = systemDirsRef.current ?? await tauriGetSystemUserDirs();
     if (dirs) systemDirsRef.current = dirs;
 
@@ -175,10 +177,16 @@ export default function SettingsPage({
       }));
     } else if (mode === "fixed") {
       const base = settings.downloads.defaultDirectory || dirs?.downloads || "";
-      const edmBase = ensureSingleEdm(base);
+      const edmBase = ensureSingleEdmPath(base);
       updatedCats = settings.categories.map((cat) => ({
         ...cat,
-        destinationDirectory: edmBase ? `${edmBase}\\${cat.name}` : cat.destinationDirectory,
+        destinationDirectory: edmBase ? joinPath(edmBase, cat.name) : cat.destinationDirectory,
+      }));
+    } else if (mode === "none" || mode === "flat") {
+      const flatBase = settings.downloads.defaultDirectory || dirs?.downloads || "";
+      updatedCats = settings.categories.map((cat) => ({
+        ...cat,
+        destinationDirectory: flatBase || cat.destinationDirectory,
       }));
     }
 
@@ -203,7 +211,7 @@ export default function SettingsPage({
         needsSave = true;
       }
       if (!updatedDownloads.temporaryDirectory) {
-        updatedDownloads.temporaryDirectory = dirs.temp || `${dirs.downloads}\\temp`;
+        updatedDownloads.temporaryDirectory = dirs.temp || joinPath(dirs.downloads, "temp");
         needsSave = true;
       }
 
@@ -213,22 +221,22 @@ export default function SettingsPage({
         let dest = cat.destinationDirectory || "";
         const catId = cat.id.toLowerCase();
 
-        // 1. Fix duplicate \EDM\EDM occurrences in destination
+        // 1. Fix duplicate EDM/EDM occurrences in destination
         if (dest.includes("\\EDM\\EDM") || dest.includes("/EDM/EDM")) {
-          dest = dest.replace(/([\\/]EDM)+$/gi, "\\EDM");
+          dest = ensureSingleEdmPath(dest);
           needsSave = true;
         }
 
-        // 2. Audio category in Downloads\Audio -> migrate to Music\EDM
+        // 2. Audio category in Downloads/Audio -> migrate to Music/EDM
         if ((catId === "audio" || catId === "music") && (dest.includes("Downloads\\Audio") || dest.includes("Downloads/Audio") || dest.includes("Downloads\\Music") || dest.includes("Downloads/Music"))) {
-          dest = ensureSingleEdm(dirs.music);
+          dest = ensureSingleEdmPath(dirs.music);
           needsSave = true;
         }
 
         // 3. Keep category paths synced with the active folder mode
         if (settings.storage.folderMode === "fixed") {
-          const edmBase = ensureSingleEdm(updatedDownloads.defaultDirectory || dirs.downloads);
-          const expected = `${edmBase}\\${cat.name}`;
+          const edmBase = ensureSingleEdmPath(updatedDownloads.defaultDirectory || dirs.downloads);
+          const expected = joinPath(edmBase, cat.name);
           if (dest !== expected) {
             dest = expected;
             needsSave = true;
@@ -238,8 +246,14 @@ export default function SettingsPage({
             dest = categoryFolderMap[catId];
             needsSave = true;
           }
+        } else if (settings.storage.folderMode === "none" || settings.storage.folderMode === "flat") {
+          const flatDir = updatedDownloads.defaultDirectory || dirs.downloads;
+          if (dest !== flatDir) {
+            dest = flatDir;
+            needsSave = true;
+          }
         } else if (!dest) {
-          dest = categoryFolderMap[catId] || `${dirs.downloads}\\${cat.name}`;
+          dest = categoryFolderMap[catId] || joinPath(dirs.downloads, cat.name);
           needsSave = true;
         } else {
           // Check for legacy migration
@@ -289,11 +303,18 @@ export default function SettingsPage({
   }, []);
 
   const handleCopyToken = () => {
-    if (wsToken) {
-      navigator.clipboard.writeText(wsToken);
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 2000);
-    }
+    if (!wsToken) return;
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") return;
+    navigator.clipboard
+      .writeText(wsToken)
+      .then(() => {
+        setCopiedToken(true);
+        setTimeout(() => setCopiedToken(false), 2000);
+      })
+      .catch((err) => {
+        console.warn("Clipboard write failed:", err);
+        setCopiedToken(false);
+      });
   };
 
   const navItems = [
@@ -361,6 +382,7 @@ export default function SettingsPage({
 
   const handleSelectSection = (sectionId: SettingsSection) => {
     setActiveSection(sectionId);
+    setConfirmResetSection(false);
     if (isSearching) {
       setSearchQuery("");
     }
@@ -380,30 +402,49 @@ export default function SettingsPage({
   };
 
   const resetCurrentSection = () => {
-    if (confirm(`Reset ${activeSection.toUpperCase()} settings to factory defaults?`)) {
-      let updated = { ...settings };
-      if (activeSection === "general") {
-        updated.general = defaultSettings.general;
-      } else if (activeSection === "downloads") {
-        updated.downloads = defaultSettings.downloads;
-        updated.storage = defaultSettings.storage;
-        updated.categories = defaultSettings.categories;
-      } else if (activeSection === "packs") {
-        updated.featurePacks = defaultSettings.featurePacks;
-      } else if (activeSection === "network") {
-        updated.network = defaultSettings.network;
-        updated.browser = defaultSettings.browser;
-      } else if (activeSection === "automation") {
-        updated.queues = defaultSettings.queues;
-        updated.notifications = defaultSettings.notifications;
-      } else if (activeSection === "engine") {
-        updated.security = defaultSettings.security;
-        updated.advanced = defaultSettings.advanced;
-      } else if (activeSection === "about") {
-        updated = defaultSettings;
-      }
-      onUpdateSettings(updated);
-      saveSettings(updated);
+    if (!confirmResetSection) {
+      setConfirmResetSection(true);
+      return;
+    }
+    setConfirmResetSection(false);
+    let updated = { ...settings };
+    if (activeSection === "general") {
+      updated.general = defaultSettings.general;
+    } else if (activeSection === "downloads") {
+      updated.downloads = defaultSettings.downloads;
+      updated.storage = defaultSettings.storage;
+      updated.categories = defaultSettings.categories;
+    } else if (activeSection === "packs") {
+      updated.featurePacks = defaultSettings.featurePacks;
+    } else if (activeSection === "network") {
+      updated.network = defaultSettings.network;
+      updated.browser = defaultSettings.browser;
+    } else if (activeSection === "automation") {
+      updated.queues = defaultSettings.queues;
+      updated.notifications = defaultSettings.notifications;
+    } else if (activeSection === "engine") {
+      updated.security = defaultSettings.security;
+      updated.advanced = defaultSettings.advanced;
+    } else if (activeSection === "about") {
+      updated = defaultSettings;
+    }
+    onUpdateSettings(updated);
+    saveSettings(updated);
+  };
+
+  const handleExportDiagnostics = async () => {
+    setDiagBusy(true);
+    setDiagStatus(null);
+    try {
+      const outPath = await tauriExportDiagnosticBundle();
+      setDiagStatus({ type: "success", message: `Diagnostic bundle saved to ${outPath}` });
+    } catch (err: any) {
+      setDiagStatus({
+        type: "error",
+        message: err?.message || String(err) || "Failed to export diagnostic bundle.",
+      });
+    } finally {
+      setDiagBusy(false);
     }
   };
 
@@ -417,38 +458,91 @@ export default function SettingsPage({
     downloadAnchor.remove();
   };
 
+  const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const parsed = JSON.parse(event.target?.result as string);
-        if (parsed && typeof parsed === "object" && parsed.schemaVersion) {
-          const merged: EdmSettings = {
-            ...defaultSettings,
-            ...parsed,
-            general: { ...defaultSettings.general, ...parsed.general },
-            downloads: { ...defaultSettings.downloads, ...parsed.downloads },
-            storage: { ...defaultSettings.storage, ...parsed.storage },
-            browser: { ...defaultSettings.browser, ...parsed.browser },
-            network: { ...defaultSettings.network, ...parsed.network },
-            queues: { ...defaultSettings.queues, ...parsed.queues },
-            notifications: { ...defaultSettings.notifications, ...parsed.notifications },
-            security: { ...defaultSettings.security, ...parsed.security },
-            advanced: { ...defaultSettings.advanced, ...parsed.advanced },
-            featurePacks: { ...defaultSettings.featurePacks, ...parsed.featurePacks },
-            categories: Array.isArray(parsed.categories) && parsed.categories.length
-              ? parsed.categories
-              : defaultSettings.categories,
-          };
-          onUpdateSettings(merged);
-          saveSettings(merged);
-          setImportStatus({ type: "success", message: "Settings imported successfully." });
-        } else {
-          setImportStatus({ type: "error", message: "Invalid EDM settings file format." });
+        const parsed: unknown = JSON.parse(String(event.target?.result ?? ""));
+        if (!isPlainObject(parsed) || typeof parsed.schemaVersion !== "number" || !Number.isFinite(parsed.schemaVersion)) {
+          setImportStatus({ type: "error", message: "Invalid EDM settings file: missing numeric schemaVersion." });
+          return;
         }
-      } catch (err) {
+        const sectionKeys = [
+          "general",
+          "downloads",
+          "storage",
+          "browser",
+          "network",
+          "queues",
+          "notifications",
+          "security",
+          "advanced",
+          "featurePacks",
+        ] as const;
+        for (const key of sectionKeys) {
+          if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
+            setImportStatus({ type: "error", message: `Invalid settings section: ${key}.` });
+            return;
+          }
+        }
+        const rawFolderMode = isPlainObject(parsed.storage) ? parsed.storage.folderMode : undefined;
+        if (
+          rawFolderMode !== undefined &&
+          rawFolderMode !== "auto" &&
+          rawFolderMode !== "fixed" &&
+          rawFolderMode !== "none" &&
+          rawFolderMode !== "flat"
+        ) {
+          setImportStatus({ type: "error", message: "Invalid storage.folderMode value in settings file." });
+          return;
+        }
+        let validatedCategories = defaultSettings.categories;
+        if (parsed.categories !== undefined) {
+          if (!Array.isArray(parsed.categories)) {
+            setImportStatus({ type: "error", message: "Invalid categories array in settings file." });
+            return;
+          }
+          const seenIds = new Set<string>();
+          const validList = parsed.categories.filter((c): c is typeof defaultSettings.categories[number] => {
+            if (!isPlainObject(c)) return false;
+            if (typeof c.id !== "string" || !c.id.trim() || typeof c.name !== "string" || !c.name.trim()) return false;
+            if (!Array.isArray(c.extensions) || !c.extensions.every((ext) => typeof ext === "string")) return false;
+            const normId = c.id.trim().toLowerCase();
+            if (seenIds.has(normId)) return false;
+            seenIds.add(normId);
+            return true;
+          });
+          if (validList.length === 0) {
+            setImportStatus({ type: "error", message: "Settings file contains no valid category entries." });
+            return;
+          }
+          validatedCategories = validList;
+        }
+        const merged: EdmSettings = {
+          ...defaultSettings,
+          schemaVersion: parsed.schemaVersion,
+          general: { ...defaultSettings.general, ...(isPlainObject(parsed.general) ? parsed.general : {}) } as EdmSettings["general"],
+          downloads: { ...defaultSettings.downloads, ...(isPlainObject(parsed.downloads) ? parsed.downloads : {}) } as EdmSettings["downloads"],
+          storage: { ...defaultSettings.storage, ...(isPlainObject(parsed.storage) ? parsed.storage : {}) } as EdmSettings["storage"],
+          browser: { ...defaultSettings.browser, ...(isPlainObject(parsed.browser) ? parsed.browser : {}) } as EdmSettings["browser"],
+          network: { ...defaultSettings.network, ...(isPlainObject(parsed.network) ? parsed.network : {}) } as EdmSettings["network"],
+          queues: { ...defaultSettings.queues, ...(isPlainObject(parsed.queues) ? parsed.queues : {}) } as EdmSettings["queues"],
+          notifications: { ...defaultSettings.notifications, ...(isPlainObject(parsed.notifications) ? parsed.notifications : {}) } as EdmSettings["notifications"],
+          security: { ...defaultSettings.security, ...(isPlainObject(parsed.security) ? parsed.security : {}) } as EdmSettings["security"],
+          advanced: { ...defaultSettings.advanced, ...(isPlainObject(parsed.advanced) ? parsed.advanced : {}) } as EdmSettings["advanced"],
+          featurePacks: { ...defaultSettings.featurePacks, ...(isPlainObject(parsed.featurePacks) ? parsed.featurePacks : {}) } as EdmSettings["featurePacks"],
+          categories: validatedCategories,
+        };
+        onUpdateSettings(merged);
+        saveSettings(merged);
+        setImportStatus({ type: "success", message: "Settings imported successfully." });
+      } catch {
         setImportStatus({ type: "error", message: "Failed to parse settings JSON file." });
       }
       setTimeout(() => setImportStatus(null), 4000);
@@ -495,19 +589,42 @@ export default function SettingsPage({
   };
 
   const handleAddCategory = () => {
-    if (!customCatName.trim() || !customCatExt.trim()) return;
-    const exts = customCatExt
-      .split(",")
-      .map((e) => e.trim().toLowerCase().replace(/^\./, ""))
-      .filter(Boolean);
-    if (!exts.length) return;
+    const trimmedName = customCatName.trim();
+    if (!trimmedName || !customCatExt.trim()) {
+      setCategoryError("Enter both a category name and at least one extension.");
+      return;
+    }
+    const id = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!id) {
+      setCategoryError("Category name must contain letters or numbers.");
+      return;
+    }
+    const isDuplicate = settings.categories.some(
+      (c) => c.id.toLowerCase() === id || c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (isDuplicate) {
+      setCategoryError(`Category "${trimmedName}" already exists.`);
+      return;
+    }
+    const exts = Array.from(
+      new Set(
+        customCatExt
+          .split(",")
+          .map((e) => e.trim().toLowerCase().replace(/^\./, ""))
+          .filter(Boolean)
+      )
+    );
+    if (!exts.length) {
+      setCategoryError("Enter at least one valid file extension.");
+      return;
+    }
 
     const newCat = {
-      id: customCatName.toLowerCase().replace(/[^a-z0-9]/g, "-"),
-      name: customCatName.trim(),
+      id,
+      name: trimmedName,
       enabled: true,
       extensions: exts,
-      destinationDirectory: `${settings.downloads.defaultDirectory}\\${customCatName.trim()}`,
+      destinationDirectory: joinPath(settings.downloads.defaultDirectory, trimmedName),
       priority: "normal" as const,
     };
 
@@ -519,6 +636,7 @@ export default function SettingsPage({
     saveSettings(updated);
     setCustomCatName("");
     setCustomCatExt("");
+    setCategoryError(null);
   };
 
   const handleDeleteCategory = (catId: string) => {
@@ -571,16 +689,30 @@ export default function SettingsPage({
             )}
           </div>
 
-          <Tooltip content="Reset active section to defaults" side="bottom">
+          <Tooltip content={confirmResetSection ? `Click again to reset ${activeSection}` : "Reset active section to defaults"} side="bottom">
             <button
               onClick={resetCurrentSection}
               aria-label="Reset active category to factory defaults"
-              className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[var(--text-secondary)] hover:text-amber-400 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                confirmResetSection
+                  ? "border-amber-500/60 bg-amber-500/15 text-amber-300"
+                  : "border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-[var(--text-secondary)] hover:text-amber-400"
+              }`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Reset</span>
+              <span className="hidden lg:inline">
+                {confirmResetSection ? `Confirm Reset (${activeSection})` : "Reset"}
+              </span>
             </button>
           </Tooltip>
+          {confirmResetSection && (
+            <button
+              onClick={() => setConfirmResetSection(false)}
+              className="h-8 px-2 rounded-lg border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          )}
 
           <Tooltip content="Export settings JSON" side="bottom" align="end">
             <button
@@ -685,6 +817,7 @@ export default function SettingsPage({
               customCatExt={customCatExt}
               setCustomCatExt={setCustomCatExt}
               handleAddCategory={handleAddCategory}
+              categoryError={categoryError}
               handleDeleteCategory={handleDeleteCategory}
               handleBrowseFolder={handleBrowseFolder}
               handleBrowseCategoryFolder={handleBrowseCategoryFolder}
@@ -743,9 +876,12 @@ export default function SettingsPage({
               updateError={updateError}
               lastCheckedTime={lastCheckedTime}
               importStatus={importStatus}
+              diagStatus={diagStatus}
+              diagBusy={diagBusy}
               handleCheckUpdate={handleCheckUpdate}
               handleInstallUpdate={handleInstallUpdate}
               handleExport={handleExport}
+              handleExportDiagnostics={handleExportDiagnostics}
               handleImport={handleImport}
             />
           )}

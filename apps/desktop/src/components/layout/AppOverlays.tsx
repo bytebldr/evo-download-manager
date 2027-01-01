@@ -19,6 +19,7 @@ import {
 import type { DownloadItem } from "../../App";
 import type { ImportedLink } from "../../features/batch-import";
 import type { EdmSettings } from "../../types/settings";
+import type { TorrentPowerConfig } from "../../features/torrent-options";
 
 const SetupWizard = React.lazy(() => import("../wizards/SetupWizard"));
 const DetailsInspectorDrawer = React.lazy(() =>
@@ -56,7 +57,9 @@ export interface AppOverlaysProps {
     conns?: number,
     saveDir?: string,
     selectedFiles?: number[],
-    queueOnly?: boolean
+    queueOnly?: boolean,
+    scheduleQueueId?: string,
+    torrentPower?: TorrentPowerConfig
   ) => Promise<void>;
   isBatchImportOpen: boolean;
   setIsBatchImportOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -160,7 +163,7 @@ export function AppOverlays(props: AppOverlaysProps) {
           initialUrl={pendingCapture?.url}
           initialFilename={pendingCapture?.filename}
           initialSize={pendingCapture?.size}
-          onAdd={(url, filename, category, conns, saveDir, selectedFiles, scheduleQueueId, queueOnly) => {
+          onAdd={(url, filename, category, conns, saveDir, selectedFiles, scheduleQueueId, queueOnly, torrentPower) => {
             if ((scheduleQueueId || queueOnly) && !isTauri()) {
               const parsedName = filename || url.split("/").pop()?.split("?")[0] || "scheduled-download";
               let domain = "scheduled";
@@ -175,6 +178,7 @@ export function AppOverlays(props: AppOverlaysProps) {
                   sizeTotal: 0,
                   sizeDone: 0,
                   speed: "0 B/s",
+                  speedBps: 0,
                   eta: "Queued",
                   connections: 0,
                   state: "queued",
@@ -188,14 +192,16 @@ export function AppOverlays(props: AppOverlaysProps) {
               ]);
               return;
             }
-            handleAddDownload(
+            void handleAddDownload(
               url,
               filename,
               category,
               conns,
               saveDir,
               selectedFiles,
-              queueOnly || Boolean(scheduleQueueId)
+              queueOnly || Boolean(scheduleQueueId),
+              scheduleQueueId,
+              torrentPower
             );
           }}
           onOpenBatchImport={() => setIsBatchImportOpen(true)}

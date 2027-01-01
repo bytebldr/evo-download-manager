@@ -1,15 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Tooltip } from "../../components/ui/Tooltip";
 import {
   AlertCircle,
   CheckCircle2,
   Cpu,
-  Eye,
-  EyeOff,
-  RefreshCw,
   Save,
   Send,
-  Terminal,
   Webhook,
 } from "lucide-react";
 
@@ -46,44 +41,31 @@ async function invokeAutomation<T>(cmd: string, args?: Record<string, unknown>):
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CONFIG as unknown as T;
     try {
-      return { ...DEFAULT_CONFIG, ...JSON.parse(raw) } as unknown as T;
+      return { ...DEFAULT_CONFIG, ...JSON.parse(raw), rpcEnabled: false } as unknown as T;
     } catch {
       return DEFAULT_CONFIG as unknown as T;
     }
   }
   if (cmd === "save_automation_config") {
     const cfg = args?.config as AutomationConfig;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-    return cfg as unknown as T;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cfg, rpcEnabled: false }));
+    return { ...cfg, rpcEnabled: false } as unknown as T;
   }
   if (cmd === "test_automation_webhook") {
     const url = String(args?.url ?? "").trim();
     if (!/^https?:\/\//i.test(url)) {
       throw new Error("Webhook URL must use http:// or https://");
     }
-    return 200 as unknown as T;
+    throw new Error("Webhook testing requires the desktop app runtime.");
   }
   if (cmd === "trim_idle_webview_memory") {
-    return true as unknown as T;
+    throw new Error("Memory trimming requires the desktop app runtime.");
   }
   throw new Error(`Unsupported command: ${cmd}`);
 }
 
-function generateSecret(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== "undefined" && "getRandomValues" in crypto) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 export const AutomationPanel: React.FC = () => {
   const [config, setConfig] = useState<AutomationConfig>(DEFAULT_CONFIG);
-  const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [trimming, setTrimming] = useState(false);
@@ -92,7 +74,7 @@ export const AutomationPanel: React.FC = () => {
   const loadConfig = useCallback(async () => {
     try {
       const loaded = await invokeAutomation<AutomationConfig>("get_automation_config");
-      setConfig({ ...DEFAULT_CONFIG, ...loaded });
+      setConfig({ ...DEFAULT_CONFIG, ...loaded, rpcEnabled: false });
     } catch (err) {
       setStatusMsg({
         kind: "err",
@@ -113,10 +95,11 @@ export const AutomationPanel: React.FC = () => {
       const saved = await invokeAutomation<AutomationConfig>("save_automation_config", {
         config: {
           ...config,
+          rpcEnabled: false,
           webhookUrl: config.webhookUrl?.trim() ? config.webhookUrl.trim() : null,
         },
       });
-      setConfig(saved);
+      setConfig({ ...DEFAULT_CONFIG, ...saved, rpcEnabled: false });
       setStatusMsg({ kind: "ok", text: "Automation settings saved." });
     } catch (err) {
       setStatusMsg({
@@ -177,11 +160,11 @@ export const AutomationPanel: React.FC = () => {
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Terminal className="w-5 h-5 text-[var(--accent)]" />
+          <Webhook className="w-5 h-5 text-[var(--accent)]" />
           <div>
-            <h2 className="text-sm font-semibold tracking-tight">Automation &amp; RPC</h2>
+            <h2 className="text-sm font-semibold tracking-tight">Automation &amp; Memory</h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Configure aria2 JSON-RPC control, completion webhooks, and idle tray memory trim.
+              Configure completion webhooks and idle tray memory trimming.
             </p>
           </div>
         </div>
@@ -211,76 +194,6 @@ export const AutomationPanel: React.FC = () => {
           <span>{statusMsg.text}</span>
         </div>
       )}
-
-      {/* aria2 JSON-RPC */}
-      <div className="flex flex-col gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-[var(--accent)]" />
-            <span className="text-xs font-semibold">aria2 JSON-RPC 2.0</span>
-          </div>
-          <label className="inline-flex items-center gap-2 text-xs cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={config.rpcEnabled}
-              onChange={(e) => setConfig({ ...config, rpcEnabled: e.target.checked })}
-              className="accent-[var(--accent)]"
-            />
-            <span>{config.rpcEnabled ? "Enabled" : "Disabled"}</span>
-          </label>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="text-[var(--text-secondary)]">RPC Port</span>
-            <input
-              type="number"
-              min={1024}
-              max={65535}
-              value={config.rpcPort}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  rpcPort: Math.min(65535, Math.max(1024, Number(e.target.value) || 6800)),
-                })
-              }
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-            />
-          </label>
-
-          <div className="sm:col-span-2 flex flex-col gap-1 text-xs">
-            <span className="text-[var(--text-secondary)]">RPC Secret Token</span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type={showSecret ? "text" : "password"}
-                value={config.rpcSecret}
-                onChange={(e) => setConfig({ ...config, rpcSecret: e.target.value })}
-                placeholder="Optional token:<secret>"
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-              />
-              <button
-                type="button"
-                onClick={() => setShowSecret((v) => !v)}
-                className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                aria-label={showSecret ? "Hide secret" : "Show secret"}
-              >
-                {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
-              <Tooltip content="Generate random secret" side="top" align="end">
-                <button
-                  type="button"
-                  onClick={() => setConfig({ ...config, rpcSecret: generateSecret() })}
-                  aria-label="Generate random secret"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Generate</span>
-                </button>
-              </Tooltip>
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Completion Webhook */}
       <div className="flex flex-col gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">

@@ -108,12 +108,19 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
 
         <button
           onClick={() => {
-            navigator.clipboard.writeText(item.url);
-            setCopiedId(item.id);
-            setTimeout(() => {
-              setCopiedId(null);
-              onClose();
-            }, 800);
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") return;
+            navigator.clipboard
+              .writeText(item.url)
+              .then(() => {
+                setCopiedId(item.id);
+                setTimeout(() => {
+                  setCopiedId(null);
+                  onClose();
+                }, 800);
+              })
+              .catch((err) => {
+                console.warn("Clipboard write failed:", err);
+              });
           }}
           className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
         >

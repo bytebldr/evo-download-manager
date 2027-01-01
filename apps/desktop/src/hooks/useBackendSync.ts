@@ -7,6 +7,7 @@ import {
   BACKEND_SYNC_INTERVAL_MS,
   LOCAL_PREVIEW_GRACE_MS,
   VALID_DOWNLOAD_CATEGORIES,
+  joinPath,
 } from "../config/constants";
 import type { DownloadItem } from "../App";
 export function useBackendSync(deps: any) {
@@ -47,7 +48,7 @@ export function useBackendSync(deps: any) {
           })();
 
           if (existing && existing.state !== "completed" && isCompleted) {
-            deps.triggerCompletionNotification(b.filename, b.id, b.save_dir ? `${b.save_dir}\\${b.filename}` : undefined);
+            deps.triggerCompletionNotification(b.filename, b.id, b.save_dir ? joinPath(b.save_dir, b.filename) : undefined);
           }
           const itemState = isCompleted ? ("completed" as const) : effectiveState;
           const finalTotal = isCompleted && total === 0 && done > 0 ? done : total;
@@ -102,7 +103,7 @@ export function useBackendSync(deps: any) {
                 ...w,
                 pos: w.end,
                 speed: "0 B/s",
-                status: isTorrentItem ? "Verified • Seeding" : "Chunk verified • Complete",
+                status: isTorrentItem ? "Complete" : "Chunk verified • Complete",
               }))
             : existing?.workers;
 
@@ -115,6 +116,7 @@ export function useBackendSync(deps: any) {
             sizeDone: finalDone,
             error_msg: b.error_msg || existing?.error_msg || null,
             speed: isDownloading ? (speedVal > 0 ? formatSpeed(speedVal) : (existing?.speed || "0 B/s")) : "0 B/s",
+            speedBps: isDownloading ? (speedVal > 0 ? speedVal : (existing?.speedBps || 0)) : 0,
             eta,
             connections: isDownloading ? (existing?.connections || b.connections || 1) : 0,
             state: itemState,

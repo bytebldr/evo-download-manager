@@ -176,7 +176,7 @@ export function useTelemetryPolling(deps: any) {
 
                 let workerStatusStr = w.status;
                 if (isFinished || w.status === "completed") {
-                  workerStatusStr = isTorrent ? "Verified • Seeding" : "Chunk verified • Complete";
+                  workerStatusStr = isTorrent ? "Complete" : "Chunk verified • Complete";
                 } else if (w.status === "downloading") {
                   workerStatusStr = isTorrent ? "Active swarm exchange" : "Receiving chunk (HTTP 206)...";
                 } else if (w.status === "stalled") {
@@ -199,7 +199,7 @@ export function useTelemetryPolling(deps: any) {
                 ...w,
                 pos: w.end,
                 speed: "0 B/s",
-                status: isTorrent ? "Verified • Seeding" : "Chunk verified • Complete",
+                status: isTorrent ? "Complete" : "Chunk verified • Complete",
               }));
             } else {
               const numConns = Math.max(1, smooth.displayedConns);
@@ -216,7 +216,7 @@ export function useTelemetryPolling(deps: any) {
                   pos: start + workerBytes,
                   speed: formatSpeed(Math.floor(smoothedSpeedBps / numConns)),
                   status: isFinished
-                    ? isTorrent ? "Verified • Seeding" : "Chunk verified • Complete"
+                    ? isTorrent ? "Complete" : "Chunk verified • Complete"
                     : isTorrent ? "Active swarm exchange" : "Receiving chunk (HTTP 206)...",
                 };
               });
@@ -266,6 +266,7 @@ export function useTelemetryPolling(deps: any) {
               totalBytes: sizeTotal,
               progress,
               speed: smooth.displayedSpeed,
+              speedBps: isFinished ? 0 : smoothedSpeedBps,
               eta: smooth.displayedEta,
               connections: smooth.displayedConns,
               state: isFinished ? ("completed" as const) : ("downloading" as const),

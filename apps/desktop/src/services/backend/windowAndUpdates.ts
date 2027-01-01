@@ -254,12 +254,8 @@ export interface DiagnosticsReport {
 
 export async function tauriGetBrowserDiagnostics(extId?: string): Promise<DiagnosticsReport> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<DiagnosticsReport>("get_browser_diagnostics", { extId });
-    } catch (e) {
-      console.warn("get_browser_diagnostics failed:", e);
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<DiagnosticsReport>("get_browser_diagnostics", { extId });
   }
   return {
     app_version: APP_VERSION,
@@ -282,12 +278,8 @@ export async function tauriGetBrowserDiagnostics(extId?: string): Promise<Diagno
 
 export async function tauriRepairNativeHostRegistration(): Promise<string> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("repair_native_host_registration");
-    } catch (e: any) {
-      return e?.toString() || "Repair failed";
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("repair_native_host_registration");
   }
   return "Native host registration repaired successfully";
 }
@@ -305,12 +297,8 @@ export interface BrowserSetupInfo {
 
 export async function tauriDetectInstalledBrowsers(): Promise<BrowserSetupInfo[]> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<BrowserSetupInfo[]>("detect_installed_browsers");
-    } catch (e) {
-      console.warn("detect_installed_browsers failed:", e);
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<BrowserSetupInfo[]>("detect_installed_browsers");
   }
   return [
     { id: "chrome", name: "Google Chrome", installed: true, exe_path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", helper_registered: true, extension_connected: false, store_url: null, extension_page_url: "chrome://extensions" },
@@ -334,12 +322,8 @@ export async function tauriPrepareExtensionFiles(): Promise<string> {
 
 export async function tauriGetExtensionFolderPath(): Promise<string> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("get_extension_folder_path");
-    } catch (e) {
-      console.warn("get_extension_folder_path failed:", e);
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("get_extension_folder_path");
   }
   return "C:\\Users\\User\\AppData\\Roaming\\EDM\\extension";
 }
@@ -373,10 +357,8 @@ export async function tauriOpenBrowserUrl(browser: string, url: string): Promise
 
 export async function tauriGetFirefoxXpiUrl(): Promise<string> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("get_firefox_xpi_url");
-    } catch {}
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("get_firefox_xpi_url");
   }
   return "http://127.0.0.1:14370/firefox.xpi";
 }
@@ -407,10 +389,8 @@ export async function tauriSetWizardCompleted(completed: boolean): Promise<void>
 
 export async function tauriGetSystemDownloadsDir(): Promise<string> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("get_system_downloads_dir");
-    } catch {}
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("get_system_downloads_dir");
   }
   return "C:\\Users\\User\\Downloads";
 }

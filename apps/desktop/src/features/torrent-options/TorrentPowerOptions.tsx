@@ -98,7 +98,7 @@ export const TorrentPowerOptions: React.FC<TorrentPowerOptionsProps> = ({
               onChange={(e) => update({ sequential: e.target.checked })}
               className="accent-[var(--accent)] cursor-pointer"
             />
-            <span>Download sequentially (in order)</span>
+            <span>Download sequentially (not enforced by librqbit 9.1)</span>
           </label>
 
           <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
@@ -129,7 +129,7 @@ export const TorrentPowerOptions: React.FC<TorrentPowerOptionsProps> = ({
                 onChange={(e) => update({ enable_pex: e.target.checked })}
                 className="accent-[var(--accent)] cursor-pointer"
               />
-              <span>Enable PEX / LSD</span>
+              <span>Enable PEX / LSD (not exposed by librqbit 9.1)</span>
             </label>
           </div>
 

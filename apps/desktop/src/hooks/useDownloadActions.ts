@@ -16,6 +16,7 @@ import {
   tauriStartDownload,
 } from "../services/tauriBridge";
 import type { DownloadItem, WorkerInfo } from "../App";
+import type { TorrentPowerConfig } from "../features/torrent-options";
 
 interface UseDownloadActionsParams {
   downloads: DownloadItem[];
@@ -110,7 +111,9 @@ export function useDownloadActions({
     customConns?: number,
     customSaveDir?: string,
     selectedFiles?: number[],
-    queueOnly?: boolean
+    queueOnly?: boolean,
+    scheduleQueueId?: string,
+    torrentPower?: TorrentPowerConfig
   ) => {
     const targetUrl = customUrl || "";
     if (!targetUrl.trim()) return;
@@ -175,6 +178,8 @@ export function useDownloadActions({
       maxConnections: backendMaxConnections,
       selectedFiles,
       queueOnly,
+      queueId: scheduleQueueId,
+      torrentPower,
     });
 
     const isQueued = backendRes?.status === "queued";
@@ -203,6 +208,7 @@ export function useDownloadActions({
       sizeTotal: realTotal,
       sizeDone: 0,
       speed: "0 B/s",
+      speedBps: 0,
       eta: isQueued ? "Queued" : "Connecting...",
       connections: isQueued ? 0 : initialConns,
       state: isQueued ? "queued" : "downloading",

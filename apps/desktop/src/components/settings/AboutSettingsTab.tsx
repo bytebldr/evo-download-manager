@@ -1,5 +1,7 @@
-﻿import {
+﻿import React, { useState } from "react";
+import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -25,9 +27,12 @@ interface AboutSettingsTabProps {
   updateError: string | null;
   lastCheckedTime: string;
   importStatus: { type: "success" | "error"; message: string } | null;
+  diagStatus: { type: "success" | "error"; message: string } | null;
+  diagBusy: boolean;
   handleCheckUpdate: () => void;
   handleInstallUpdate: () => void;
   handleExport: () => void;
+  handleExportDiagnostics: () => void;
   handleImport: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
@@ -42,11 +47,15 @@ export function AboutSettingsTab({
   updateError,
   lastCheckedTime,
   importStatus,
+  diagStatus,
+  diagBusy,
   handleCheckUpdate,
   handleInstallUpdate,
   handleExport,
+  handleExportDiagnostics,
   handleImport,
 }: AboutSettingsTabProps) {
+  const [confirmFactoryReset, setConfirmFactoryReset] = useState(false);
   return (            <section id="section-about" className="space-y-5">
               <div>
                 <div className="flex items-center gap-2">
@@ -70,7 +79,7 @@ export function AboutSettingsTab({
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5 font-mono">
-                      x86_64-pc-windows-msvc • Tokio 1.40 • SQLite 3.46 WAL
+                      x86_64-pc-windows-msvc • Tokio 1.43 • SQLite 3.46 WAL
                     </p>
                   </div>
                 </div>
@@ -274,7 +283,7 @@ export function AboutSettingsTab({
                 <label className="text-xs font-semibold text-[var(--text-primary)] block">
                   Configuration Backup &amp; Migration
                 </label>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     onClick={handleExport}
                     className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -288,10 +297,24 @@ export function AboutSettingsTab({
                     <span>Restore Settings...</span>
                     <input type="file" accept=".json" onChange={handleImport} className="hidden" />
                   </label>
+
+                  <button
+                    onClick={handleExportDiagnostics}
+                    disabled={diagBusy}
+                    className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    <Archive className="w-3.5 h-3.5 text-sky-400" />
+                    <span>{diagBusy ? "Exporting..." : "Export Diagnostic Bundle"}</span>
+                  </button>
                 </div>
                 {importStatus && (
                   <p className={`text-xs font-medium ${importStatus.type === "success" ? "text-emerald-400" : "text-rose-400"}`}>
                     {importStatus.message}
+                  </p>
+                )}
+                {diagStatus && (
+                  <p className={`text-xs font-medium break-all ${diagStatus.type === "success" ? "text-emerald-400" : "text-rose-400"}`}>
+                    {diagStatus.message}
                   </p>
                 )}
               </div>
@@ -305,17 +328,30 @@ export function AboutSettingsTab({
                 <p className="text-[11px] text-[var(--text-muted)]">
                   Permanently restores all EDM preferences, categories, and network configs to original defaults.
                 </p>
-                <button
-                  onClick={() => {
-                    if (confirm("Reset ALL settings to factory defaults? This action cannot be undone.")) {
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (!confirmFactoryReset) {
+                        setConfirmFactoryReset(true);
+                        return;
+                      }
+                      setConfirmFactoryReset(false);
                       onUpdateSettings(defaultSettings);
                       saveSettings(defaultSettings);
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/30 hover:bg-rose-500/30 cursor-pointer transition-colors"
-                >
-                  Factory Reset All Settings
-                </button>
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/30 hover:bg-rose-500/30 cursor-pointer transition-colors"
+                  >
+                    {confirmFactoryReset ? "Confirm Factory Reset" : "Factory Reset All Settings"}
+                  </button>
+                  {confirmFactoryReset && (
+                    <button
+                      onClick={() => setConfirmFactoryReset(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
             </section>
   );

@@ -112,7 +112,7 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                   : "Receiving chunk (HTTP 206)"
                 : isCompleted
                   ? isTorrent
-                    ? "Verified • Seeding"
+                    ? "Complete"
                     : "Chunk verified • Complete"
                   : isQueued
                     ? "Queued (Waiting for slot)"
@@ -134,7 +134,7 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
           ? { label: "Queued", dot: "bg-zinc-500", text: "text-[var(--text-secondary)]" }
           : isFailed
             ? { label: "Failed", dot: "bg-rose-400", text: "text-rose-400" }
-            : { label: isTorrent ? "Seeding" : "Completed", dot: "bg-emerald-400", text: "text-emerald-400" };
+            : { label: "Completed", dot: "bg-emerald-400", text: "text-emerald-400" };
 
   return (
     <AnimatePresence>
@@ -221,7 +221,7 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                   <div className="font-medium text-xs text-[var(--text-primary)] mt-1 flex items-center gap-1.5">
                     {isTorrent ? (
                       <>
-                        <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400 stroke-[1.75]" /> BitTorrent (DHT/uTP)
+                        <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400 stroke-[1.75]" /> BitTorrent
                       </>
                     ) : (
                       <>
@@ -307,10 +307,10 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                   })()}
                 </div>
                 <div className="flex justify-between text-[11px] text-[var(--text-muted)] tabular-nums mt-1.5">
-                  <span className="font-mono">{isTorrent ? `Pieces verified: ${download.progress}%` : "0x00000000"}</span>
+                  <span className="font-mono">{isTorrent ? `Progress: ${download.progress}%` : "0x00000000"}</span>
                   <span>
                     {isTorrent
-                      ? "UPnP & NAT-PMP active"
+                      ? "Embedded BitTorrent session"
                       : "Crash-safe checkpointing"}
                   </span>
                   <span>{isTorrent ? `Total: ${formatBytes(download.sizeTotal)}` : formatBytes(download.sizeTotal)}</span>
@@ -338,19 +338,19 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                   <div className="flex justify-between items-center text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
                     <span className="flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-sky-400" />
-                      BitTorrent Swarm & Peer Telemetry
+                      BitTorrent Aggregate Swarm Stats
                     </span>
                     <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                      {download.state === "downloading" ? Math.max(1, download.connections || 1) : 0} Connected Peers (uTP/TCP)
+                      {download.state === "downloading" ? Math.max(0, download.connections || 0) : 0} Active Peers
                     </span>
                   </div>
 
-                  {/* Torrent Swarm Metrics Bar */}
-                  <div className="grid grid-cols-4 gap-2 mb-2 p-2 rounded-lg bg-[var(--bg-chassis)] border border-[var(--border-subtle)] text-[11px] font-mono">
+                  {/* Honest Aggregate Torrent Swarm Metrics Bar (no fabricated peer rows) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-lg bg-[var(--bg-chassis)] border border-[var(--border-subtle)] text-[11px] font-mono">
                     <div className="flex flex-col">
-                      <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">Peers / Seeds</span>
+                      <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">Peers</span>
                       <span className="text-sky-400 font-bold mt-0.5">
-                        {download.state === "downloading" ? `${Math.max(1, download.connections || 1)} Connected` : "0 (Idle)"}
+                        {download.state === "downloading" ? `${Math.max(0, download.connections || 0)} Connected` : "0 (Idle)"}
                       </span>
                     </div>
                     <div className="flex flex-col">
@@ -362,76 +362,25 @@ export const DownloadStatusModal: React.FC<DownloadStatusModalProps> = ({
                       <span className="text-[#818CF8] font-bold mt-0.5">{formatBytes(totalUploadedBytes)}</span>
                     </div>
                     <div className="flex flex-col">
-                      <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">Swarm Health</span>
+                      <span className="text-[9px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">Session State</span>
                       <span className="text-emerald-400 font-bold mt-0.5">
                         {download.state === "completed"
-                          ? "Seeding (100%)"
+                          ? "Completed (100%)"
                           : isVerifying
                           ? "Verifying"
                           : download.state === "downloading"
-                          ? "Healthy Swarm"
+                          ? "Active"
+                          : download.state === "queued"
+                          ? "Queued"
+                          : download.state === "failed"
+                          ? "Stopped"
                           : "Paused"}
                       </span>
                     </div>
                   </div>
-
-                  {/* Swarm Peers / Pieces Table */}
-                  <div className="rounded-lg border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-chassis)] max-h-36 overflow-y-auto">
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="sticky top-0 bg-[var(--bg-card)] border-b border-[var(--border-subtle)] text-[9px] font-semibold uppercase tracking-wider text-[var(--text-muted)] z-10">
-                        <tr>
-                          <th className="py-1 px-2.5">Peer / Transport</th>
-                          <th className="py-1 px-2.5">Piece Allocation</th>
-                          <th className="py-1 px-2.5">Piece Progress</th>
-                          <th className="py-1 px-2.5">Bandwidth Rate</th>
-                          <th className="py-1 px-2.5">Swarm Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-dim)] font-mono tabular-nums">
-                        {workersList.map((w, idx) => {
-                          const isPaused = download.state === "paused";
-                          const isCompleted = download.state === "completed";
-                          const range = Math.max(1, w.end - w.start);
-                          const done = Math.max(0, Math.min(range, w.pos - w.start));
-                          const pct = Math.min(100, Math.round((done / range) * 100));
-
-                          let statusColor = "text-[var(--text-muted)]";
-                          if (isCompleted || pct >= 100) statusColor = "text-emerald-400";
-                          else if (!isPaused && download.state === "downloading") statusColor = "text-sky-400";
-
-                          return (
-                            <tr key={w.idx || idx + 1} className="hover:bg-[var(--bg-card-hover)]">
-                              <td className="py-1 px-2.5 font-semibold text-sky-400">
-                                Peer #{idx + 1} (uTP/DHT)
-                              </td>
-                              <td className="py-1 px-2.5 text-[var(--text-secondary)]">
-                                Block [{formatBytes(w.start)} - {formatBytes(w.end)}]
-                              </td>
-                              <td className="py-1 px-2.5 text-[var(--text-primary)]">
-                                {pct}% ({formatBytes(done)})
-                              </td>
-                              <td
-                                className={`py-1 px-2.5 font-semibold ${
-                                  isPaused ? "text-[var(--text-muted)]" : "text-emerald-400"
-                                }`}
-                              >
-                                {isPaused ? "0 B/s" : w.speed}
-                              </td>
-                              <td className={`py-1 px-2.5 text-[10px] ${statusColor}`}>
-                                {isPaused
-                                  ? "Swarm suspended (Paused)"
-                                  : isCompleted
-                                  ? "Verified • Seeding to Swarm"
-                                  : isVerifying
-                                  ? "Verifying SHA-1 Hash..."
-                                  : "Active swarm piece exchange"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <p className="mt-1.5 text-[10px] text-[var(--text-muted)]">
+                    Per-peer transport rows are not exposed by the embedded librqbit session; showing aggregate swarm telemetry only.
+                  </p>
                 </div>
               ) : (
                 /* HTTP / HTTPS Multi-Connection Worker Thread Telemetry Table */

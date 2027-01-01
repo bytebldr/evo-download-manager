@@ -9,6 +9,7 @@ import {
   isTauri,
   TorrentInspectionResult,
   tauriInspectTorrentFiles,
+  tauriListQueues,
   tauriProbeUrl,
   tauriProbeMediaStreams,
   tauriSelectDownloadDirectory,
@@ -36,7 +37,8 @@ interface AddDownloadModalProps {
     saveDir: string,
     selectedFiles?: number[],
     scheduleQueueId?: string,
-    queueOnly?: boolean
+    queueOnly?: boolean,
+    torrentPower?: TorrentPowerConfig
   ) => void;
   onOpenBatchImport?: () => void;
   initialQueueMode?: boolean;
@@ -89,30 +91,44 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       const derived = initialFilename?.trim() || initialUrl.split("/").pop()?.split("?")[0] || "";
       if (derived) setFileNameInput(derived);
       if (initialSize && initialSize > 0) {
-        setProbeResult({ size: formatTorrentBytes(initialSize), finalUrl: initialUrl });
+        setProbeResult({ size: formatTorrentBytes(initialSize), finalUrl: initialUrl, resumable: null });
       }
     }
-    try {
-      const raw = localStorage.getItem("edm_queues");
-      const parsed = raw ? JSON.parse(raw) : [];
-      const list = Array.isArray(parsed)
-        ? parsed.map((q: any) => ({ id: String(q.id), name: String(q.name || "Unnamed Queue") }))
+    let active = true;
+    const applyQueues = (rawList: any[]) => {
+      const list = Array.isArray(rawList)
+        ? rawList.map((q: any) => ({ id: String(q.id), name: String(q.name || "Unnamed Queue") }))
         : [];
+      if (!active) return;
       setAvailableQueues(list);
       if (initialQueueMode) {
         setSelectedQueueId(list.length > 0 ? list[0].id : "default-queue");
       } else {
         setSelectedQueueId("immediate");
       }
-    } catch {
-      setAvailableQueues([]);
-      setSelectedQueueId(initialQueueMode ? "default-queue" : "immediate");
+    };
+    if (isTauri()) {
+      tauriListQueues()
+        .then(applyQueues)
+        .catch(() => applyQueues([]));
+    } else {
+      try {
+        const raw = localStorage.getItem("edm_queues");
+        applyQueues(raw ? JSON.parse(raw) : []);
+      } catch {
+        applyQueues([]);
+      }
     }
+    return () => {
+      active = false;
+    };
   }, [isOpen, initialQueueMode, initialUrl, initialFilename, initialSize]);
   const [isProbing, setIsProbing] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<{
     size: string;
     finalUrl: string;
+    resumable: boolean | null;
   } | null>(null);
   const [isInspectingTorrent, setIsInspectingTorrent] = useState(false);
   const [torrentInfo, setTorrentInfo] = useState<TorrentInspectionResult | null>(null);
@@ -125,6 +141,13 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   const [mediaProbeInfo, setMediaProbeInfo] = useState<MediaProbeInfo | null>(null);
   const [isMediaProbing, setIsMediaProbing] = useState(false);
   const [mediaProbeError, setMediaProbeError] = useState<string | null>(null);
+  const [mediaSelectionNote, setMediaSelectionNote] = useState<{
+    videoLabel?: string;
+    audioLabel?: string;
+    audioUrl?: string;
+    audioExt?: string;
+    subtitleLang?: string;
+  } | null>(null);
 
   const trimmedUrl = urlInput.trim();
   const lowerUrl = trimmedUrl.toLowerCase();
@@ -170,6 +193,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     setUrlInput("");
     setFileNameInput("");
     setProbeResult(null);
+    setProbeError(null);
     setTorrentInfo(null);
     setTorrentInspectError(null);
     setSelectedFileIndices(new Set());
@@ -177,6 +201,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     setIsMediaPickerOpen(false);
     setMediaProbeInfo(null);
     setMediaProbeError(null);
+    setMediaSelectionNote(null);
     setAddSaveDir("");
     setAddConnections(getDefaultConnectionsOption());
     onClose();
@@ -212,29 +237,25 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   const handleProbe = async () => {
     if (!urlInput.trim()) return;
     setIsProbing(true);
+    setProbeError(null);
     try {
-      if (isTauri()) {
-        const res = await tauriProbeUrl(urlInput.trim());
-        if (res) {
-          if (res.filename && !fileNameInput) {
-            setFileNameInput(res.filename);
-          }
-          const sizeStr = res.size_total
-            ? `${(res.size_total / (1024 * 1024)).toFixed(1)} MB`
-            : "Unknown / Stream";
-          setProbeResult({
-            size: sizeStr,
-            finalUrl: res.final_url || urlInput.trim(),
-          });
+      const res = await tauriProbeUrl(urlInput.trim());
+      if (res) {
+        if (res.filename && !fileNameInput) {
+          setFileNameInput(res.filename);
         }
-      } else {
+        const sizeStr = res.size_total
+          ? `${(res.size_total / (1024 * 1024)).toFixed(1)} MB`
+          : "Unknown / Stream";
         setProbeResult({
-          size: "420.5 MB (Simulated)",
-          finalUrl: urlInput.trim(),
+          size: sizeStr,
+          finalUrl: res.final_url || urlInput.trim(),
+          resumable: typeof res.resumable === "boolean" ? res.resumable : null,
         });
       }
-    } catch (e) {
-      console.error("Probe error:", e);
+    } catch (e: any) {
+      setProbeResult(null);
+      setProbeError(typeof e === "string" ? e : e?.message || "Probe failed");
     } finally {
       setIsProbing(false);
     }
@@ -279,14 +300,34 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     const chosenAudio = mediaProbeInfo.audio_formats.find(
       (f) => f.format_id === selection.audioFormatId
     );
-    const directUrl = chosenVideo?.url || chosenAudio?.url;
-    if (directUrl) {
-      setUrlInput(directUrl);
+    const hasSeparateAudio = Boolean(
+      chosenVideo?.url && chosenAudio?.url && chosenVideo.url !== chosenAudio.url
+    );
+    const hasSubtitle = Boolean(selection.subtitleLang);
+    const nextUrl =
+      hasSeparateAudio || hasSubtitle
+        ? mediaProbeInfo.url || trimmedUrl
+        : chosenVideo?.url || chosenAudio?.url || mediaProbeInfo.url;
+    if (nextUrl) {
+      setUrlInput(nextUrl);
     }
     if (mediaProbeInfo.title && !fileNameInput.trim()) {
       const ext = chosenVideo?.ext || chosenAudio?.ext || "mp4";
       setFileNameInput(`${mediaProbeInfo.title}.${ext}`);
     }
+    setMediaSelectionNote(
+      hasSeparateAudio || hasSubtitle
+        ? {
+            videoLabel: chosenVideo ? `${chosenVideo.resolution || "Video"} (${chosenVideo.ext})` : undefined,
+            audioLabel: chosenAudio
+              ? `${chosenAudio.language ? `${chosenAudio.language.toUpperCase()} • ` : ""}${chosenAudio.ext}`
+              : undefined,
+            audioUrl: chosenAudio?.url || undefined,
+            audioExt: chosenAudio?.ext || undefined,
+            subtitleLang: selection.subtitleLang || undefined,
+          }
+        : null
+    );
     setAddCategory("Video");
     setIsMediaPickerOpen(false);
   };
@@ -382,7 +423,8 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       currentDestination,
       selectedIndices,
       selectedQueueId !== "immediate" ? selectedQueueId : undefined,
-      queueOnly
+      queueOnly,
+      isTorrentTarget ? torrentPowerConfig : undefined
     );
     resetState();
   };
@@ -509,13 +551,70 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
                 />
               </div>
 
+              {probeError && (
+                <div className="p-3 rounded-xl card-3d border border-red-500/40 text-xs flex items-start gap-2 text-red-400">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{probeError}</span>
+                </div>
+              )}
+
               {probeResult && (
                 <div className="p-3 rounded-xl card-3d border border-[var(--accent-badge-border)] text-xs space-y-1">
                   <div className="font-semibold text-[var(--accent)] flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 icon-3d" /> Endpoint Validated & Resumable
+                    <CheckCircle2 className="w-4 h-4 icon-3d" />{" "}
+                    {probeResult.resumable === true
+                      ? "Endpoint Validated & Resumable"
+                      : probeResult.resumable === false
+                      ? "Endpoint Validated (Single Stream)"
+                      : "Captured File Metadata"}
                   </div>
                   <div className="text-[11px] text-[var(--text-secondary)] font-mono">
-                    Size: {probeResult.size} • Accept-Ranges: bytes • Sparse Pre-allocation Ready
+                    Size: {probeResult.size}
+                    {probeResult.resumable === true
+                      ? " • Accept-Ranges: bytes"
+                      : probeResult.resumable === false
+                      ? " • Range requests not advertised"
+                      : ""}
+                  </div>
+                </div>
+              )}
+
+              {mediaSelectionNote && (
+                <div className="p-3 rounded-xl card-3d border border-amber-500/40 text-xs space-y-1.5 text-amber-300">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0">
+                      <p className="leading-relaxed">
+                        Single-URL start cannot pin separate video, audio, and subtitle streams directly.
+                        Kept the original page URL so the extractor fetches combined audio+video instead of silent video.
+                      </p>
+                      <div className="text-[11px] text-[var(--text-secondary)] font-mono">
+                        {mediaSelectionNote.videoLabel ? `Video: ${mediaSelectionNote.videoLabel}` : ""}
+                        {mediaSelectionNote.audioLabel ? ` • Audio: ${mediaSelectionNote.audioLabel}` : ""}
+                        {mediaSelectionNote.subtitleLang ? ` • Subtitle (${mediaSelectionNote.subtitleLang}) not embedded via URL` : ""}
+                      </div>
+                      {mediaSelectionNote.audioUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const baseTitle = (fileNameInput.trim() || mediaProbeInfo?.title || "audio").replace(/\.[^.]+$/, "");
+                            onAdd(
+                              mediaSelectionNote.audioUrl!,
+                              `${baseTitle}.${mediaSelectionNote.audioExt || "m4a"}`,
+                              "Music",
+                              addConnections,
+                              currentDestination,
+                              undefined,
+                              selectedQueueId !== "immediate" ? selectedQueueId : undefined,
+                              false
+                            );
+                          }}
+                          className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          Download selected audio track separately
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

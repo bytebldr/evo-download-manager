@@ -15,6 +15,7 @@ import {
   SPEED_LIMIT_BYTES_MAP,
   ensureSingleEdmPath,
   buildCategoryFolderMap,
+  joinPath,
 } from "./config/constants";
 import { useBackendSync } from "./hooks/useBackendSync";
 import { useTelemetryPolling } from "./hooks/useTelemetryPolling";
@@ -57,6 +58,7 @@ export interface DownloadItem {
   totalBytes?: number;
   sizeDone: number;
   speed: string;
+  speedBps?: number;
   eta: string;
   connections: number;
   state: "downloading" | "paused" | "queued" | "completed" | "failed";
@@ -99,7 +101,22 @@ export default function App() {
     });
   }, []);
 
-  const mode = settings.general.theme === "system" ? "dark" : settings.general.theme;
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const mode = settings.general.theme === "system" ? (systemDark ? "dark" : "light") : settings.general.theme;
   const palette = settings.general.palette;
 
   useEffect(() => {
@@ -337,12 +354,13 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [downloads, setDownloads] = useState<DownloadItem[]>(() => {
+    if (isTauri()) return [];
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem(DOWNLOADS_STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && (parsed.length > 0 || isTauri())) {
+          if (Array.isArray(parsed) && parsed.length > 0) {
             return parsed.map((item: DownloadItem) => {
               const itemWithCreated: DownloadItem = {
                 ...item,
@@ -381,8 +399,9 @@ export default function App() {
     return [];
   });
 
-  // Persist download tasks across sessions (debounced to avoid JSON serialization on 250ms ticks)
+  // Persist download tasks across sessions in browser-preview mode only (SQLite is the store in Tauri)
   useEffect(() => {
+    if (isTauri()) return;
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(DOWNLOADS_STORAGE_KEY, JSON.stringify(downloads));
@@ -419,7 +438,7 @@ export default function App() {
           changed = true;
         }
         if (!downloads.temporaryDirectory) {
-          downloads.temporaryDirectory = dirs.temp || `${dirs.downloads}\\temp`;
+          downloads.temporaryDirectory = dirs.temp || joinPath(dirs.downloads, "temp");
           changed = true;
         }
 
@@ -427,13 +446,13 @@ export default function App() {
           let dest = c.destinationDirectory || "";
           const catId = c.id.toLowerCase();
 
-          // 1. Fix duplicate \EDM\EDM occurrences
+          // 1. Fix duplicate EDM/EDM occurrences
           if (dest.includes("\\EDM\\EDM") || dest.includes("/EDM/EDM")) {
-            dest = dest.replace(/([\\/]EDM)+$/gi, "\\EDM");
+            dest = ensureSingleEdmPath(dest);
             changed = true;
           }
 
-          // 2. Audio in Downloads -> migrate to Music\EDM
+          // 2. Audio in Downloads -> migrate to Music/EDM
           if ((catId === "audio" || catId === "music") && (dest.includes("Downloads\\Audio") || dest.includes("Downloads/Audio") || dest.includes("Downloads\\Music") || dest.includes("Downloads/Music"))) {
             dest = ensureSingleEdmPath(dirs.music);
             changed = true;
@@ -442,7 +461,7 @@ export default function App() {
           // 3. Keep category paths synced with active folder mode
           if (current.storage.folderMode === "fixed") {
             const edmBase = ensureSingleEdmPath(downloads.defaultDirectory || dirs.downloads);
-            const expected = `${edmBase}\\${c.name}`;
+            const expected = joinPath(edmBase, c.name);
             if (dest !== expected) {
               dest = expected;
               changed = true;
@@ -452,8 +471,14 @@ export default function App() {
               dest = categoryFolderMap[catId];
               changed = true;
             }
+          } else if (current.storage.folderMode === "none" || current.storage.folderMode === "flat") {
+            const flatDir = downloads.defaultDirectory || dirs.downloads;
+            if (dest !== flatDir) {
+              dest = flatDir;
+              changed = true;
+            }
           } else if (!dest) {
-            dest = categoryFolderMap[catId] || `${dirs.downloads}\\${c.name}`;
+            dest = categoryFolderMap[catId] || joinPath(dirs.downloads, c.name);
             changed = true;
           }
 
@@ -600,7 +625,7 @@ export default function App() {
     return [...list].sort((a, b) => {
       let cmp = 0;
       if (sortField === "dateAdded") {
-        const cmp = (b.createdAt || 0) - (a.createdAt || 0);
+        cmp = (b.createdAt || 0) - (a.createdAt || 0);
         return sortDirection === "asc" ? -cmp : cmp;
       } else if (sortField === "name") {
         cmp = a.name.localeCompare(b.name);
@@ -609,8 +634,8 @@ export default function App() {
       } else if (sortField === "progress") {
         cmp = a.progress - b.progress;
       } else if (sortField === "speed") {
-        const speedA = a.state === "downloading" ? (a.peakSpeedBps || 0) : 0;
-        const speedB = b.state === "downloading" ? (b.peakSpeedBps || 0) : 0;
+        const speedA = a.state === "downloading" ? (a.speedBps || 0) : 0;
+        const speedB = b.state === "downloading" ? (b.speedBps || 0) : 0;
         cmp = speedA - speedB;
       } else {
         cmp = (b.createdAt || 0) - (a.createdAt || 0);
@@ -652,15 +677,7 @@ export default function App() {
     let totalSpeedBps = 0;
     let totalUploadBps = 0;
     for (const d of activeDownloadsList) {
-      const match = d.speed.match(/([\d.]+)\s*([KMG]?B\/s)/i);
-      if (match) {
-        const val = parseFloat(match[1]);
-        const unit = match[2].toUpperCase();
-        if (unit.startsWith("G")) totalSpeedBps += val * 1024 * 1024 * 1024;
-        else if (unit.startsWith("M")) totalSpeedBps += val * 1024 * 1024;
-        else if (unit.startsWith("K")) totalSpeedBps += val * 1024;
-        else totalSpeedBps += val;
-      }
+      totalSpeedBps += d.speedBps || 0;
       if (d.uploadHistory && d.uploadHistory.length > 0) {
         totalUploadBps += d.uploadHistory[d.uploadHistory.length - 1] || 0;
       }

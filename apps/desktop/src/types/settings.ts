@@ -57,7 +57,7 @@ export interface EdmSettings {
     deleteArchiveAfterExtract?: boolean;
   };
   storage: {
-    folderMode: "auto" | "fixed";
+    folderMode: "auto" | "fixed" | "none" | "flat";
     suggestFoldersByType: boolean;
     suggestFoldersByDomain: boolean;
     askForSaveLocation: boolean;
@@ -292,7 +292,6 @@ export const defaultSettings: EdmSettings = {
     http_pack: true,
     bittorrent_pack: true,
     ftp_pack: true,
-    ed2k_pack: true,
     m3u8_pack: true,
     ffmpeg_pack: true,
     yt_dlp_pack: true,
@@ -313,7 +312,8 @@ export function loadSettings(): EdmSettings {
     let categories: CategoryRule[] = parsed.categories?.length ? parsed.categories : defaultSettings.categories;
     categories = categories.map((c) => {
       if (c.destinationDirectory && (c.destinationDirectory.includes("\\EDM\\EDM") || c.destinationDirectory.includes("/EDM/EDM"))) {
-        return { ...c, destinationDirectory: c.destinationDirectory.replace(/([\\/]EDM)+$/gi, "\\EDM") };
+        const sep = c.destinationDirectory.includes("\\") ? "\\" : "/";
+        return { ...c, destinationDirectory: c.destinationDirectory.replace(/([\\/]EDM)+$/gi, `${sep}EDM`) };
       }
       return c;
     });

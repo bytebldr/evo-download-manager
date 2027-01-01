@@ -158,17 +158,18 @@ export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0
     };
   }
 
-  let data = [...history];
-  const targetMin = 24;
-  if (data.length < targetMin) {
-    const firstVal = data[0] || 0;
-    data = [...Array(targetMin - data.length).fill(firstVal), ...data];
-  } else if (data.length > 60) {
-    data = data.slice(-60);
-  }
-
+  const data = history.length > 60 ? history.slice(-60) : [...history];
   const maxVal = Math.max(peakBps, ...data, 1024);
   const n = data.length;
+
+  if (n === 1) {
+    const ratio = Math.max(0, Math.min(1, data[0] / maxVal));
+    const y = BOTTOM_PAD - ratio * USABLE_H;
+    return {
+      linePath: `M 0,${y.toFixed(2)} L ${VIEW_WIDTH},${y.toFixed(2)}`,
+      areaPath: `M 0,${y.toFixed(2)} L ${VIEW_WIDTH},${y.toFixed(2)} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
+    };
+  }
 
   const points = data.map((val, idx) => {
     const x = (idx / (n - 1)) * VIEW_WIDTH;
@@ -176,13 +177,6 @@ export const generateSpeedSvgPath = (history: number[] = [], peakBps: number = 0
     const y = BOTTOM_PAD - ratio * USABLE_H;
     return { x, y };
   });
-
-  if (points.length === 1) {
-    return {
-      linePath: `M 0,${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${points[0].y.toFixed(2)}`,
-      areaPath: `M 0,${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${points[0].y.toFixed(2)} L ${VIEW_WIDTH},${VIEW_HEIGHT} L 0,${VIEW_HEIGHT} Z`,
-    };
-  }
 
   let linePath = `M ${points[0].x.toFixed(2)},${points[0].y.toFixed(2)}`;
   for (let i = 0; i < n - 1; i++) {

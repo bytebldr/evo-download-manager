@@ -1,15 +1,7 @@
-import React, { useMemo } from "react";
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
+import React, { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Clock } from "lucide-react";
 import { formatSpeed, formatElapsed } from "../../utils/format";
+import { generateSpeedSvgPath } from "./telemetryStore";
 
 export interface NetworkDataPoint {
   time: string;
@@ -29,6 +21,13 @@ interface SpeedChartProps {
   elapsedSeconds?: number;
 }
 
+function formatAxisTime(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export const SpeedChart: React.FC<SpeedChartProps> = ({
   speedHistory = [],
   uploadHistory = [],
@@ -38,6 +37,8 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
   eta,
   elapsedSeconds = 0,
 }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   const hasRealHistory = useMemo(
     () =>
       speedHistory.some((v) => v > 0) ||
@@ -46,93 +47,67 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
     [speedHistory, uploadHistory, peakSpeedBps]
   );
 
+  // Strictly real recorded samples — zero synthetic jitter padding.
   const chartData: NetworkDataPoint[] = useMemo(() => {
-    const totalPoints = 60;
-    const dlHistory = speedHistory && speedHistory.length > 0 ? speedHistory : [0];
-    const ulHistory = uploadHistory && uploadHistory.length > 0 ? uploadHistory : [];
+    const dlSamples = speedHistory.slice(-60);
+    const ulSamples = uploadHistory.slice(-60);
+    const count = Math.max(dlSamples.length, ulSamples.length);
+    if (count === 0) return [];
 
-    const latestDl = dlHistory.length > 0 ? dlHistory[dlHistory.length - 1] : 0;
-    const seedDl = latestDl > 0 ? latestDl : dlHistory.find((v) => v > 0) || 0;
+    const endSecond = Math.max(count - 1, Math.floor(elapsedSeconds || 0));
+    const startSecond = Math.max(0, endSecond - (count - 1));
+    const dlOffset = count - dlSamples.length;
+    const ulOffset = count - ulSamples.length;
 
-    const latestUl = ulHistory.length > 0 ? ulHistory[ulHistory.length - 1] : 0;
-    const seedUl = latestUl > 0 ? latestUl : ulHistory.find((v) => v > 0) || 0;
-
-    const paddedDl: number[] =
-      dlHistory.length < totalPoints
-        ? [
-            ...Array(totalPoints - dlHistory.length)
-              .fill(0)
-              .map((_, i) => {
-                if (seedDl > 0 && isDownloading) {
-                  const jitter = 0.94 + ((i * 17) % 13) * 0.01;
-                  return Math.round(seedDl * jitter);
-                }
-                return 0;
-              }),
-            ...dlHistory,
-          ]
-        : dlHistory.slice(-totalPoints);
-
-    const paddedUl: number[] =
-      ulHistory && ulHistory.length > 0
-        ? ulHistory.length < totalPoints
-          ? [
-              ...Array(totalPoints - ulHistory.length)
-                .fill(0)
-                .map((_, i) => {
-                  if (seedUl > 0 && isDownloading) {
-                    const jitter = 0.92 + ((i * 13) % 15) * 0.01;
-                    return Math.round(seedUl * jitter);
-                  }
-                  return 0;
-                }),
-              ...ulHistory,
-            ]
-          : ulHistory.slice(-totalPoints)
-        : seedUl > 0 && isDownloading
-        ? Array(totalPoints)
-            .fill(0)
-            .map((_, i) => Math.round(seedUl * (0.92 + ((i * 13) % 15) * 0.01)))
-        : Array(totalPoints).fill(0);
-
-    const endSecond = Math.max(totalPoints - 1, Math.floor(elapsedSeconds || 0));
-    const startSecond = Math.max(0, endSecond - (totalPoints - 1));
-
-    const formatAxisTime = (sec: number) => {
-      if (sec < 60) return `${sec}s`;
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
-      return `${m}:${String(s).padStart(2, "0")}`;
-    };
-
-    return paddedDl.map((dl, idx) => {
+    return Array.from({ length: count }, (_, idx) => {
       const sec = startSecond + idx;
       return {
         time: formatAxisTime(sec),
         second: sec,
-        download: dl,
-        upload: paddedUl[idx],
+        download: idx >= dlOffset ? dlSamples[idx - dlOffset] : 0,
+        upload: idx >= ulOffset ? ulSamples[idx - ulOffset] : 0,
       };
     });
-  }, [speedHistory, uploadHistory, isDownloading, elapsedSeconds]);
-
-  const currentDl = isDownloading
-    ? chartData.length > 0
-      ? chartData[chartData.length - 1].download
-      : 0
-    : 0;
-  const rawLastUl =
-    uploadHistory && uploadHistory.length > 0
-      ? uploadHistory[uploadHistory.length - 1]
-      : chartData.length > 0
-      ? chartData[chartData.length - 1].upload
-      : 0;
-  const currentUl = isDownloading ? rawLastUl : 0;
+  }, [speedHistory, uploadHistory, elapsedSeconds]);
 
   const peakDl = Math.max(peakSpeedBps, ...speedHistory, 0);
   const peakUl = Math.max(...uploadHistory, 0);
-  const yDomainMax = Math.max(peakDl * 1.15, 1_048_576);
-  const yUploadDomainMax = Math.max(peakUl * 1.25, 65_536);
+  const dlScaleMax = Math.max(peakDl * 1.15, 1_048_576);
+  const ulScaleMax = Math.max(peakUl * 1.25, 65_536);
+
+  const dlPaths = useMemo(
+    () => generateSpeedSvgPath(chartData.map((d) => d.download), dlScaleMax),
+    [chartData, dlScaleMax]
+  );
+  const ulPaths = useMemo(
+    () => generateSpeedSvgPath(chartData.map((d) => d.upload), ulScaleMax),
+    [chartData, ulScaleMax]
+  );
+
+  const currentDl = isDownloading && chartData.length > 0 ? chartData[chartData.length - 1].download : 0;
+  const currentUl =
+    isDownloading && uploadHistory.length > 0 ? uploadHistory[uploadHistory.length - 1] : 0;
+
+  const hovered = hoverIdx !== null && chartData[hoverIdx] ? chartData[hoverIdx] : null;
+  const hoverPct =
+    hovered && chartData.length > 1 && hoverIdx !== null
+      ? (hoverIdx / (chartData.length - 1)) * 100
+      : 50;
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (chartData.length === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const idx = chartData.length === 1 ? 0 : Math.round(ratio * (chartData.length - 1));
+    setHoverIdx(idx);
+  };
+
+  const axisLabels = useMemo(() => {
+    if (chartData.length === 0) return [];
+    if (chartData.length === 1) return [chartData[0].time];
+    const mid = Math.floor((chartData.length - 1) / 2);
+    return [chartData[0].time, chartData[mid].time, chartData[chartData.length - 1].time];
+  }, [chartData]);
 
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] overflow-hidden p-3">
@@ -142,124 +117,123 @@ export const SpeedChart: React.FC<SpeedChartProps> = ({
           MB/s
         </div>
 
-        <div className="flex-1 h-full min-w-0 relative">
+        <div className="flex-1 h-full min-w-0 flex flex-col">
           {!isDownloading && !hasRealHistory ? (
             <div className="h-full w-full flex items-center justify-center rounded-lg border border-dashed border-[var(--border-dim)] text-xs text-[var(--text-muted)]">
               No speed history recorded for this download
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={chartData}
-                margin={{ top: 6, right: 8, left: 0, bottom: 0 }}
+            <>
+              <div
+                className="flex-1 relative min-h-0 cursor-crosshair"
+                onMouseMove={handleMouseMove}
+                onMouseLeave={() => setHoverIdx(null)}
               >
-                <defs>
-                  <linearGradient id="fillDownload" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.65} />
-                    <stop offset="65%" stopColor="var(--accent)" stopOpacity={0.18} />
-                    <stop offset="98%" stopColor="var(--accent)" stopOpacity={0.0} />
-                  </linearGradient>
+                <svg
+                  viewBox="0 0 100 44"
+                  preserveAspectRatio="none"
+                  className="w-full h-full block overflow-visible"
+                  role="img"
+                  aria-label="Download and upload speed history chart"
+                >
+                  <defs>
+                    <linearGradient id="fillDownload" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.65} />
+                      <stop offset="65%" stopColor="var(--accent)" stopOpacity={0.18} />
+                      <stop offset="98%" stopColor="var(--accent)" stopOpacity={0.0} />
+                    </linearGradient>
 
-                  <linearGradient id="fillUpload" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#818CF8" stopOpacity={0.55} />
-                    <stop offset="65%" stopColor="#818CF8" stopOpacity={0.14} />
-                    <stop offset="98%" stopColor="#818CF8" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
+                    <linearGradient id="fillUpload" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#818CF8" stopOpacity={0.55} />
+                      <stop offset="65%" stopColor="#818CF8" stopOpacity={0.14} />
+                      <stop offset="98%" stopColor="#818CF8" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
 
-                <CartesianGrid
-                  vertical={false}
-                  stroke="rgba(255, 255, 255, 0.06)"
-                  strokeDasharray="3 3"
-                />
+                  {[11, 22, 33].map((y) => (
+                    <line
+                      key={y}
+                      x1="0"
+                      y1={y}
+                      x2="100"
+                      y2={y}
+                      stroke="rgba(255, 255, 255, 0.06)"
+                      strokeDasharray="1.5 1.5"
+                      strokeWidth="0.3"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
 
-                <XAxis
-                  dataKey="time"
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={6}
-                  minTickGap={24}
-                  tick={{ fill: "#71717A", fontSize: 9.5 }}
-                />
+                  {chartData.length > 0 && (
+                    <>
+                      <path d={ulPaths.areaPath} fill="url(#fillUpload)" />
+                      <path
+                        d={ulPaths.linePath}
+                        fill="none"
+                        stroke="#818CF8"
+                        strokeWidth={1.5}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path d={dlPaths.areaPath} fill="url(#fillDownload)" />
+                      <path
+                        d={dlPaths.linePath}
+                        fill="none"
+                        stroke="var(--accent)"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </>
+                  )}
+                </svg>
 
-                <YAxis
-                  yAxisId="dl"
-                  tick={false}
-                  axisLine={false}
-                  domain={[0, yDomainMax]}
-                  width={0}
-                />
+                {hovered && (
+                  <>
+                    <div
+                      className="pointer-events-none absolute top-0 bottom-0 border-l border-dashed border-white/25"
+                      style={{ left: `${hoverPct}%` }}
+                    />
+                    <div
+                      className="pointer-events-none absolute top-1 z-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]/95 backdrop-blur-md px-2.5 py-1.5 shadow-xl text-xs space-y-1 whitespace-nowrap"
+                      style={{
+                        left: hoverPct > 65 ? undefined : `${Math.min(68, hoverPct + 2)}%`,
+                        right: hoverPct > 65 ? `${Math.max(2, 100 - hoverPct + 2)}%` : undefined,
+                      }}
+                    >
+                      <div className="font-mono text-[9.5px] text-[var(--text-muted)] border-b border-[var(--border-dim)] pb-0.5 flex justify-between gap-4">
+                        <span>Elapsed: {formatElapsed(hovered.second)}</span>
+                        {eta && <span>ETA: {eta}</span>}
+                      </div>
+                      <div className="flex items-center justify-between gap-3 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                          <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]" />
+                          Download
+                        </span>
+                        <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                          {formatSpeed(hovered.download)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                          <span className="w-2 h-2 rounded-[2px] bg-[#818CF8]" />
+                          Upload
+                        </span>
+                        <span className="font-mono font-semibold text-[#818CF8] tabular-nums">
+                          {formatSpeed(hovered.upload)}
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
 
-                <YAxis
-                  yAxisId="ul"
-                  hide
-                  domain={[0, yUploadDomainMax]}
-                  width={0}
-                />
-
-                <Tooltip
-                  cursor={{
-                    stroke: "rgba(255, 255, 255, 0.16)",
-                    strokeWidth: 1,
-                    strokeDasharray: "2 2",
-                  }}
-                  content={({ active, payload }) => {
-                    if (active && payload && payload.length) {
-                      const data = payload[0].payload as NetworkDataPoint;
-                      return (
-                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)]/95 backdrop-blur-md px-2.5 py-1.5 shadow-xl text-xs space-y-1">
-                          <div className="font-mono text-[9.5px] text-[var(--text-muted)] border-b border-[var(--border-dim)] pb-0.5 flex justify-between gap-4">
-                            <span>Elapsed: {formatElapsed(data.second)}</span>
-                            {eta && <span>ETA: {eta}</span>}
-                          </div>
-                          <div className="flex items-center justify-between gap-3 text-[11px]">
-                            <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                              <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]" />
-                              Download
-                            </span>
-                            <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                              {formatSpeed(data.download)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-3 text-[11px]">
-                            <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                              <span className="w-2 h-2 rounded-[2px] bg-[#818CF8]" />
-                              Upload
-                            </span>
-                            <span className="font-mono font-semibold text-[#818CF8] tabular-nums">
-                              {formatSpeed(data.upload)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    }
-                    return null;
-                  }}
-                />
-
-                <Area
-                  yAxisId="ul"
-                  type="natural"
-                  dataKey="upload"
-                  name="Upload"
-                  stroke="#818CF8"
-                  strokeWidth={1.75}
-                  fill="url(#fillUpload)"
-                  isAnimationActive={false}
-                />
-
-                <Area
-                  yAxisId="dl"
-                  type="natural"
-                  dataKey="download"
-                  name="Download"
-                  stroke="var(--accent)"
-                  strokeWidth={2}
-                  fill="url(#fillDownload)"
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+              {axisLabels.length > 0 && (
+                <div className="flex justify-between items-center text-[9.5px] text-[#71717A] font-mono tabular-nums pt-1 px-0.5">
+                  {axisLabels.map((lbl, idx) => (
+                    <span key={`${lbl}-${idx}`}>{lbl}</span>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

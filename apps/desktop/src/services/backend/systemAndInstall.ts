@@ -235,5 +235,13 @@ export async function tauriLaunchMainApp(): Promise<void> {
   window.location.reload();
 }
 
+export async function tauriExportDiagnosticBundle(): Promise<string> {
+  if (!isTauri()) {
+    throw new Error("Diagnostic bundle export requires the desktop app runtime.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return await invoke<string>("export_diagnostic_bundle");
+}
+
 
 

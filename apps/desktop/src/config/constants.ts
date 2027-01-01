@@ -104,10 +104,35 @@ export function fixedEdmSubfolder(catName: string): string {
   return "Programs";
 }
 
+export function pathSeparatorFor(base?: string): "\\" | "/" {
+  if (base) {
+    if (base.includes("\\") || /^[a-zA-Z]:/.test(base)) return "\\";
+    if (base.includes("/")) return "/";
+  }
+  if (typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent)) {
+    return "\\";
+  }
+  return "/";
+}
+
+export function joinPath(base: string, ...segments: string[]): string {
+  const sep = pathSeparatorFor(base);
+  const cleanBase = base.replace(/[\\/]+$/, "");
+  const cleanSegments = segments
+    .map((s) => s.replace(/^[\\/]+|[\\/]+$/g, ""))
+    .filter(Boolean);
+  if (!cleanBase) return cleanSegments.join(sep);
+  if (cleanSegments.length === 0) return cleanBase;
+  return [cleanBase, ...cleanSegments].join(sep);
+}
+
 export function resolveCategoryDestination(settings: EdmSettings, catName: string): string {
+  if (settings.storage.folderMode === "none" || settings.storage.folderMode === "flat") {
+    return settings.downloads.defaultDirectory;
+  }
   if (settings.storage.folderMode === "fixed") {
     const edmRoot = ensureSingleEdmPath(settings.downloads.defaultDirectory);
-    return edmRoot ? `${edmRoot}\\${fixedEdmSubfolder(catName)}` : "";
+    return edmRoot ? joinPath(edmRoot, fixedEdmSubfolder(catName)) : "";
   }
   const cat = settings.categories.find(
     (c) =>
@@ -122,9 +147,10 @@ export function resolveCategoryDestination(settings: EdmSettings, catName: strin
 
 export function ensureSingleEdmPath(base: string): string {
   if (!base) return "";
-  const normalized = base.replace(/\//g, "\\");
-  const stripped = normalized.replace(/(\\EDM)+$/i, "");
-  return `${stripped}\\EDM`;
+  const sep = pathSeparatorFor(base);
+  const normalized = sep === "\\" ? base.replace(/\//g, "\\") : base.replace(/\\/g, "/");
+  const stripped = normalized.replace(/[\\/]+$/, "").replace(/([\\/]EDM)+$/i, "");
+  return `${stripped}${sep}EDM`;
 }
 
 export function buildCategoryFolderMap(dirs: {
@@ -140,7 +166,7 @@ export function buildCategoryFolderMap(dirs: {
     video: ensureSingleEdmPath(dirs.videos),
     pictures: ensureSingleEdmPath(dirs.pictures),
     documents: ensureSingleEdmPath(dirs.documents),
-    programs: `${dirs.downloads}\\Programs`,
-    archives: `${dirs.downloads}\\Archives`,
+    programs: joinPath(dirs.downloads, "Programs"),
+    archives: joinPath(dirs.downloads, "Archives"),
   };
 }

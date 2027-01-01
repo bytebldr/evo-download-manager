@@ -33,10 +33,15 @@ export const EngineSettingsTab: React.FC<EngineSettingsTabProps> = ({
     };
   }, []);
 
+  const isWindows =
+    typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent);
+
   const avSummary =
     detectedAvs.length > 0
       ? `Detected: ${detectedAvs.map((a) => `${a.name}${a.enabled ? "" : " (off)"}`).join(", ")}`
-      : "No antivirus product reported by Windows Security Center.";
+      : isWindows
+      ? "No antivirus product reported by Windows Security Center."
+      : "Antivirus detection is Windows-only.";
 
   return (
     <section id="section-engine" className="space-y-5">
@@ -103,13 +108,21 @@ export const EngineSettingsTab: React.FC<EngineSettingsTabProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="p-3 rounded-lg bg-[var(--bg-chassis)] border border-[var(--border-dim)]">
             <span className="text-xs font-semibold text-[var(--text-primary)] block">
-              NTFS Sparse Allocation
+              {isWindows ? "NTFS Sparse Allocation" : "Direct Offset Writes"}
             </span>
             <span className="text-[11px] text-[var(--text-muted)] mt-0.5 block">
-              Instantly reserves cluster offsets with 0ms disk overhead and zero file fragmentation.
+              {isWindows
+                ? "Requests sparse allocation on NTFS volumes to avoid pre-zeroing large files."
+                : "Writes segments directly to their target file offsets without merging temp parts."}
             </span>
-            <span className="mt-2 inline-block text-[10px] font-mono text-emerald-400">
-              FSCTL_SET_SPARSE Active
+            <span
+              className={`mt-2 inline-block text-[10px] font-mono ${
+                isWindows ? "text-emerald-400" : "text-[var(--text-muted)]"
+              }`}
+            >
+              {isWindows
+                ? "FSCTL_SET_SPARSE (NTFS, best-effort)"
+                : "FSCTL_SET_SPARSE unavailable (Windows only)"}
             </span>
           </div>
 

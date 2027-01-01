@@ -1,4 +1,5 @@
 ﻿import type { EdmSettings } from "../../types/settings";
+import type { TorrentPowerConfig } from "../../features/torrent-options";
 import {
   isTauri,
   type BackendDownloadItem,
@@ -9,16 +10,12 @@ import {
 
 export async function tauriProbeUrl(url: string): Promise<BackendProbeResult> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const raw = await invoke<unknown>("probe_url", { url });
-      if (raw && typeof raw === "object" && typeof (raw as BackendProbeResult).url === "string") {
-        return raw as BackendProbeResult;
-      }
-      throw new Error("Malformed probe_url IPC response");
-    } catch (err) {
-      console.warn("Tauri probe_url failed, falling back to simulated probe:", err);
+    const { invoke } = await import("@tauri-apps/api/core");
+    const raw = await invoke<unknown>("probe_url", { url });
+    if (raw && typeof raw === "object" && typeof (raw as BackendProbeResult).url === "string") {
+      return raw as BackendProbeResult;
     }
+    throw new Error("Malformed probe_url IPC response");
   }
 
   // Graceful browser mode fallback
@@ -146,6 +143,8 @@ export async function tauriStartDownload(params: {
   maxConnections?: number;
   selectedFiles?: number[];
   queueOnly?: boolean;
+  queueId?: string;
+  torrentPower?: TorrentPowerConfig;
   cookies?: string;
   referer?: string;
   userAgent?: string;
@@ -160,6 +159,8 @@ export async function tauriStartDownload(params: {
         maxConnections: params.maxConnections,
         selectedFiles: params.selectedFiles,
         queueOnly: params.queueOnly,
+        queueId: params.queueId,
+        torrentPower: params.torrentPower,
         cookies: params.cookies,
         referer: params.referer,
         userAgent: params.userAgent,
@@ -168,7 +169,7 @@ export async function tauriStartDownload(params: {
   }
 
   return {
-    status: params.queueOnly ? "queued" : "started",
+    status: params.queueOnly || params.queueId ? "queued" : "started",
     id: Date.now().toString(),
   };
 }
@@ -383,13 +384,15 @@ export async function tauriExportHistoryCsv(): Promise<string> {
   return "";
 }
 
-export async function tauriGetQueues(): Promise<any[]> {
+export async function tauriListQueues(): Promise<any[]> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<any[]>("get_queues");
+    return await invoke<any[]>("list_queues");
   }
   return [];
 }
+
+export const tauriGetQueues = tauriListQueues;
 
 export async function tauriSaveQueue(queue: any): Promise<void> {
   if (isTauri()) {

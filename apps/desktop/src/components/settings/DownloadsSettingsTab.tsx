@@ -15,10 +15,11 @@ interface DownloadsSettingsTabProps {
   customCatExt: string;
   setCustomCatExt: (v: string) => void;
   handleAddCategory: () => void;
+  categoryError?: string | null;
   handleDeleteCategory: (id: string) => void;
   handleBrowseFolder: () => void;
   handleBrowseCategoryFolder: (catId: string, currentPath: string) => void;
-  handleFolderModeSwitch: (mode: "auto" | "fixed") => void;
+  handleFolderModeSwitch: (mode: "auto" | "fixed" | "none" | "flat") => void;
   updateFixedDirectory: (dir: string) => void;
 }
 
@@ -32,6 +33,7 @@ export function DownloadsSettingsTab({
   customCatExt,
   setCustomCatExt,
   handleAddCategory,
+  categoryError,
   handleDeleteCategory,
   handleBrowseFolder,
   handleBrowseCategoryFolder,
@@ -165,7 +167,67 @@ export function DownloadsSettingsTab({
                     </div>
 
                     <div className="mt-3 pt-3 border-t border-[var(--border-dim)] text-[11px] text-[var(--text-muted)]">
-                      Uses Windows Known Folders automatically for matching file types.
+                      Uses OS Known Folders automatically for matching file types.
+                    </div>
+                  </div>
+
+                  {/* Option 3: Flat Folder */}
+                  <div
+                    onClick={() => handleFolderModeSwitch("flat")}
+                    className={`p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between ${
+                      settings.storage.folderMode === "flat"
+                        ? "bg-[var(--bg-active)] border-[var(--accent)]"
+                        : "bg-[var(--bg-chassis)] border-[var(--border-dim)] hover:border-[var(--border-subtle)]"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            settings.storage.folderMode === "flat"
+                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-card)]"
+                          }`}
+                        >
+                          {settings.storage.folderMode === "flat" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </div>
+                        <span className="font-semibold text-xs text-[var(--text-primary)]">
+                          Flat Directory (No Subfolders)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-2">
+                        Saves every download directly into your default directory without creating EDM or category subfolders.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Option 4: None (No Automatic Sorting) */}
+                  <div
+                    onClick={() => handleFolderModeSwitch("none")}
+                    className={`p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between ${
+                      settings.storage.folderMode === "none"
+                        ? "bg-[var(--bg-active)] border-[var(--accent)]"
+                        : "bg-[var(--bg-chassis)] border-[var(--border-dim)] hover:border-[var(--border-subtle)]"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            settings.storage.folderMode === "none"
+                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-card)]"
+                          }`}
+                        >
+                          {settings.storage.folderMode === "none" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </div>
+                        <span className="font-semibold text-xs text-[var(--text-primary)]">
+                          None (Manual Only)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-2">
+                        Disables automatic category folder routing; downloads use the default directory unless overridden per task.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -501,6 +563,9 @@ export function DownloadsSettingsTab({
                     <span>Add Rule</span>
                   </button>
                 </div>
+                {categoryError && (
+                  <p className="text-[11px] text-rose-400 font-medium">{categoryError}</p>
+                )}
               </div>
 
               {/* Per-Category Concurrency & Bandwidth Policies */}
